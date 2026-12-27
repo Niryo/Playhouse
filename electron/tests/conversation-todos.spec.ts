@@ -83,9 +83,14 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   listBox = await cardBox()
   expect((await firstReply.boundingBox())!.x, "The agent's reply starts right of the list, not under it.").toBeGreaterThanOrEqual(listBox.x + listBox.width)
   expect((await firstPrompt.boundingBox())!.x, 'The prompt starts right of the list, not under it.').toBeGreaterThanOrEqual(listBox.x + listBox.width)
-  const first = await box(1)
-  expect(Math.abs(first.y - listBox.y), 'The first todo starts the list: no title or panel above it.').toBeLessThanOrEqual(2)
-  expect(Math.abs(first.x - listBox.x), "The todos start at the list's edge: no panel around them.").toBeLessThanOrEqual(2)
+  // The list and its first row are read in one frame: the list re-centers whenever the composer
+  // changes height (the settled turn's suggested prompt), which would shift two separate reads.
+  const first = await card().evaluate(list => {
+    const frame = list.getBoundingClientRect(), row = list.querySelector('[data-testid="conversation-todo-1"]')!.getBoundingClientRect()
+    return { dx: row.x - frame.x, dy: row.y - frame.y }
+  })
+  expect(Math.abs(first.dy), 'The first todo starts the list: no title or panel above it.').toBeLessThanOrEqual(2)
+  expect(Math.abs(first.dx), "The todos start at the list's edge: no panel around them.").toBeLessThanOrEqual(2)
   await attachScreenshot(page, CASE, "The agent's todos float beside the conversation")
   await attachElementScreenshot(card(), CASE, 'Todos: one completed, one crossed out, one pending')
 

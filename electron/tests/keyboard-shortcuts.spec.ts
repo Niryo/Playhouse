@@ -107,7 +107,8 @@ test('test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints', async
   await scroller.evaluate(element => { element.scrollLeft = 120 })
   // Keyboard navigation: Tab moves from the sidebar's last entry through the Backlog header's Add
   // button to the first card, and Return opens it.
-  await page.getByTestId('plugin-entry-scheduled-tasks').focus()
+  // Monitors (Electron 14) is the sidebar's last entry, after Scheduled Tasks.
+  await page.getByTestId('monitors-sidebar').focus()
   await page.keyboard.press('Tab')
   await expect(page.getByTestId('add-backlog-task-button'), 'Tab reaches the Backlog header\'s Add button after the sidebar.').toBeFocused()
   await page.keyboard.press('Tab')

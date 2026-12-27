@@ -5,6 +5,7 @@ import {
 } from './support/playhouse'
 import { accentMean, accentShare, decodePNG, pixelAt } from './support/pixels'
 import { openTask, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
+import { showSettingsSurfaces } from './support/settings'
 
 const CASE = 'test_whole_screen_appearance'
 
@@ -39,6 +40,8 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
   captureDirectory(CASE)
   const initial = seedInitialTasks(playhouse)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui')
+  // The native case's Codex fixture, whose account the sidebar's Agents info section shows.
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
@@ -51,6 +54,8 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
 
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(playhouse, page, theme)
+    // Settings, its Theme menu and its folder chooser (support/settings.ts).
+    await showSettingsSurfaces(app, page, playhouse, theme, surface => capture(surface, theme))
     const card = page.getByTestId(`task-card-${initial.review}`)
     await expect(card).toBeVisible()
     const cardTitle = page.getByTestId(`task-title-${initial.review}`)
@@ -115,11 +120,25 @@ test('test_whole_screen_appearance', async ({ playhouse }) => {
     await captureElement(newTask, CASE, 'element-new-task-button-dark')
     await captureElement(page.getByTestId(`task-card-${initial.document}`), CASE, 'element-backlog-card-dark')
     await captureElement(page.getByTestId(`task-card-${ids.wording}`), CASE, 'element-waiting-card-dark')
+    // The Codex account in the sidebar's Agents info section, shortened in the middle.
+    const account = page.getByTestId('agents-info-codex-account')
+    await expect(account).toHaveAttribute('aria-label', 'codex-fixture@example.com Plus', { timeout: 30_000 })
+    await captureElement(account, CASE, 'element-agents-account-dark')
   }
   const bezel = decodePNG(await newTask.screenshot({ scale: 'css' }))
   expect(accentShare(bezel), "New Task's bezel is the board's tint.").toBeGreaterThan(0.4)
   expect(Math.abs((accentMean(bezel)?.[2] ?? 0) - 204),
     "The board's tint is the workspace's blue (#007ACC), not the system accent.").toBeLessThanOrEqual(15)
+
+  // Token Stats for a task with no recorded tokens, opened from the card's context menu.
+  await card.click({ button: 'right' })
+  await page.getByTestId('token-stats-task-menu-item').click()
+  const tokenStatsEmpty = page.getByTestId('token-stats-empty')
+  await expect(tokenStatsEmpty).toBeVisible({ timeout: 10_000 })
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
+  await capture('token-stats', 'dark')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(tokenStatsEmpty).toHaveCount(0, { timeout: 5_000 })
 
   // The daily and weekly schedules persist through the CLI.
   seedSchedules(playhouse, ids)

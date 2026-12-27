@@ -1,3 +1,9 @@
+import type {
+  CPUUsage, RawInputExport, RawInputExportQuery, RawInputPage, RawInputQuery, RawInputText, RawInputTextQuery, TokenCounter, TokenStatsData,
+  UsageScales
+} from './usage-types'
+import type { AgentAccountAction, AgentsInfoPlugin, AgentUsageReport } from './agents-types'
+
 /** A task's live progress report, as the agent publishes it (task progress publish/custom). */
 export type TaskProgress = { label: string; detail?: string; type?: string }
 /**
@@ -51,6 +57,10 @@ export type Task = {
   todos: TaskTodo[]
   /** Unsent review comments saved with the draft (task comments). */
   pendingCommentCount: number
+  /** What the card's token counter shows, once the task has sent tokens. */
+  tokenCounter?: TokenCounter
+  /** The provider conversation the task runs on now (activeConversationID), which its CPU sample is keyed by. */
+  conversationID?: string
 }
 /** A checkpoint the task's agent keeps with `task todo` (TaskTodo); its ID is a short per-task number. */
 export type TaskTodo = { id: number; title: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled' }
@@ -140,6 +150,24 @@ export type Organize =
   | { op: 'schedule.set'; taskID: string; schedule: ScheduleRequest }
   | { op: 'schedule.clear' | 'schedule.pause' | 'schedule.resume' | 'schedule.run-now'; taskID: string }
 export type Settings = { appearance: 'dark' | 'light' }
+/** The Settings page's General tab: `settings get`, narrowed (the default folder as saved, and whether it still exists). */
+export type GeneralSettings = {
+  appearance: 'dark' | 'light'; defaultParentFolder?: string; defaultParentAvailable: boolean
+  tokenUsageColorMax: number; cpuUsageColorMax: number; statusSounds: boolean; promptSuggestions: boolean
+  autoCompaction: { enabled: boolean; idleMinutes: number; minimumTokens: number }
+}
+/** A prompt Playhouse sends on its own that Settings ▸ System Prompts rewrites (`settings prompts`). */
+export type SystemPrompt = { id: string; title: string; usage: string; text: string; defaultText: string; custom: boolean }
+/** A Settings change, each a `settings` bridge command the CLI also runs. */
+export type SettingsOperation =
+  | { op: 'set-appearance'; appearance: 'dark' | 'light' }
+  | { op: 'set-parent'; path: string }
+  | { op: 'clear-parent' }
+  | { op: 'set-status-sounds' | 'set-prompt-suggestions'; enabled: boolean }
+  | { op: 'set-token-usage-color-max' | 'set-cpu-usage-color-max'; max: number }
+  | { op: 'set-auto-compaction'; enabled?: boolean; idleMinutes?: number; minimumTokens?: number }
+  | { op: 'set-prompt'; prompt: string; text: string }
+  | { op: 'reset-prompt'; prompt: string }
 /** A board operation's result: its value, or the daemon's error for the board to show. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string; code?: string; reason?: string }
 /** What a move to Done may override once the user confirmed it: an unmerged pull request, uncommitted changes. */
@@ -268,7 +296,10 @@ export type ConversationOperation =
   | { op: 'context-mode.set'; taskID: string; mode: 'full' | 'optimized' }
   | { op: 'model.set'; taskID: string; modelID: string }
   | { op: 'effort.set'; taskID: string; effort: Effort }
-  | { op: 'provider.set'; taskID: string; provider: Provider }
+  /** `remembersDefault: false` is the window's own move to an installed provider, which keeps the saved default. */
+  | { op: 'provider.set'; taskID: string; provider: Provider; remembersDefault?: boolean }
+  /** Runs the provider's official installer through the daemon (providers.install). */
+  | { op: 'providers.install'; taskID: string; provider: Provider }
   | { op: 'goal'; taskID: string; action: 'get' | 'set' | 'pause' | 'resume' | 'clear'; objective?: string }
   | { op: 'answer-async'; taskID: string; itemID: string; answers: string[]; mode: ConversationMode }
   /** `writeRevision` names this write (the store's draft revision once it lands), as composer.draft records it. */
@@ -460,6 +491,12 @@ export interface Bridge {
   /** Runs an epic, label, dependency or schedule change; a failure comes back to show. */
   organize(operation: Organize): Promise<Outcome<unknown>>
   settings(): Promise<Settings>
+  /** Settings ▸ General's values (settings get). */
+  generalSettings(): Promise<GeneralSettings>
+  /** Settings ▸ System Prompts, in order (settings prompts). */
+  systemPrompts(): Promise<SystemPrompt[]>
+  /** Saves a Settings change; the settings manager's refusal comes back to show. */
+  changeSetting(operation: SettingsOperation): Promise<Outcome<unknown>>
   /** The repository suggestion folder and the repositories the next new task starts with (settings get). */
   workspaceSettings(): Promise<WorkspaceSettings>
   /** The Git repositories under a folder, for the picker's search (workspace suggest). */
@@ -562,6 +599,32 @@ export interface Bridge {
   sendChatBubble(message: string): Promise<Outcome<ChatBubble | null>>
   /** Closes a finished parallel page into the chat at its placeholder (chat bubble close). */
   closeChatBubble(bubbleID: string): Promise<Outcome<boolean>>
+  /** Token Stats' reads for a task, or one finished turn of it (task token-usage, task token-waste). */
+  tokenStats(taskID: string, turnID?: string): Promise<TokenStatsData>
+  /** A page of the raw input the task's model requests were sent (task raw-input). */
+  rawInput(query: RawInputQuery): Promise<Outcome<RawInputPage>>
+  /** A chunk of one raw input item's full text (task raw-input-text). */
+  rawInputText(query: RawInputTextQuery): Promise<Outcome<RawInputText>>
+  /** One whole request as text or JSON (task raw-input-export). */
+  rawInputExport(query: RawInputExportQuery): Promise<Outcome<RawInputExport>>
+  /** Writes a raw input's text to a temporary file and opens it in the default editor. */
+  openTextInEditor(name: string, text: string): Promise<void>
+  /** The token counter's and CPU bar's ceilings (settings get), re-read as they change. */
+  usageScales(): Promise<UsageScales>
+  /** The live CPU load of each turn-active conversation, now and whenever it changes. */
+  onCPUUsage(callback: (usage: CPUUsage) => void): () => void
+  /**
+   * The Agents info section's usage report as the app read it at launch (waiting up to 1.5 seconds
+   * for that read, as the native board waits before its first frame); null when none came.
+   */
+  agentUsage(): Promise<AgentUsageReport | null>
+  /** Every report the daemon's usage watch pushes, and the reads after a reconnect. */
+  onAgentUsage(callback: (report: AgentUsageReport) => void): () => void
+  /** Log in or Switch account for an agent; Codex's sign-in page opens in the browser. Usage is read again after. */
+  agentAccount(action: AgentAccountAction, provider: string): Promise<Outcome<unknown>>
+  /** Whether the Agents info plugin is enabled and its section minimized. */
+  agentsInfoPlugin(): Promise<AgentsInfoPlugin>
+  setAgentsInfoCollapsed(collapsed: boolean): Promise<Outcome<unknown>>
   /** Runs a Monitors popover operation through the daemon's MonitorManager; a refusal comes back to show. */
   monitor(operation: MonitorOperation): Promise<Outcome<unknown>>
   /** Calls back after monitors change (a run, a notification, an edit) and when the daemon reconnects. */

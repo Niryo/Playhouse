@@ -40,6 +40,10 @@
   let values = $state<Record<Field, string>>({ branch: '', from: '', to: '' })
   let newBranch = $state('')
   let addingWorktree = $state(false)
+  /** Each field's inline editor (settingsTree's identifiers). */
+  const fieldIdentifiers: Record<Field, string> = {
+    branch: 'conversation-repository-branch', from: 'conversation-repository-branch-from', to: 'conversation-repository-merge-target'
+  }
 
   const attached = $derived(task.worktrees.map(record => record.repositoryPath))
   const blank = $derived(search.trim() === '')
@@ -286,6 +290,22 @@
     }
     window.addEventListener('keydown', cancelEdit, true)
     return () => window.removeEventListener('keydown', cancelEdit, true)
+  })
+  // Clicking anywhere but the field being edited and its checkmark dismisses the edit unsaved, as
+  // the native inline field does when it loses focus.
+  $effect(() => {
+    const field = editingField
+    if (!field) return
+    const identifier = fieldIdentifiers[field]
+    const dismiss = (event: PointerEvent) => {
+      const target = event.target instanceof Element ? event.target : undefined
+      if (target?.closest(`[data-testid="${identifier}"], [data-testid="${identifier}-save"]`)) return
+      const shown = current ?? editing
+      if (shown) resetValues(shown)
+      editingField = undefined
+    }
+    window.addEventListener('pointerdown', dismiss, true)
+    return () => window.removeEventListener('pointerdown', dismiss, true)
   })
 
   const built = $derived(chipsTree(task, {

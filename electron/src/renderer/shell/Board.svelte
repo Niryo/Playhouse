@@ -23,6 +23,7 @@
   import TreeSheet from './board/TreeSheet.svelte'
   import { backlogEpics, epicListTree, epicPickerTree, labelsTree, type BacklogEpic, type CardTags } from './board/organize'
   import ScheduledTasks from './board/ScheduledTasks.svelte'
+  import AgentsInfo from './agents/AgentsInfo.svelte'
   import Monitors from './monitors/Monitors.svelte'
   import ChatPanel from './ChatPanel.svelte'
   import DoneArchive from './DoneArchive.svelte'
@@ -286,6 +287,7 @@
           newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
         <Monitors covered={nav.boardCovered} />
       </div>
+      <AgentsInfo {tasks} confirm={model => { alert = model }} />
     </nav>
     <!-- The chat's room: the columns start past it, as the native board reserves its width. -->
     {#if nav.chatShown}<span class="chat-room" style:width="{nav.chatWidth}px"></span>{/if}
