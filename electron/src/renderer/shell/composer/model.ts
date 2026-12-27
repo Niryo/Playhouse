@@ -22,6 +22,8 @@ export type ComposerToggle = { on: boolean; help: string }
 export type ComposerModel = {
   /** The Plan (Shift-Command-P) and Stop (Command-.) keyboard shortcuts are on (off while a page covers the view). */
   shortcuts?: boolean
+  /** The box shows its comments slot (the unsent review comments' chip) at its top. */
+  comments?: boolean
   /** The box shows its header slot (the active goal's row) above the editor. */
   header?: boolean
   placeholder: string
@@ -76,6 +78,7 @@ const menuItem = (item: ComposerItem) => ({
 /** The whole box: the panel, the editor's slot, and the toolbar (ComposerView.body). */
 export function composerTree(model: ComposerModel, on: ComposerActions, b = new TreeBuilder()): { tree: PluginNode; builder: TreeBuilder } {
   const tree = b.keyed('composer-box', 'Panel', { spacing: 10, fill: 'panel', fillOpacity: 1, cornerRadius: 21, stroke: 'primary', strokeOpacity: 0.1, padding: 13 }, [
+    ...(model.comments ? [b.slot('comments', true)] : []),
     ...(model.header ? [b.slot('header', true)] : []),
     b.slot('editor', true),
     toolbar(b, model, on)

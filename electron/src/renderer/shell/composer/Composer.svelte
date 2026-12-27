@@ -18,6 +18,8 @@
   import type { TranscriptStore } from '../../conversation/store.svelte'
   import { TreeBuilder } from '../board/model'
   import ComposerSchedule from '../ComposerSchedule.svelte'
+  import PHIcon from '../../design/PHIcon.svelte'
+  import { getComments } from '../../conversation/commentState.svelte'
   import Alert from '../Alert.svelte'
   import ChatEditor from './ChatEditor.svelte'
   import { composerTree, type ComposerItem, type ComposerModel } from './model'
@@ -35,6 +37,8 @@
 
   // svelte-ignore state_referenced_locally
   const c = new ComposerState(task.id, transcript, transcript?.task ?? task, isNew)
+  // The unsent review comments shown in the box (the task view owns them; the chat has none).
+  const comments = getComments()
   c.hostCalls = call => {
     if (call.name === 'openSkills') openSkills()
     else if (call.name === 'openURL') {
@@ -235,6 +239,7 @@
     const startReason = hasRepositories ? undefined : 'Add a repository to this task to start implementing.'
     return {
       shortcuts: active,
+      comments: (comments?.unsent.length ?? 0) > 0,
       header: !!c.goal && c.goal.status !== 'complete' && !readOnly && c.supportsGoals,
       placeholder: c.enteringGoal ? 'Set a goal to keep pursuing' : c.activeTurn || c.goal ? 'Ask for follow-up changes' : 'Message…',
       enabled: !readOnly && !c.preparing,
@@ -362,7 +367,7 @@
   })
 
   setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
-  setSlots({ editor, header: headerSlot, schedule: scheduleSlot })
+  setSlots({ editor, comments: commentsSlot, header: headerSlot, schedule: scheduleSlot })
 
   const editorHelp = $derived(readOnly ? 'Archived conversation, read-only.'
     : c.historyLoading ? 'Composer unavailable while conversation history loads.'
@@ -385,6 +390,19 @@
     steer={() => void c.steer()} caret={offset => c.caretMoved(offset)}
     focusChanged={focused => { c.focused = focused; if (focused) c.caretMoved(c.caret) }}
     key={key => c.key(key)} images={files => void c.paste(files)} />
+{/snippet}
+
+{#snippet commentsSlot()}
+  {#if comments?.unsent.length}
+    <!-- The unsent review comments' chip (pending-comment-count) with its Discard comments badge. -->
+    <div class="comment-chips">
+      <span class="comment-chip" data-testid="pending-comment-count">
+        <PHIcon name="text.bubble" size={13} />{comments.unsent.length} comment{comments.unsent.length === 1 ? '' : 's'}
+        <button type="button" class="discard-comments" data-testid="discard-pending-comments-button" aria-label="Discard comments"
+          title="Discard comments" onclick={() => comments.discardAll()}><PHIcon name="xmark.circle.fill" size={14} /></button>
+      </span>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet headerSlot()}
@@ -421,4 +439,15 @@
   .column { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 820px; padding: 14px 28px 22px; margin: 0 auto; }
   .box { position: relative; }
   .menu { position: absolute; bottom: 100%; left: 14px; padding-bottom: 8px; z-index: 5; }
+  .comment-chips { display: flex; gap: 8px; }
+  .comment-chip {
+    position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 13px;
+    background: color-mix(in srgb, var(--ph-color-primary) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 8%, transparent);
+    font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--ph-color-primary) 82%, transparent);
+  }
+  .discard-comments {
+    all: unset; position: absolute; top: -6px; right: -6px; display: inline-flex; color: rgb(0 0 0 / 0.7); cursor: default;
+    border-radius: 50%; background: white;
+  }
+  .discard-comments:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

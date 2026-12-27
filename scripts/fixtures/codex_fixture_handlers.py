@@ -154,7 +154,7 @@ def run_reattach_server(runtime):
     (a new page titled by the marker's text, or `--continues true` when it is empty), logging
     the command's result to `.reattach-close-turn-output`. `.reattach-ready` holds the running
     turn's thread, turn and prompt text. `.missing-thread` makes the next resume fail as for a
-    thread Codex no longer has. Every reply a client sends to a server request is
+    thread Codex no longer has, and later resumes of that thread fail too. Every reply a client sends to a server request is
     logged to `.reattach-replies`, steers to `.reattach-steers`."""
     base = str(runtime.sys.argv[0])
     threads_path = runtime.Path(f"{base}.reattach-threads")
@@ -169,6 +169,17 @@ def run_reattach_server(runtime):
         partial = runtime.Path(f"{threads_path}.partial-{runtime.os.getpid()}")
         partial.write_text(runtime.json.dumps(saved), encoding="utf-8")
         runtime.os.replace(partial, threads_path)
+
+    lost_path = runtime.Path(f"{base}.reattach-lost-threads")
+
+    def lost_threads():
+        # Threads a `.missing-thread` marker lost, which a later server process still lacks.
+        return runtime.json.loads(lost_path.read_text(encoding="utf-8")) if lost_path.is_file() else []
+
+    def lose_thread(thread_id):
+        lost = lost_threads()
+        if thread_id and thread_id not in lost:
+            lost_path.write_text(runtime.json.dumps(lost + [thread_id]), encoding="utf-8")
 
     threads = {}
     if threads_path.is_file():
@@ -239,9 +250,13 @@ def run_reattach_server(runtime):
         elif method == "model/list":
             reply({"data": [{"id": "gpt-6-luna", "displayName": "GPT-6 Luna", "isDefault": True,
                              "supportedReasoningEfforts": ["low", "medium", "high", "xhigh"]}]})
-        elif method == "thread/resume" and runtime.Path(f"{base}.missing-thread").is_file():
+        elif method == "thread/resume" and (runtime.Path(f"{base}.missing-thread").is_file()
+                                            or params.get("threadId") in lost_threads()):
             # A one-shot marker: Codex has lost the thread and answers as the real app-server does.
+            # The thread stays lost, so every later resume of it fails the same way, whichever
+            # request (a send, or a window's history reconcile) reaches Codex first.
             runtime.Path(f"{base}.missing-thread").unlink(missing_ok=True)
+            lose_thread(params.get("threadId"))
             threads.pop(params.get("threadId"), None)
             save_threads()
             runtime.write({"jsonrpc": "2.0", "id": message["id"], "error": {

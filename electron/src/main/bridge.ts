@@ -10,7 +10,7 @@ import { monitorRequest, monitorResult } from './monitors'
 import type {
   AsyncQuestion, CatalogRender, ConversationActivity, ConversationEvent, ConversationMessage, ConversationPage, ConversationRuntime, Epic, HistoryRequest,
   Label, LinkedPullRequest, MemberTask, MoveOptions, Organize, Outcome, PullRequestState, Schedule, ScheduleRequest,
-  Settings, Task, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
+  Settings, Task, TaskTodo, TokenUsage, WorkspaceOperation, WorkspaceSettings, Worktree, WorktreeSelector,
   PullRequestPlugins, ConversationOperation, TurnRequest, UserInputRequest, QueuedMessage, ModelOption, SlashEntry, SlashMenu,
   TurnResult,
   ChangeEntry, ChangeInventory, ChangeOperation, FileDiff, MonitorOperation, SchedulerAgent
@@ -22,6 +22,8 @@ import { tokenCounter, usageOperations } from './usage'
 import { agentsOperations } from './agents'
 
 import type { profile } from '../../profile.mjs'
+import { panels } from './panels'
+import { BridgeError, outcome } from './outcome'
 
 /** The most interactions a catalog page replays (CatalogPage resets past it). */
 export const maxCatalogEvents = 2000
@@ -48,19 +50,7 @@ export function windowDiagnostic(value: unknown): { event: string; fields: Recor
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined
 
 /** A daemon refusal: its message, code and, for a move to Done it asks to confirm, its reason. */
-export class BridgeError extends Error {
-  constructor(message: string, readonly code?: string, readonly reason?: string) { super(message) }
-}
-
-/** Runs a board operation, turning the daemon's refusal into an Outcome the renderer shows. */
-async function outcome<T>(operation: () => Promise<T>): Promise<Outcome<T>> {
-  try {
-    return { ok: true, value: await operation() }
-  } catch (error) {
-    if (error instanceof BridgeError) return { ok: false, message: error.message, code: error.code, reason: error.reason }
-    return { ok: false, message: error instanceof Error ? error.message : String(error) }
-  }
-}
+export { BridgeError } from './outcome'
 
 /** The pull requests a record links: its linked ones, then its worktrees' (current and past). */
 function pullRequests(record: Record<string, unknown>): { number: number; url: string }[] {
@@ -677,10 +667,20 @@ export function task(value: unknown): Task {
       .map(linkedPullRequest).filter((item): item is LinkedPullRequest => item !== undefined),
     workspaceRoots: paths(record.workspaceRoots),
     scheduleSourceTaskID: isID(record.scheduleSourceTaskID) ? record.scheduleSourceTaskID as string : undefined,
+    todos: todos(record.todos),
+    pendingCommentCount: typeof record.pendingCommentCount === 'number' ? record.pendingCommentCount : 0,
     // The card's usage indicators: its token counter, and the conversation its CPU sample is keyed by.
     tokenCounter: tokenCounter(record.tokenCounter),
     conversationID: text(({ codex: record.codexThreadID, claude: record.claudeSessionID, opencode: record.openCodeSessionID } as Record<string, unknown>)[conversationProvider as string])
   }
+}
+
+const todoStatuses = ['pending', 'in_progress', 'completed', 'cancelled']
+/** A task's todos (TaskTodo), dropping any the window couldn't show. */
+function todos(value: unknown): TaskTodo[] {
+  return (Array.isArray(value) ? value : []).flatMap((todo: any) =>
+    Number.isInteger(todo?.id) && typeof todo.title === 'string' && todoStatuses.includes(todo.status)
+      ? [{ id: todo.id, title: todo.title, status: todo.status }] : [])
 }
 
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : undefined
@@ -896,9 +896,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     // A test's installer fixture, which the daemon runs instead of the network installer only in a test bundle.
     if (variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER) fixture.__providerInstaller = variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER
   }
-  // DaemonClient.Configuration: the caller's Codex home, so the window, the CLI and the daemon
-  // share one Codex app-server and read the same threads.
-  if (variables.CODEX_HOME) fixture.__codexHome = variables.CODEX_HOME
+  // The caller's provider homes, as DaemonClient sends them, so a window and the CLI read the
+  // same Codex threads and Claude sessions (a side chat's fork, say) instead of each its own.
+  for (const [name, argument] of [['CODEX_HOME', '__codexHome'], ['CLAUDE_CONFIG_DIR', '__claudeConfigDirectory']]) {
+    // A development profile's own Claude configuration (above) stays the one its turns use.
+    if (variables[name]) fixture[argument] ??= variables[name]!
+  }
   // BridgeContract.environmentNamesToForward: the session's names and, from a development
   // profile, its PLAYHOUSE_E2E_* overrides, which the daemon applies to work a request starts
   // (a pull request mode's follow-up polls, for one) after checking its own identity.
@@ -961,7 +964,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
    * connection, which ends the daemon's subscription; `done` resolves with its result, or null.
    */
   function stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void,
-    failed?: (error: { message: string; code?: string }) => void, actionID?: string) {
+    failed?: (error: BridgeError) => void, actionID?: string) {
     let client: ReturnType<typeof createConnection> | undefined
     let stopped = false
     const done = new Promise<unknown>(resolve => {
@@ -989,7 +992,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
               continue
             }
             if (kind !== 'response' || value.id !== id) throw Error('Invalid bridge response')
-            if (value.ok !== true) failed?.({ message: text(value.error?.message) ?? 'Bridge request failed', code: text(value.error?.code) })
+            if (value.ok !== true) failed?.(new BridgeError(text(value.error?.message) ?? 'Bridge request failed', text(value.error?.code), text(value.error?.reason)))
             resolve(value.ok === true ? value.result : null)
             client!.destroy()
             return
@@ -1025,6 +1028,19 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
   const agents = agentsOperations(request, stream, async () => { await startup }, outcome)
 
   return {
+    /** The conversation panels' operations (artifacts, comments, side chats, chat pages and bubbles). */
+    panels: panels(async (command, args = {}, timeout = 15_000) => {
+      await startup
+      return request(command, undefined, args, timeout)
+    }, async (command, args, event) => {
+      await startup
+      let error: BridgeError | undefined
+      const watch = stream(command, args, event, failure => { error = failure })
+      const result = await watch.done
+      if (error) throw error
+      if (result === null) throw Error('The daemon stopped answering.')
+      return result
+    }),
     ...usage,
     ...agents,
     /** The board's columns: every task but the Done ones, which the archive pages. */
@@ -1343,15 +1359,15 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       requireID(taskID)
       const value = (options ?? {}) as HistoryRequest
       const limit = value.limit ?? 80
-      const messageID = (key: 'before' | 'after') => {
+      const messageID = (key: 'before' | 'after' | 'page') => {
         const id = value[key]
         if (id === undefined) return undefined
         if (typeof id !== 'string' || !id || id.length > 500) throw Error('Invalid message')
         return id
       }
       if (!Number.isInteger(limit) || limit < 1 || limit > historyPageLimit) throw Error('Invalid page')
-      const before = messageID('before'), after = messageID('after')
-      if (before && after) throw Error('Invalid page')
+      const before = messageID('before'), after = messageID('after'), page = messageID('page')
+      if ([before, after, page].filter(Boolean).length > 1) throw Error('Invalid page')
       const check = value.checkSubmission === undefined ? {} : {
         checkSubmission: messageText(value.checkSubmission, 'submission'),
         ...(value.submittedAfter === undefined ? {} : { submittedAfter: itemID(value.submittedAfter, 'message') })
@@ -1360,7 +1376,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         await startup
         return conversationPage(await request('conversation.history', undefined, {
           taskID, limit: String(limit), deferImages: true, deferToolCalls: true, presentation: true, includeTask: value.includeTask === true,
-          ...(before ? { before } : {}), ...(after ? { after } : {}), ...check
+          ...(before ? { before } : {}), ...(after ? { after } : {}), ...(page ? { page } : {}), ...check
         }, 60_000))
       })
     },
@@ -1558,6 +1574,9 @@ export function conversationRuntime(value: unknown, connection = 1): Conversatio
       stateThreadID: typeof goal.stateThreadID === 'string' && goal.stateThreadID.length <= 256 ? goal.stateThreadID : undefined
     },
     waitingReplyTurns: Object.fromEntries(Object.entries(record.waitingReplyTurns && typeof record.waitingReplyTurns === 'object' ? record.waitingReplyTurns : {})
-      .filter((entry): entry is [string, string] => entry[0].length <= 64 && typeof entry[1] === 'string' && entry[1].length <= 256))
+      .filter((entry): entry is [string, string] => entry[0].length <= 64 && typeof entry[1] === 'string' && entry[1].length <= 256)),
+    activeTurnGenerations: Object.fromEntries(Object.entries(record.activeTurnGenerations && typeof record.activeTurnGenerations === 'object'
+      ? record.activeTurnGenerations as Record<string, unknown> : {})
+      .filter((entry): entry is [string, string] => entry[0].length <= 64 && typeof entry[1] === 'string' && entry[1].length <= 64))
   }
 }

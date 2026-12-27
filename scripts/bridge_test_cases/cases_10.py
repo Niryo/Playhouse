@@ -160,10 +160,16 @@ class BridgeTestCases10:
             self.call_cli("task", "comments", task["id"], "--json", json.dumps(returned), "--append")[0]
         )
         self.assertEqual(appended["pendingCommentCount"], 3, "Appending adds only comments not already saved.")
+        # The window restores its highlights from the saved list: every field, in the order added.
+        listed = self.assert_success(self.call_cli("task", "comments", task["id"], "list")[0])["comments"]
+        self.assertEqual([item["id"] for item in listed], [pending[0]["id"], pending[1]["id"], returned[1]["id"]])
+        self.assertEqual({key: listed[1][key] for key in pending[1]}, pending[1], "A listed comment keeps its source range and text.")
         # The composer chip's Discard comments badge saves an empty list the same way.
         cleared = self.assert_success(self.call_cli("task", "comments", task["id"], "--json", "[]")[0])
         self.assertEqual(cleared["pendingCommentCount"], 0, "An empty list discards every unsent comment.")
         self.assertEqual(cleared["savedPrompt"], "A typed draft", "Clearing comments leaves the typed draft alone.")
+        self.assertEqual(self.assert_success(self.call_cli("task", "comments", task["id"], "list")[0])["comments"], [])
+        self.assert_failure(self.call_cli("task", "comments", "00000000-0000-0000-0000-000000000000", "list", expected_status=3)[0], "not_found")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task["id"])[0])["pendingCommentCount"], 0)
         # A send clears the saved comments the same way, after which they are no longer editable.
         self.assert_failure(self.call_cli(

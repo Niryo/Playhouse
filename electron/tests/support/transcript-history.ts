@@ -187,8 +187,11 @@ export async function revealInConversation(page: Page, target: Locator): Promise
       if (++still >= 2) break
     } else still = 0
     previous = box.y
-    if (box.y < viewport.y) await wheel(page, -Math.min(200, viewport.y - box.y + 24))
-    else await wheel(page, Math.min(200, box.y + box.height - (viewport.y + viewport.height) + 24))
+    // The margin past the edge stays within the room the target leaves, so a target nearly as
+    // tall as the view settles inside it instead of overshooting one edge and then the other.
+    const margin = Math.min(24, Math.max(0, (viewport.height - box.height) / 2))
+    if (box.y < viewport.y) await wheel(page, -Math.min(200, viewport.y - box.y + margin))
+    else await wheel(page, Math.min(200, box.y + box.height - (viewport.y + viewport.height) + margin))
     await page.waitForTimeout(100)
   }
   return isFullyVisibleIn(page, target)

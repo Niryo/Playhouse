@@ -83,12 +83,50 @@ function frontmatterEntries(header: string[]): FrontmatterEntry[] {
   return entries
 }
 
-/** An inline token's HTML and its shown text (no Markdown marks). */
-function inline(token: Token | undefined): { html: string; text: string } {
-  if (!token?.children) return { html: '', text: '' }
-  const html = md.renderer.renderInline(token.children, md.options, {})
-  const text = token.children.map(child => child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : child.type === 'image' ? '' : child.content).join('')
+/**
+ * A reply's answer to a comment starts its line with `:playhouse-annotation{index="N"}` (or the
+ * older `codex-annotation`), which shows as its label: "N." at the start of its block, else
+ * "Comment N" (replaceResponseAnnotationMarkers). The label carries its zero-based index, which
+ * the transcript resolves against the comments the turn was sent with.
+ */
+const markerPattern = /:(?:playhouse|codex)-annotation\{index="(\d+)"\}/
+const markerText = new RegExp(markerPattern.source, 'g')
+const markerHTML = /:(?:playhouse|codex)-annotation\{index=&quot;(\d+)&quot;\}/g
+const markerLabel = (index: number, atStart: boolean) => atStart ? `${index + 1}.` : `Comment ${index + 1}`
+
+/** An inline token list's HTML and its shown text (no Markdown marks), annotation markers labelled. */
+function inlineChildren(children: Token[]): { html: string; text: string } {
+  const rendered = md.renderer.renderInline(children, md.options, {})
+  const html = rendered.replace(markerHTML, (_, index: string, at: number) =>
+    `<span class="ph-annotation" data-annotation-index="${Number(index)}">${markerLabel(Number(index), at === 0)}</span>`)
+  const plain = children.map(child => child.type === 'softbreak' || child.type === 'hardbreak' ? ' ' : child.type === 'image' ? '' : child.content).join('')
+  const text = plain.replace(markerText, (_, index: string, at: number) => markerLabel(Number(index), at === 0))
   return { html, text }
+}
+
+function inline(token: Token | undefined): { html: string; text: string } {
+  return token?.children ? inlineChildren(token.children) : { html: '', text: '' }
+}
+
+/** A paragraph's lines, where each line holding an annotation marker is its own block (MarkdownDocument). */
+function paragraphParts(token: Token | undefined, firstLine: number): { line: number; children: Token[] }[] {
+  const children = token?.children ?? []
+  const lines: Token[][] = [[]]
+  for (const child of children) {
+    if (child.type === 'softbreak') lines.push([])
+    else lines[lines.length - 1].push(child)
+  }
+  const marked = (line: Token[]) => line.some(child => child.type === 'text' && markerPattern.test(child.content))
+  if (lines.length < 2 || !lines.some(marked)) return [{ line: firstLine, children }]
+  const parts: { line: number; children: Token[] }[] = []
+  lines.forEach((line, index) => {
+    const last = parts[parts.length - 1]
+    if (!marked(line) && last && !last.children.some(child => child.type === 'text' && markerPattern.test(child.content))) {
+      const softbreak = children.find(child => child.type === 'softbreak')!
+      last.children.push(softbreak, ...line)
+    } else parts.push({ line: firstLine + index, children: [...line] })
+  })
+  return parts
 }
 
 /** Cell text as inline HTML. */
@@ -137,7 +175,9 @@ function blocks(source: string, firstLine: number): MarkdownBlock[] {
           out.push(item.number != null
             ? { id: line(item.token), kind: 'orderedListItem', number: item.number, ...content }
             : { id: line(item.token), kind: 'listItem', ...content })
-        } else out.push({ id: line(token), kind: 'paragraph', ...content })
+        } else {
+          for (const part of paragraphParts(tokens[index + 1], line(token))) out.push({ id: part.line, kind: 'paragraph', ...inlineChildren(part.children) })
+        }
         break
       }
       case 'fence': case 'code_block': {

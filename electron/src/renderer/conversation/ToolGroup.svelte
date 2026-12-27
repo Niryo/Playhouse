@@ -8,6 +8,8 @@
   import type { TranscriptStore } from './store.svelte'
   import type { ToolGroup } from './timeline'
   import ToolCallRow from './ToolCallRow.svelte'
+  import ChatPageRecallRow from './ChatPageRecallRow.svelte'
+  import { recalledChatPageID } from './timeline'
 
   let { store, group, prefix = 'conversation-tool-group' }: { store: TranscriptStore; group: ToolGroup; prefix?: string } = $props()
 
@@ -28,7 +30,9 @@
   }
 </script>
 
-{#if !group.deferred && group.calls.length === 1}
+{#if !group.deferred && group.calls.length === 1 && recalledChatPageID(group.calls[0])}
+  <ChatPageRecallRow activity={group.calls[0]} />
+{:else if !group.deferred && group.calls.length === 1}
   <ToolCallRow {store} call={group.calls[0]} />
 {:else}
   <div class="group">

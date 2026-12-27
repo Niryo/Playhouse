@@ -1323,7 +1323,8 @@ def run_reattach_turn(runtime):
             elif turn_uuid is None:
                 turn_uuid = message.get("uuid")
                 runtime.write({"type": "system", "subtype": "init", "session_id": runtime.argument("--session-id") or runtime.argument("--resume")})
-                runtime.text("msg_reattach_before", "Before restart.")
+                # Each turn its own message ID, as a provider gives them; a chat runs several such turns.
+                runtime.text(f"msg_reattach_before_{turn_uuid}", "Before restart.")
                 # A compaction starts before the daemon dies and ends after it; with no uuid,
                 # the next daemon cannot know the row the first one reported for it.
                 if runtime.Path(f"{base}.reattach-compact").exists():
@@ -1392,12 +1393,12 @@ def run_reattach_turn(runtime):
             end_compaction()
         if reporting is None and runtime.Path(f"{base}.reattach-release-quiet").exists():
             runtime.Path(f"{base}.reattach-release-quiet").unlink()
-            runtime.text("msg_reattach_after", "After restart.")
+            runtime.text(f"msg_reattach_after_{turn_uuid}", "After restart.")
             finish()
         if reporting is None and runtime.Path(f"{base}.reattach-release").exists():
             runtime.Path(f"{base}.reattach-release").unlink()
             end_compaction()
-            runtime.text("msg_reattach_after", "After restart.")
+            runtime.text(f"msg_reattach_after_{turn_uuid}", "After restart.")
             command = runtime.report_command(instructions, "task outcome", "waiting-response")
             # Like a tool call, the report runs while the turn keeps reading its input.
             reporting = runtime.subprocess.Popen(runtime.shlex.split(command), stdout=runtime.subprocess.DEVNULL, stderr=runtime.subprocess.DEVNULL) \
