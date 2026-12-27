@@ -55,7 +55,16 @@
     {"id": "plugins", "name": "Plugins and catalog", "owner": "13", "electron": "pending", "views": ["Playhouse/Views/PluginCatalogView.swift", "Playhouse/Views/AtomCatalogPage.swift", "Playhouse/Views/PluginAuthoringViews.swift", "Playhouse/Views/PluginManagement.swift", "Playhouse/Views/PluginSurface.swift", "Playhouse/Views/PluginHost/PluginHost.swift", "Playhouse/Views/PluginHost/PluginRegistry.swift", "Playhouse/Views/PluginHost/PluginSlot.swift", "Playhouse/Views/PluginHost/PluginSurfaceView.swift", "Playhouse/Views/BuiltInPlugins/BuiltInPluginView.swift"], "states": ["Plugins menu", "Debug menu", "Plugin Catalog", "plugin authoring editor", "plugin surfaces in their slots"], "fixtures": ["plugins-menu-dark", "debug-menu-dark", "plugin-catalog-dark"]},
     {"id": "updates", "name": "Updates", "owner": "15", "electron": "partial", "views": ["Playhouse/App/UpdateController.swift"], "states": ["Update button", "release notes", "download progress", "restart now"], "fixtures": []}
   ],
-  "acceptedWeakening": [],
+  "acceptedWeakening": [
+    {
+      "kind": "assertions",
+      "id": "test_codex_async_question_queued_answer_retries",
+      "suite": "playwright",
+      "from": 35,
+      "to": 34,
+      "reason": "The reopened card must still show Pending. The test now uses expect.poll to wait up to 10 seconds for the transcript to load. The static counter omits expect.poll, although the same cardShows check and toBe(true) assertion remain."
+    }
+  ],
   "cases": {
     "test_agents_info_usage_recovers_when_account_reads_fail": {"owner": "12", "status": "ported", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"], "playwright": "electron/tests/agents-info.spec.ts", "expectationHash": "22410d6c7be58566", "note": "Every native assertion is ported, with the same Codex app-server and Claude Code fixtures and their account-read error markers."},
     "test_standalone_chat_legacy_hidden_task_migrates": {"owner": "10", "status": "ported", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"], "playwright": "electron/tests/standalone-chat-legacy.spec.ts", "expectationHash": "2177040c775869f4"},
