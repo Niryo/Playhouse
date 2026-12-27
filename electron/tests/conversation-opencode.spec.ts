@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
-import { noTurnIsRunning, transcriptContains, transcriptMessage, until } from './support/transcript-live'
+import { transcriptContains, transcriptMessage, until } from './support/transcript-live'
 import { expandActivityDetails, frame, labelOf, openToolCallGroup, scrollTranscriptUntilExists } from './support/transcript-tools'
 import {
   createOpenCodeTask, createSkillsTask, historyTexts, installOpenCodeFixture, jsonLines, killDaemon, makeSkillRepository, openCodeLaunches,
@@ -15,18 +15,46 @@ import {
  * OpenCode conversations (PlayhouseUITests+Cases36): turns on the one shared `opencode serve`,
  * their tool rows, resumed and recovered sessions, and what OpenCode's server reports.
  *
- * The native cases send from the composer, which Electron 09 ports; here the CLI sends the same
- * message (`conversation send`) and the open window follows the turn through the daemon's
- * conversation watch. The composer's provider menu, model picker and plan toggle are Electron
- * 09's too, so their CLI equivalents (`monitor models`, `conversation models`, `conversation
- * model set`, `send --mode plan`) stand in and each picker step is listed as outstanding.
+ * The native cases send from the composer, and so do these: its provider menu, model picker, Plan
+ * toggle and Send drive the turns, and its error banner shows a failed turn's message. Sends the
+ * native cases make with runCLI stay on the CLI.
  */
 
 const resolved = (path: string) => { try { return realpathSync(path) } catch { return resolve(path) } }
 
+const composer = (page: Page) => page.getByTestId('message-composer')
+const picker = (page: Page) => page.getByTestId('model-picker-menu')
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible({ timeout: 15_000 })
+  await composer(page).click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** setPlanMode: the Plan button turns plan mode on or off. */
+async function setPlanMode(page: Page, on: boolean) {
+  const plan = page.getByTestId('conversation-plan-button')
+  await expect(plan, 'The composer should show its Plan button.').toBeVisible({ timeout: 10_000 })
+  if ((await plan.getAttribute('data-accessibility-value') === 'On') !== on) await plan.click()
+  await expect(plan, `The Plan button should turn plan mode ${on ? 'on' : 'off'}.`).toHaveAttribute('data-accessibility-value', on ? 'On' : 'Off', { timeout: 5_000 })
+}
+
+/** chooseModelOption: clicks a row of the open model popover and checks it is the one now checked. */
+async function chooseModelOption(page: Page, id: string) {
+  const option = page.getByTestId(`model-option-${id}`)
+  await expect(option, `The model popover lists model-option-${id}.`).toBeVisible({ timeout: 10_000 })
+  await option.click()
+  await expect(option, `The click checks model-option-${id}, not a row beside it.`).toHaveAttribute('data-accessibility-value', 'Selected', { timeout: 5_000 })
+}
+
 /**
  * assertOpenCodeLaunchSharesGallery: Playhouse passes OpenCode none of the gallery for a turn sent
- * for the task: OpenCode uses what it finds in the task's working folder itself.
+ * from the window: OpenCode uses what it finds in the task's working folder itself.
  */
 async function assertOpenCodeLaunchSharesGallery(playhouse: Playhouse, page: Page, caseID: string, executable: string) {
   const root = join(playhouse.dataDirectory, 'opencode-shared')
@@ -49,8 +77,7 @@ async function assertOpenCodeLaunchSharesGallery(playhouse: Playhouse, page: Pag
   expect(planner, 'The @ mention menu lists the .opencode/agents agent.').toBeTruthy()
   expect(String(planner.reference ?? ''), JSON.stringify(planner)).toContain('the OpenCode agent `oc-planner`')
   await openTaskFromAnywhere(page, 'OpenCode shared gallery')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Use the gallery.')
+  await sendFromComposer(page, 'Use the gallery.')
   const turn = await waitForOpenCodeTurn(playhouse, page, executable, 'Use the gallery.')
   expect(String(turn.instructions ?? ''), "A rule OpenCode doesn't read itself isn't added.").not.toContain('Shared OpenCode rule marker.')
   expect((turn.permissions ?? []).length, 'A skill turned off in Playhouse adds no rule: OpenCode uses what it finds.').toBe(0)
@@ -76,37 +103,39 @@ test('test_opencode_turn_runs_tools_and_resumes_session', async ({ playhouse }) 
   page.on('pageerror', error => console.error(error))
   const primary = playhouse.repository('primary'), secondary = playhouse.repository('secondary')
   const taskID = createOpenCodeTask(playhouse, 'OpenCode tools', [primary, secondary])
-  // The native app warms every provider's model catalog at launch (DaemonClient.warmModelCatalogs);
-  // the Electron window has no model picker yet (Electron 09) and so no warm-up, so the CLI runs the
-  // same catalog refresh.
-  playhouse.cli('monitor', 'models', '--provider', 'opencode')
+  // The window warms every provider's model catalog once the daemon runs (warmModelCatalogs).
   await expect.poll(() => (playhouse.cli('conversation', 'models', taskID, '--cached').models ?? []).some((model: any) => model.id === 'fixture/fast'), {
-    timeout: 15_000, message: 'The catalog refresh saves OpenCode models.'
+    timeout: 15_000, message: 'Startup warms OpenCode models'
   }).toBe(true)
   await openTaskFromAnywhere(page, 'OpenCode tools')
-  // OUTSTANDING (the composer's provider menu is Electron 09's): the native case checks that
-  // conversation-provider-menu names OpenCode, opens it, finds conversation-provider-opencode and
-  // captures opencode-1-provider-menu and opencode-1-provider-menu-item.
-  expect(playhouse.cli('task', 'get', taskID).conversationProvider, "The task's provider is OpenCode.").toBe('opencode')
+  const providerMenu = page.getByTestId('conversation-provider-menu')
+  await expect(providerMenu, "The composer names OpenCode as the task's provider.").toHaveAttribute('aria-label', /OpenCode/, { timeout: 10_000 })
+  await providerMenu.click()
+  const openCodeItem = page.getByTestId('conversation-provider-opencode')
+  await expect(openCodeItem, 'The provider menu offers OpenCode.').toBeVisible({ timeout: 5_000 })
+  await attachScreenshot(page, TOOLS, 'opencode-1-provider-menu')
+  await attachElementScreenshot(openCodeItem, TOOLS, 'opencode-1-provider-menu-item')
+  await page.keyboard.press('Escape')
+  await expect(openCodeItem, 'Escape closes the provider menu.').toHaveCount(0, { timeout: 5_000 })
 
-  // The model list a new OpenCode session offers, read as the picker reads it.
-  // OUTSTANDING (the model picker is Electron 09's): the native case checks model-picker-menu shows
-  // OpenCode's default "Fixture Fast", opens it to model-option-fixture/deep and -fixture/fast with
-  // no model-option-builtin/free, captures opencode-1-model-picker, picks Fixture Deep there and
-  // checks the picker then reads "Fixture Deep". The CLI lists and sets the same model here.
-  const models: string[] = (playhouse.cli('conversation', 'models', taskID).models ?? []).map((model: any) => model.id)
-  expect(models, "The list holds OpenCode's models.").toEqual(expect.arrayContaining(['fixture/fast', 'fixture/deep']))
+  // The model picker lists the models a new OpenCode session offers, OpenCode's own default checked.
+  await expect(picker(page), "The picker shows OpenCode's default model.").toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 15_000 })
+  await picker(page).click()
+  await expect(page.getByTestId('model-option-fixture/deep'), "The picker lists OpenCode's models.").toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('model-option-fixture/fast'), "The picker lists OpenCode's models.").toBeVisible()
   expect(existsSync(transient), 'OpenCode answered once with only its built-in models.').toBe(false)
-  expect(models, "The list OpenCode answered while it loaded isn't shown.").not.toContain('builtin/free')
-  playhouse.cli('conversation', 'model', taskID, 'set', 'fixture/deep')
-  await expect.poll(() => playhouse.cli('conversation', 'model', taskID).modelID, { timeout: 10_000, message: 'Choosing a model saves it for the task.' })
+  await expect(page.getByTestId('model-option-builtin/free'), "The list OpenCode answered while it loaded isn't shown.").toHaveCount(0)
+  await attachScreenshot(page, TOOLS, 'opencode-1-model-picker')
+  await chooseModelOption(page, 'fixture/deep')
+  await picker(page).click()
+  await expect.poll(() => playhouse.cli('conversation', 'model', taskID).modelID, { timeout: 10_000, message: 'Choosing a model in the picker saves it for the task.' })
     .toBe('fixture/deep')
+  await expect(picker(page)).toHaveAttribute('aria-label', /Fixture Deep/, { timeout: 10_000 })
 
   const target = join(primary, 'opencode-fixture.txt')
   rmSync(target, { force: true })
   try {
-    // CLI substitution for the composer's send (Electron 09).
-    playhouse.cli('conversation', 'send', taskID, '--message', '[[tools]] [[late-prompt-reply]] Update the fixture file.')
+    await sendFromComposer(page, '[[tools]] [[late-prompt-reply]] Update the fixture file.')
     const first = await waitForOpenCodeTurn(playhouse, page, executable, '[[tools]]')
     expect(first.model).toBe('fixture/deep')
     expect(new Set((first.additionalDirectories ?? []).map(resolved)), "The task's other roots are allowed to the session.").toEqual(new Set([resolved(secondary)]))
@@ -134,36 +163,34 @@ test('test_opencode_turn_runs_tools_and_resumes_session', async ({ playhouse }) 
     await attachElementScreenshot(shellRow, TOOLS, 'opencode-2-shell-row')
     const session: string = playhouse.cli('task', 'get', taskID).openCodeSessionID
     expect(session, 'The task keeps its OpenCode session.').toBeTruthy()
-    // The native case waits for the composer's Stop button to go; the window has no composer
-    // controls yet, so the daemon's runtime says the turn settled.
-    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 10_000, message: 'The first turn settled.' }).toBe(true)
+    await expect(page.getByTestId('pause-response-button'), 'The first turn settled.').toHaveCount(0, { timeout: 10_000 })
     const serverTurns = openCodeServerManifest(playhouse)?.turns
     expect(serverTurns, 'The shared server has its manifest.').toBeTruthy()
     expect(serverTurns[session], 'The delayed prompt reply must not restore the finished turn.').toBeUndefined()
 
-    // CLI substitution for the composer's send (Electron 09).
-    playhouse.cli('conversation', 'send', taskID, '--message', 'Anything else?')
+    await sendFromComposer(page, 'Anything else?')
     const second = await waitForOpenCodeTurn(playhouse, page, executable, 'Anything else?')
     expect(second.sessionId, 'The second turn resumes the same OpenCode session.').toBe(session)
     expect(String(second.prompt ?? '')).not.toContain('<playhouse-handoff-context>')
     await expect(transcriptMessage(page, 'OpenCode fixture answered in build mode with fixture/deep.')).toBeAttached({ timeout: 15_000 })
 
-    // CLI substitution for the composer's plan toggle and send (Electron 09): `--mode plan`.
-    playhouse.cli('conversation', 'send', taskID, '--message', 'Plan the next change.', '--mode', 'plan')
+    await setPlanMode(page, true)
+    await sendFromComposer(page, 'Plan the next change.')
     const planned = await waitForOpenCodeTurn(playhouse, page, executable, 'Plan the next change.')
     expect(planned.mode).toBe('plan')
     await expect(transcriptMessage(page, 'OpenCode fixture answered in plan mode with fixture/deep.'), 'The plan-mode answer appears after the earlier ones.')
       .toBeAttached({ timeout: 15_000 })
+    await setPlanMode(page, false)
     await attachScreenshot(page, TOOLS, 'opencode-3-resumed-and-plan')
 
     // Switching a large session's model compacts it first, through OpenCode's own compaction.
     playhouse.cli('settings', 'set-auto-compaction', '--enabled', 'true', '--minimum', '10000')
-    // OUTSTANDING (the model picker is Electron 09's): the native case picks model-option-fixture/fast
-    // in the picker and checks it then reads "Fixture Fast"; the CLI switches the model here.
-    playhouse.cli('conversation', 'model', taskID, 'set', 'fixture/fast')
+    await picker(page).click()
+    await chooseModelOption(page, 'fixture/fast')
+    await picker(page).click()
+    await expect(picker(page), 'The picker switches the task to Fixture Fast.').toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 10_000 })
     await expect.poll(() => playhouse.cli('conversation', 'model', taskID).modelID, { timeout: 10_000, message: 'The task switches to Fixture Fast.' }).toBe('fixture/fast')
-    // CLI substitution for the composer's send (Electron 09).
-    playhouse.cli('conversation', 'send', taskID, '--message', 'After the model switch.')
+    await sendFromComposer(page, 'After the model switch.')
     await waitForOpenCodeTurn(playhouse, page, executable, 'After the model switch.')
     expect(jsonLines(executable + '.compactions').map(entry => entry?.sessionId)).toEqual([session])
     const switchedAnswer = transcriptMessage(page, 'OpenCode fixture answered in build mode with fixture/fast.')
@@ -248,8 +275,7 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   page.on('pageerror', error => console.error(error))
   const taskID = createOpenCodeTask(playhouse, 'OpenCode recovery', [playhouse.repository('primary')])
   await openTaskFromAnywhere(page, 'OpenCode recovery')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Remember the word lantern.')
+  await sendFromComposer(page, 'Remember the word lantern.')
   await waitForOpenCodeTurn(playhouse, page, executable, 'lantern')
   const lost: string = playhouse.cli('task', 'get', taskID).openCodeSessionID
   expect(lost).toBeTruthy()
@@ -264,8 +290,7 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   page.on('pageerror', error => console.error(error))
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 20_000 })
   await openTaskFromAnywhere(page, 'OpenCode recovery')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', 'What word?')
+  await sendFromComposer(page, 'What word?')
   const recovered = await waitForOpenCodeTurn(playhouse, page, executable, 'What word?')
   expect(String(recovered.prompt ?? ''), 'The new session starts with the earlier conversation.').toContain('Remember the word lantern.')
   const replaced: string = playhouse.cli('task', 'get', taskID).openCodeSessionID
@@ -286,16 +311,17 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   expect(answerBox!.y, 'The recovered answer follows the message that recovered it.').toBeGreaterThan(messageBox!.y)
   await attachScreenshot(page, RECOVERY, 'opencode-9-recovered-session')
 
-  // CLI substitution for the composer's send (Electron 09): the failed turn reports its error to
-  // the sender. OUTSTANDING (the composer's error banner is Electron 09's): the native case checks
-  // codex-chat-error names `opencode auth login` and captures opencode-10-auth-error and
-  // opencode-10-auth-error-detail.
-  const failed = rawCLIWith(playhouse, {}, 'conversation', 'send', taskID, '--message', '[[auth]] Try.')
-  expect(failed.status, failed.text).toBe(1)
-  expect(failed.text, 'The failed turn says how to give OpenCode a model provider.').toContain('opencode auth login')
+  await sendFromComposer(page, '[[auth]] Try.')
+  const authError = page.getByTestId('codex-chat-error')
+  await expect(authError, 'The failed turn shows how to give OpenCode a model provider.').toContainText('opencode auth login', { timeout: 20_000 })
+  await attachScreenshot(page, RECOVERY, 'opencode-10-auth-error')
+  await attachElementScreenshot(authError, RECOVERY, 'opencode-10-auth-error-detail')
   await assertOpenCodeServerFeatures(playhouse, page, executable)
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', '[[subagent]] Look around.')
+  // The refused sign-in turn may have returned its prompt to the composer; start from an empty one.
+  await composer(page).click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Backspace')
+  await sendFromComposer(page, '[[subagent]] Look around.')
   await waitForOpenCodeTurn(playhouse, page, executable, '[[subagent]]')
   await expect(transcriptMessage(page, "OpenCode fixture's explore agent reported back.")).toBeAttached({ timeout: 15_000 })
   expect(await expandActivityDetails(page), "The turn's work opens.").toBe(true)
@@ -369,23 +395,18 @@ test('test_opencode_tasks_share_one_server_with_native_discovery', async ({ play
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
-  // The native app runs a model catalog refresh at launch (DaemonClient.warmModelCatalogs), which
-  // races the first turn; the Electron window has no model picker yet (Electron 09), so the CLI
-  // starts the same refresh alongside the first send.
-  const refresh = playhouse.startCLI({}, 'monitor', 'models', '--provider', 'opencode')
+  // The window runs a model catalog refresh as its daemon starts (warmModelCatalogs), which races
+  // the first turn on the same shared server.
   const firstID = createSkillsTask(playhouse, 'OpenCode shared first', [first], 'opencode')
   const secondID = createSkillsTask(playhouse, 'OpenCode shared second', [second], 'opencode')
   const answer = 'OpenCode fixture answered in build mode with fixture/fast.'
   await openTaskFromAnywhere(page, 'OpenCode shared first')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', firstID, '--message', 'First repository.')
+  await sendFromComposer(page, 'First repository.')
   const firstTurn = await waitForOpenCodeTurn(playhouse, page, executable, 'First repository.')
   await expect(transcriptMessage(page, answer), "The first task's answer shows.").toBeAttached({ timeout: 15_000 })
   await attachScreenshot(page, SHARED, 'opencode-13-first-task-turn')
-  expect((await refresh.finish()).status, 'The catalog refresh finishes.').toBe(0)
   await openTaskFromAnywhere(page, 'OpenCode shared second')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', secondID, '--message', 'Second repository.')
+  await sendFromComposer(page, 'Second repository.')
   const secondTurn = await waitForOpenCodeTurn(playhouse, page, executable, 'Second repository.')
   await expect(transcriptMessage(page, answer), "The second task's answer shows.").toBeAttached({ timeout: 15_000 })
   await attachScreenshot(page, SHARED, 'opencode-13-second-task-turn')
@@ -408,8 +429,7 @@ test('test_opencode_tasks_share_one_server_with_native_discovery', async ({ play
   playhouse.cli('mcp', 'create', '--scope', 'global', '--name', 'oc-global-tool', '--command', 'node', '--arg', 'global.js')
   expect(existsSync(join(playhouse.dataDirectory, 'opencode-runs/shared-config')), 'Playhouse writes no OpenCode config.').toBe(false)
   await openTaskFromAnywhere(page, 'OpenCode shared first')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', firstID, '--message', 'After the global change.')
+  await sendFromComposer(page, 'After the global change.')
   const changed = await waitForOpenCodeTurn(playhouse, page, executable, 'After the global change.')
   expect(changed.mcp?.['oc-global-tool']).toBeUndefined()
   expect(openCodeLaunches(executable).length, 'The change starts no server.').toBe(1)
@@ -424,8 +444,7 @@ test('test_opencode_tasks_share_one_server_with_native_discovery', async ({ play
   expect(pid, 'The server manifest records its process.').toBeGreaterThan(0)
   process.kill(pid, 'SIGKILL')
   await expect.poll(() => processIsAlive(serverProcess), { timeout: 15_000, message: 'The OpenCode server process is gone.' }).toBe(false)
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', firstID, '--message', 'After the server stopped.')
+  await sendFromComposer(page, 'After the server stopped.')
   const after = await waitForOpenCodeTurn(playhouse, page, executable, 'After the server stopped.')
   expect(openCodeLaunches(executable).length, 'The next turn starts one new server.').toBe(2)
   expect(after.sessionId, "The task continues its OpenCode session on the new server.").toBe(session)

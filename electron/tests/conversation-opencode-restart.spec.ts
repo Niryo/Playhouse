@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
 import { transcriptMessage, until } from './support/transcript-live'
@@ -17,9 +18,21 @@ import {
  * The native cases run on a private bridge service so killing its daemon spares the UI runner's;
  * every Electron profile already has its own daemon, so the profile's daemon is the one killed.
  * The window's event subscription reconnects (starting the next daemon) and its open transcript
- * re-reads and follows the conversation when it does. The native cases send from the composer,
- * which Electron 09 ports; the CLI sends the same held turn without waiting for it here.
+ * re-reads and follows the conversation when it does. The turns are sent from the composer, as
+ * natively; a send whose daemon dies follows the task's turn on the next daemon (bridge.ts `runTurn`).
  */
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 15_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 const RESTART = 'test_opencode_turn_survives_daemon_restart'
 
@@ -34,8 +47,7 @@ test('test_opencode_turn_survives_daemon_restart', async ({ playhouse }) => {
   const taskID = createOpenCodeTask(playhouse, 'OpenCode restart', [playhouse.repository('primary')])
   await expect(card(page, 'OpenCode restart')).toBeVisible({ timeout: 10_000 })
   await openTaskFromAnywhere(page, 'OpenCode restart')
-  // CLI substitution for the composer's send (Electron 09); the held turn keeps the call running.
-  playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', '[[hold]] [[step]] Survive a restart.')
+  await sendFromComposer(page, '[[hold]] [[step]] Survive a restart.')
   try {
     await expect.poll(() => existsSync(executable + '.hold-ready'), { timeout: 20_000, message: 'The fixture holds the turn.' }).toBe(true)
     await expect(transcriptMessage(page, 'Holding the OpenCode turn.')).toBeAttached({ timeout: 10_000 })
@@ -90,8 +102,7 @@ test('test_opencode_turn_held_elsewhere_at_restart_is_followed_later', async ({ 
   const taskID = createOpenCodeTask(playhouse, 'OpenCode turn held elsewhere', [playhouse.repository('primary')])
   await expect(card(page, 'OpenCode turn held elsewhere')).toBeVisible({ timeout: 10_000 })
   await openTaskFromAnywhere(page, 'OpenCode turn held elsewhere')
-  // CLI substitution for the composer's send (Electron 09); the held turn keeps the call running.
-  playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', '[[hold]] [[step]] Keep working while another process holds the turn.')
+  await sendFromComposer(page, '[[hold]] [[step]] Keep working while another process holds the turn.')
   // Taken once the turn runs, as natively: a waiter armed earlier could take the free lock first.
   let holder: ReturnType<typeof conversationTurnLockWaiter> | undefined
   try {

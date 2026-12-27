@@ -1,3 +1,4 @@
+import sys
 from test_bridge_support import *
 from test_bridge_support import __file__
 
@@ -1257,7 +1258,16 @@ class BridgeTestCases22:
         self.assertEqual(cleared["savedPrompt"], "Summarize the week in detail.", "Clearing a schedule keeps its prompt as the draft.")
         self.assertTrue(cleared["hasUnsentDraft"])
         self.assert_success(self.call_cli("schedule", "set", task_id, "--prompt", "Summarize the week.", "--repeat", "daily", "--title", "Friday summary")[0])
+        self.assert_success(self.call_cli("schedule", "list")[0])
         self.assert_success(self.call_cli("task", "delete", task_id)[0])
+        # The daemon rechecks the scheduler agent (the login item) after each schedule change, as
+        # the native board does, so schedules set without the native window still run while the
+        # app is closed; reading the schedules rechecks nothing.
+        synced = [event.get("command") for event in self.diagnostic_events() if event.get("event") == "scheduler.agent.sync"]
+        expected = ["schedule.set", "schedule.set", "schedule.clear", "schedule.set", "task.delete"]
+        if sys.platform.startswith("linux"):
+            expected.insert(4, "schedule.list")  # The Linux timer has always rechecked after every schedule command.
+        self.assertEqual([command for command in synced if command != "task.move"], expected, synced)
         self.assertEqual(self.assert_success(self.call_cli("schedule", "list")[0])["tasks"], [])
 
         once_id = self.create_task("Sent by hand", provider="claude")["id"]

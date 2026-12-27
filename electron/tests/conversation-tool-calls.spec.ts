@@ -1,11 +1,24 @@
 import { rmSync } from 'node:fs'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import type { Page } from '@playwright/test'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { openTask, returnToBoard } from './support/transcript'
 import {
   activityDetails, disclosure, disclosureValue, expandLatestWorkedFor, frame, labelOf, messageWithText, openToolCallGroup,
   revealAllMessages, reveal, scrollTranscriptUntilExists, textOf, thinking, touch, turnIsActive, valueOf, waitForFile
 } from './support/transcript-tools'
+
+/** Types a message in the composer once it can take it, then presses Send for a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 /**
  * assertEarlierTurnToolCallsRenderInline (PlayhouseUITestSupport01): a tool-call turn and a later
@@ -30,9 +43,7 @@ async function assertEarlierTurnToolCallsRenderInline(playhouse: Playhouse, case
   await openTask(page, title)
   const row = (id: string) => page.getByTestId(`conversation-tool-call-${id}`)
   for (const [index, message] of ['Please show-tool-calls-inline.', 'Please reply simply.'].entries()) {
-    // The native case types each message in the composer, which Electron 09 ports; the CLI sends
-    // it here and the open window follows the store.
-    playhouse.cli('conversation', 'send', taskID, '--message', message)
+    await sendFromComposer(page, message)
     await expect.poll(() => {
       const messages: any[] = playhouse.cli('conversation', 'history', taskID).messages ?? []
       const user = messages.map(entry => entry.role === 'user' && entry.text === message).lastIndexOf(true)
@@ -202,9 +213,7 @@ test('test_claude_running_turn_shows_tool_calls_after_their_messages', async ({ 
     playhouse.cli('task', 'create', '--title', title, '--prompt', 'Fixture task description.', '--root', playhouse.repository('primary'), '--provider', 'claude')
     const taskID = playhouse.taskID(title)
     await openTask(page, title)
-    // The native case types the message in the composer, which Electron 09 ports; the CLI sends
-    // it here, left running while the fixture holds the turn, and the open window follows it.
-    const turn = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Please show-tool-calls-inline.')
+    await sendFromComposer(page, 'Please show-tool-calls-inline.')
     await waitForFile(ready, 30_000, 'The fixture should hold its turn after listing the files.')
 
     const intro = messageWithText(page, "I'll check the repository status first.")
@@ -271,7 +280,6 @@ test('test_claude_running_turn_shows_tool_calls_after_their_messages', async ({ 
       return messages.some(message => message.phase === 'final_answer') &&
         !(playhouse.cli('conversation', 'runtime').activeThreadIDs ?? []).includes(session)
     }, { timeout: 40_000, message: 'The fixture turn should finish with an answer.' }).toBe(true)
-    expect((await turn.finish()).response.ok).toBe(true)
     // The finished turn folds its progress, and the calls with it, into Worked for.
     await expect.poll(async () => {
       for (const id of callIDs) if (await page.getByTestId(`conversation-tool-call-${id}`).count()) return false

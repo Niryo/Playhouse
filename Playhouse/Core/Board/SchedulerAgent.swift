@@ -33,10 +33,14 @@ package enum SchedulerAgent {
             }
         }
         #else
-        let hasWork: Bool? = await withCheckedContinuation { done in
-            schedulerQueue.async { done.resume(returning: scheduledWork(in: store)) }
+        // The login item's status (and registering it) is a call into the system, so it runs on
+        // the scheduler queue too, off the main actor every request and view shares.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            schedulerQueue.async {
+                defer { done.resume() }
+                if let hasWork = scheduledWork(in: store) { sync(hasActiveSchedules: hasWork) }
+            }
         }
-        if let hasWork { sync(hasActiveSchedules: hasWork) }
         #endif
     }
 
@@ -57,12 +61,27 @@ package enum SchedulerAgent {
         }
     }
 
-    package static var requiresApproval: Bool {
+    /// A status's name for the bridge: enabled, requiresApproval, notRegistered or unavailable.
+    package nonisolated static func name(of status: SchedulerAgentStatus) -> String {
+        switch status {
+        case .enabled: "enabled"
+        case .requiresApproval: "requiresApproval"
+        case .notRegistered: "notRegistered"
+        case .unavailable: "unavailable"
+        }
+    }
+
+    /// Whether macOS waits for the user to allow the login item; Linux never asks.
+    package nonisolated static func needsApproval(_ status: SchedulerAgentStatus) -> Bool {
         #if os(Linux)
         false
         #else
-        Platform.services.schedulerAgentStatus == .requiresApproval
+        status == .requiresApproval
         #endif
+    }
+
+    package static var requiresApproval: Bool {
+        needsApproval(Platform.services.schedulerAgentStatus)
     }
 
     private nonisolated static func sync(hasActiveSchedules: Bool) {

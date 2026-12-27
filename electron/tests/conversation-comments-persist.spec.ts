@@ -69,7 +69,7 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     await expect.poll(async () => (await paintedRanges(sourceView())).comments, { timeout: 5_000, message: `The restored comment should be painted ${context}.` }).toBe(1)
     expect(await orangePixels(sourceView()), `The restored comment should highlight its text ${context}.`).toBeGreaterThan(orangeBefore + 5)
     // OUTSTANDING (Electron 09): the native case also checks that the send button is enabled for a restored comment.
-    await expect(page.getByTestId('message-composer'), `The sent prompt must not return to the composer ${context}.`).toHaveValue('')
+    await expect(page.getByTestId('message-composer'), `The sent prompt must not return to the composer ${context}.`).toHaveText('')
   }
 
   await returnToBoard(page)

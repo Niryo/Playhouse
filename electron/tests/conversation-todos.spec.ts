@@ -128,6 +128,9 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   // The list stays put while the transcript scrolls under it.
   const lastReply = page.locator('[data-testid^="assistant-message-"]').last()
   await expect.poll(() => waitForStableFrame(lastReply, 2_000), { timeout: 20_000, message: "The long turns' last reply settles." }).toBe(true)
+  // The settled turn's suggested prompt joins the composer and shortens the transcript the list
+  // is centered on, so the resting place is measured once it shows.
+  await expect(page.getByTestId('prompt-suggestion-chip'), 'The settled turn offers its suggested prompt.').toBeVisible({ timeout: 20_000 })
   expect(await waitForStableFrame(card())).toBe(true)
   const pinned = await cardBox()
   await transcript.evaluate(element => { element.scrollTop = element.scrollHeight })

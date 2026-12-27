@@ -1,8 +1,9 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { createRequire } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { captureDirectory, expect, repositoryRoot, test, windowTitle } from './support/playhouse'
+import { captureDirectory, electronRoot, expect, repositoryRoot, test, windowTitle } from './support/playhouse'
 import { decodePNG, pixel, pixelAt } from './support/pixels'
 
 const CASE = 'test_service_reports_bridge_version'
@@ -203,4 +204,25 @@ test('test_service_reports_bridge_version', async ({ playhouse }) => {
   expect(() => process.kill(status.processID, 0), 'The reported daemon process is running.').not.toThrow()
   await page.screenshot({ path: join(captureDirectory(CASE), 'board-with-healthy-bridge.png') })
   await page.getByLabel('Kanban sidebar').screenshot({ path: join(captureDirectory(CASE), 'kanban-sidebar.png') })
+
+  // Opening Playhouse again shows the running app's board, as macOS reopens the one native app:
+  // the second launch on the same profile exits at once, opens no second app or window, and
+  // brings the minimized board back. Another profile is another app (test_worktree_app_profiles_…).
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].minimize())
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMinimized()), { timeout: 5_000 }).toBe(true)
+  const second = spawn(createRequire(__filename)('electron') as string, ['.'], {
+    cwd: electronRoot, env: { ...playhouse.env, PLAYHOUSE_ELECTRON_PROFILE: playhouse.root }, stdio: 'ignore'
+  })
+  const exited = await Promise.race([
+    new Promise<number | null>(resolve => second.on('exit', code => resolve(code))),
+    new Promise<'running'>(resolve => setTimeout(() => resolve('running'), 20_000))
+  ])
+  if (exited === 'running') second.kill()
+  expect(exited, 'A second launch on the same profile quits instead of running beside the first.').toBe(0)
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    return window.isVisible() && !window.isMinimized()
+  }), { timeout: 10_000, message: 'Opening the app again restores its board window.' }).toBe(true)
+  expect(await windowCount(app), 'Opening the app again opens no second board window.').toBe(1)
+  await expect(page.getByTestId('board-title'), 'The restored window still shows the board.').toBeVisible()
 })

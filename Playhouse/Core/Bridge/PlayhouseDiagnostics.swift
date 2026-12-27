@@ -27,6 +27,26 @@ package enum PlayhouseDiagnostics {
         }
     }
 
+    /// Events a window that is not linked to this library (the Electron window) records through
+    /// the daemon (diagnostics record), each under the actionID of the request that carries it.
+    package static let windowEvents: Set<String> = ["ui.interaction.started", "composer.draft"]
+
+    /// Records one of `windowEvents` with flat string fields, bounded so a window can't flood or
+    /// bloat the log; anything else is refused.
+    package static func recordWindowEvent(_ event: String, fields: [String: String]) throws {
+        guard windowEvents.contains(event) else {
+            throw BridgeCommandError(code: "invalid_argument", message: "Record one of: \(windowEvents.sorted().joined(separator: ", ")).")
+        }
+        guard fields.count <= 24,
+              fields.allSatisfy({ key, value in
+                  (1...64).contains(key.count) && key.allSatisfy { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" }
+                      && value.count <= 256 && !["event", "timestamp", "process", "processID", "actionID", "bridgeRequestID"].contains(key)
+              }) else {
+            throw BridgeCommandError(code: "invalid_argument", message: "Pass at most 24 fields, each a short name and a value of at most 256 characters.")
+        }
+        record(event, fields: fields)
+    }
+
     package static func elapsedMilliseconds(since start: UInt64) -> String {
         String((DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
     }

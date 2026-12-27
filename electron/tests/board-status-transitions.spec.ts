@@ -1,6 +1,9 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { attachElementScreenshot, attachScreenshot, card, columnPurpleness, expectTaskIn, largestLuminanceChange, luminance } from './support/board'
 import { expect, test } from './support/playhouse'
+import { openTask, returnToBoard } from './support/transcript'
+import { transcriptMessage } from './support/transcript-live'
+import { setPlanMode } from './support/turns'
 
 const CASE = 'test_task_status_transitions_and_rejects_unknown_status'
 const cmd = process.platform === 'linux' ? 'Control' : 'Meta'
@@ -8,6 +11,8 @@ const cmd = process.platform === 'linux' ? 'Control' : 'Meta'
 // case-contract: test_task_status_transitions_and_rejects_unknown_status | With both pairs populated, the board keeps Blocked above Backlog and Waiting Response above In Progress, washes only the Waiting Response column in its purple tint (its pixels read purple where the other columns read neutral), allows vertical scrolling to reach lower backlog tasks, leaves Review as its own column, hides empty status sections, removes Done from the columns, and rejects manual changes to Codex-owned task status; ⌘F reveals and focuses a prominent board search that filters task cards by title as text changes, while close restores all cards. Answering a question without an explicit completed outcome leaves the task in Waiting Response. Task card titles use slightly expanded letter spacing and line spacing. The board's columns stay clickable where they draw after a sideways scroll followed by a new card, without needing a window resize. The board's scroller stays hidden until the pointer is over the board, then shows at a subdued opacity while the pointer rests there, and hides again once the pointer leaves; holding its knob makes it clearly more opaque than the same knob hovered, and releasing returns it to the subdued opacity. Each board column is built from plugin atoms: the empty In Progress and Review columns show their empty state while the populated Backlog does not, and the Backlog's Add button opens a new task conversation. While the Backlog is still empty, its Add button sits inside its empty state and not in its header, holding still with no pulsing ring around it (its surroundings' pixels don't change over time); once the Backlog has a task, the Add button returns to the header row beside its count.
 test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhouse }) => {
   test.setTimeout(240_000)
+  // The window's own turns (the Waiting layout's Plan question) run the status-transition fixture.
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('status-transition-ui')
   const primary = playhouse.repository('primary')
   const alternate = playhouse.repository('alternate')
   const secondary = playhouse.repository('secondary')
@@ -154,18 +159,21 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
   await expect.poll(() => existsSync(`${active}.turn-active`), { timeout: 15_000 }).toBe(true)
   expect(playhouse.cli('task', 'get', activeTaskID).status).toBe('In Progress')
 
-  // A Waiting Response task: a Plan mode question it waits on. (The native case sends it from
-  // the composer, which Electron 09 ports; the CLI sends the same turn.)
+  // A Waiting Response task: a Plan mode question it waits on, sent from the composer.
   const waitingTaskID = playhouse.createTaskFixture('Waiting layout', { roots: [secondary] })
-  const question = playhouse.codexFixture('status-transition-ui')
-  const questionEnvironment = { PLAYHOUSE_E2E_CODEX_EXECUTABLE: question }
-  const waitingTurn = playhouse.startCLI(questionEnvironment, 'conversation', 'send', waitingTaskID, '--message', 'Please share your plan.', '--mode', 'plan')
-  let pending: { id: string } | undefined
-  await expect.poll(() => {
-    pending = playhouse.cliWith(questionEnvironment, 'conversation', 'history', waitingTaskID).pendingUserInputRequest ?? undefined
-    return pending != null
-  }, { timeout: 30_000, message: 'The Plan mode question holds the turn open.' }).toBe(true)
-  expect(playhouse.cli('task', 'get', waitingTaskID).status).toBe('Waiting Response')
+  await openTask(page, 'Waiting layout')
+  await setPlanMode(page, true)
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type('Please share your plan.')
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await send.click()
+  await expect(page.getByTestId('ai-question-form-title'), 'The Plan mode question holds the turn open.').toBeVisible({ timeout: 30_000 })
+  await expect.poll(() => playhouse.cli('task', 'get', waitingTaskID).status, { timeout: 5_000 }).toBe('Waiting Response')
+  await returnToBoard(page)
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 5_000 })
 
   await expectTaskIn(page, 'Blocked layout', 'Blocked')
   await expectTaskIn(page, 'Status transitions', 'Backlog')
@@ -201,10 +209,23 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
   await expect(page.getByTestId('rename-task-menu-item')).toBeHidden()
 
   // Answering without an explicit completed outcome leaves the task in Waiting Response.
-  playhouse.cliWith(questionEnvironment, 'conversation', 'answer-user-input', waitingTaskID, pending!.id, '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  const answered = await waitingTurn.finish()
-  expect(answered.response.ok, `The answered turn completes: ${answered.stdout} ${answered.stderr}`).toBe(true)
-  expect(playhouse.cli('task', 'get', waitingTaskID).status).toBe('Waiting Response')
+  await openTask(page, 'Waiting layout')
+  await expect(page.getByTestId('ai-question-form-title')).toBeVisible({ timeout: 5_000 })
+  const blue = page.locator('[data-testid^="ai-question-option-"]').filter({ hasText: 'Blue' }).first()
+  await expect(blue, 'The color question offers Blue.').toBeVisible({ timeout: 5_000 })
+  await blue.scrollIntoViewIfNeeded()
+  await blue.click()
+  await expect(blue, 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
+  const token = page.getByTestId('ai-question-answer-token').locator('input')
+  await expect(token).toBeVisible({ timeout: 5_000 })
+  await token.click()
+  await expect(token).toBeFocused({ timeout: 2_000 })
+  await page.keyboard.type('fixture-secret')
+  await page.getByTestId('submit-ai-answers-button').click()
+  await expect(transcriptMessage(page, 'Answers received: Blue / fixture-secret.'), 'The answered turn completes.').toBeAttached({ timeout: 10_000 })
+  await expect.poll(() => playhouse.cli('task', 'get', waitingTaskID).status, { timeout: 15_000, message: 'The answered turn ends in Waiting Response.' }).toBe('Waiting Response')
+  await returnToBoard(page)
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 5_000 })
   await expectTaskIn(page, 'Waiting layout', 'Waiting Response')
 
   // This task exists for board layout, so it settles explicitly.

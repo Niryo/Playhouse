@@ -10,6 +10,7 @@
 -->
 <script lang="ts">
   import type { Epic, Label, Organize, Outcome, Task } from '../../api'
+  import { forgetTaskPreferences } from './composer/taskPreferences'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import { assets } from '../design/assets'
   import PHIcon from '../design/PHIcon.svelte'
@@ -22,6 +23,7 @@
   import TreeSheet from './board/TreeSheet.svelte'
   import { backlogEpics, epicListTree, epicPickerTree, labelsTree, type BacklogEpic, type CardTags } from './board/organize'
   import ScheduledTasks from './board/ScheduledTasks.svelte'
+  import Monitors from './monitors/Monitors.svelte'
   import ChatPanel from './ChatPanel.svelte'
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
@@ -157,6 +159,7 @@
     deleting = new Set([...deleting, task.id])
     const result = await window.playhouse.deleteTask(task.id)
     if (!result.ok) fail("Couldn't delete task", result.message, 'Dismiss delete error', 'dismiss-delete-error-button')
+    else void forgetTaskPreferences(task.id)
     refresh()
     // The card comes back if the delete failed; a deleted one leaves with the next list.
     if (!result.ok) deleting = new Set([...deleting].filter(id => id !== task.id))
@@ -281,6 +284,7 @@
         </button>
         <ScheduledTasks {nav} shown={scheduledShown && !nav.boardCovered} toggle={shown => { scheduledShown = shown }}
           newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
+        <Monitors covered={nav.boardCovered} />
       </div>
     </nav>
     <!-- The chat's room: the columns start past it, as the native board reserves its width. -->

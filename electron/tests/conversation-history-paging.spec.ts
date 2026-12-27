@@ -1,7 +1,7 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { attachScreenshot } from './support/board'
+import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
 import {
   conversationExecute, conversationRows, expectTranscriptEndsWithoutOverscroll, historyReads, isVisibleIn, openTask, ordinaryMessages,
@@ -146,10 +146,14 @@ test('test_conversation_history_pages_claude_transcript_from_store', async ({ pl
   expect((await oldest.boundingBox())!.y, 'Older pages keep chronological order.').toBeLessThan((await firstAnswer.boundingBox())!.y)
   await attachScreenshot(page, CASE, 'first-claude-turn-and-its-image-loaded-from-the-store')
 
-  // A later turn keeps the earlier pages loaded. (The native case sends it from the composer,
-  // which Electron 09 ports; here the CLI sends it and the open window follows the store.)
+  // A later turn, sent from the composer, keeps the earlier pages loaded.
   const readsBeforeSend = historyReads(playhouse, taskID).length
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Say hello again.')
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type('Say hello again.')
+  await expect(page.getByTestId('send-message-button'), 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await page.getByTestId('send-message-button').click()
   const historyMessageCount = () => playhouse.cli('conversation', 'history', taskID).messages.length
   await expect.poll(historyMessageCount, { timeout: 60_000, message: 'The new turn and its status nudges should finish.' }).toBeGreaterThan(total)
   await expect.poll(() => playhouse.cli('conversation', 'runtime').turns?.length ?? 0, { timeout: 60_000 }).toBe(0)
@@ -171,7 +175,8 @@ test('test_conversation_history_pages_claude_transcript_from_store', async ({ pl
   expect(grownOrdinary.slice(0, 95), 'A later turn does not change earlier messages.').toEqual(messages)
   expect(readPages(playhouse, taskID, grown).map(page => page.earlierMessageCount ?? -1)).toEqual([0, grownTotal - 80, grownTotal - 40])
 
-  // The model resolved from the stored turns, through the CLI. (The composer's model picker label is Electron 09's.)
+  // A conversation that never chose a model resolves it from its stored turns: the newest
+  // assistant message that names one, read without loading the whole conversation.
   await returnToBoard(page)
   const modelTaskID = playhouse.cli('task', 'create', '--title', 'Claude history model', '--prompt', 'Fixture task description.',
     '--root', playhouse.repository('primary'), '--provider', 'claude').id
@@ -192,11 +197,8 @@ test('test_conversation_history_pages_claude_transcript_from_store', async ({ pl
       'The model comes from the newest stored assistant message that names one.').toBe('claude-history-newer')
   }
   await openTask(page, 'Claude history model')
-  // OUTSTANDING (Electron 09): the composer's model picker naming claude-history-newer. A reply
-  // label names a model only by its saved catalog name (assistantLabel), and no catalog names this
-  // stored ID, so the replies read just the provider.
-  const labels = page.getByTestId(/^assistant-provider-/)
-  await expect(labels.first()).toBeVisible({ timeout: 10_000 })
-  expect(await labels.allInnerTexts(), 'A model the catalog does not name labels its replies with the provider alone.').toContain('Claude')
-  await attachScreenshot(page, CASE, 'model-resolved-from-the-conversations-stored-turns')
+  const historyModelPicker = page.getByTestId('model-picker-menu')
+  await expect(historyModelPicker, 'Opening the conversation shows the model its stored turns last ran on.')
+    .toHaveAttribute('aria-label', /claude-history-newer/, { timeout: 10_000 })
+  await attachElementScreenshot(historyModelPicker, CASE, 'model-resolved-from-the-conversations-stored-turns')
 })

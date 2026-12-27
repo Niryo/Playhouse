@@ -127,9 +127,9 @@ export async function openNewTaskConversation(page: Page) {
   const composer = page.getByTestId('message-composer')
   await expect(composer, 'A new conversation should focus the chat composer.').toBeFocused({ timeout: 10_000 })
   await page.keyboard.type('x')
-  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveValue('x')
+  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveText('x')
   await page.keyboard.press('Backspace')
-  await expect(composer, 'The focus check should leave the new composer empty.').toHaveValue('')
+  await expect(composer, 'The focus check should leave the new composer empty.').toHaveText('')
   await expect(page.getByTestId('create-task-button'), 'Direct creation should not show the New Task sheet.').toHaveCount(0)
 }
 

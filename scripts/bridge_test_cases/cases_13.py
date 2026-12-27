@@ -939,6 +939,37 @@ class BridgeTestCases13:
         self.assertEqual(self.assert_success(saved)["status"], "Blocked")
         self.assertEqual(self.assert_success(saved)["savedPrompt"], "A follow-up draft.")
 
+    # case-contract: test_standalone_chat_saved_question_controls | After the provider exits, a standalone chat accepts a saved answer. Pause dismisses a second saved question even with a draft, and sending the draft reaches the provider.
+    def test_standalone_chat_saved_question_controls(self):
+        executable = self.data_directory / "codex-fixture-restart-question-no-secret"
+        copy_file(Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py", executable)
+        executable.chmod(0o755)
+        (self.data_directory / ".playhouse-codex-fixture-owner").write_text("Playhouse test owns this Codex protocol fixture (v1).\n", encoding="utf-8")
+        env = {"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)}
+        chat = self.assert_success(self.call_cli("chat", "open", extra_environment=env)[0])["id"]
+
+        def call(command, *args):
+            return self.assert_success(self.call_cli("conversation", command, chat, *args, extra_environment=env)[0])
+
+        def ask(text):
+            self.call_cli("conversation", "send", chat, "--message", text, expected_status=1, extra_environment=env)
+            return call("history")["pendingUserInputRequest"]
+
+        question = ask("Ask a restart-safe non-secret question.")
+        self.call_cli("conversation", "answer-user-input", chat, question["id"], "--answer", "color=Invalid", expected_status=2, extra_environment=env)
+        self.assertEqual(call("history")["pendingUserInputRequest"], question)
+        self.assertTrue(call("answer-user-input", question["id"], "--answer", "color=Blue")["accepted"])
+        self.assertIsNone(call("history").get("pendingUserInputRequest"))
+        self.assertIn("Recovered answer: Blue; no secret was required.", [m["text"] for m in call("history")["messages"]])
+        ask("Ask a second restart-safe structured question.")
+        draft = "Proceed without it."
+        self.assert_success(self.call_cli("task", "draft", chat, "--text", draft, extra_environment=env)[0])
+        self.assertTrue(call("stop")["interrupted"])
+        self.assertIsNone(call("history").get("pendingUserInputRequest"))
+        self.assertFalse(call("stop")["interrupted"])
+        call("send", "--message", draft)
+        self.assertIn("Follow-up after private recovery.", [m["text"] for m in call("history")["messages"]])
+
     # case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
     def test_standalone_chat_stop_dismisses_question(self):
         executable = self.data_directory / "codex-fixture-question-isolation-plan-slow"

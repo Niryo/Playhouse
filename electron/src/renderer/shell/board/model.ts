@@ -59,9 +59,12 @@ export class TreeBuilder {
     return { id, type, props, children, events }
   }
 
-  /** Where a composite puts its own native views (atoms/slots.ts). */
-  slot(name: string): PluginNode {
-    return { id: this.next++, type: '#slot', text: name }
+  /**
+   * Where a composite puts its own native views (atoms/slots.ts). A `stable` slot keeps its ID
+   * whatever comes before it, so its native view (an editor holding focus) is never remounted.
+   */
+  slot(name: string, stable = false): PluginNode {
+    return stable ? { ...this.keyed(`#slot:${name}`, '#slot'), text: name } : { id: this.next++, type: '#slot', text: name }
   }
 
   dispatch = (node: PluginNode, event: string, value?: string) => { this.handlers.get(node.id)?.(event, value) }

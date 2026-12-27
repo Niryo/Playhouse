@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import { transcriptMessage } from './support/transcript-live'
@@ -12,12 +13,24 @@ import {
  * What OpenCode reads itself, as the Skills, Rules and MCP catalogs mark it, and the token map
  * read from an OpenCode session's messages (PlayhouseUITests+Cases36).
  *
- * The Skills and MCP pages are Electron 13's, the plugin editor and its composer's provider menu
- * Electron 13's and 09's, and the Token Stats modal is not ported yet, so the catalogs and the token
+ * The Skills and MCP pages are Electron 13's, the plugin editor (and so its composer's provider
+ * menu) Electron 13's too, and the Token Stats modal is not ported yet, so the catalogs and the token
  * map those surfaces show are asserted through the same CLI reads the paired CLI case makes, and
- * each window step is listed as outstanding. The native case sends from the composer, which
- * Electron 09 ports; the CLI sends the same message.
+ * each window step is listed as outstanding. The token map's turn is sent from the composer, as
+ * natively.
  */
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 15_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 const CATALOG = 'test_opencode_catalog_marks_what_opencode_cannot_use'
 
@@ -122,8 +135,10 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   expect(refused.text).toContain("Plugin editors can't use OpenCode")
   const sessions = playhouse.cli('plugin', 'sessions')
   expect((sessions.sessions ?? []).find((entry: any) => entry.id === editorID)?.conversationProvider, 'The refused switch leaves the editor on Codex.').toBe('codex')
-  // OUTSTANDING (the Plugins menu's Edit… and the plugin editor are Electron 13's, its composer's
-  // provider menu Electron 09's): the native case turns plugin mode on (`plugin mode --on`), opens
+  // OUTSTANDING (the Plugins menu's Edit… and the plugin editor are Electron 13's: the Electron
+  // window cannot open a plugin editor's conversation, so its composer's provider menu, including
+  // the conversation-provider-install-* rows the native menu offers, lands with that port). The
+  // native case turns plugin mode on (`plugin mode --on`), opens
   // "OC Plugin — Main sidebar (Unsaved)" ▸ Edit…, waits until conversation-provider-menu offers
   // conversation-provider-install-claude, checks conversation-provider-codex is offered and neither
   // conversation-provider-opencode nor conversation-provider-install-opencode is, and captures
@@ -143,8 +158,7 @@ test('test_opencode_token_map_reads_session_messages', async ({ playhouse }) => 
   const empty = playhouse.cli('task', 'token-waste', taskID)
   expect(empty.available, 'A task with no OpenCode turn has no token map.').toBe(false)
   await openTaskFromAnywhere(page, 'OpenCode token map')
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', '[[token-map]] Map the tokens.')
+  await sendFromComposer(page, '[[token-map]] Map the tokens.')
   const turn = await waitForOpenCodeTurn(playhouse, page, executable, '[[token-map]]')
   await expect(transcriptMessage(page, 'OpenCode fixture mapped its tokens.')).toBeAttached({ timeout: 15_000 })
   await attachScreenshot(page, TOKENS, 'OpenCode token map turn')

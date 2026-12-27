@@ -4,19 +4,22 @@ import PlayhouseCore
 import PlayhouseUI
 
 extension TaskConversationView {
+    private var hasQuestion: Bool {
+        userInputRequest != nil || providerPendingUserInputRequest != nil
+    }
+
     package var composerModel: ComposerModel {
         let reason = startImplementingUnavailableReason
         let scheduleArmed = composerSchedule != nil && canSchedule
         let primary: ComposerModel.Primary
-        if scheduleArmed {
+        if scheduleArmed && !hasQuestion {
             let label = isExistingConversation ? "Schedule message" : "Schedule task"
             primary = .init(kind: "schedule", disabled: isScheduleSendDisabled, help: composerSchedule.map { "Schedule: \($0.summary())" } ?? label, label: label, value: composerSchedule?.summary() ?? "", testID: "send-message-button")
         // Stop works from the moment a message is sent: a turn that is still launching is
         // stopped before it starts. Once clicked it gives way to Send at once. While the
         // draft has content, Send takes Stop's place and does what Return does.
-        } else if !isPausingResponse, isDisplayingActiveResponse
-            || (providerTurnIsActive && userInputRequest == nil && providerPendingUserInputRequest == nil) {
-            if hasSubmittableDraft {
+        } else if !isPausingResponse, hasQuestion || isDisplayingActiveResponse || providerTurnIsActive {
+            if hasSubmittableDraft && !hasQuestion {
                 primary = .init(kind: "send", disabled: isReadOnly || isPreparingSubmittedMessage, help: hasActiveComposerTurn ? "Steer the current turn" : "Send message", label: "Send message", value: "", testID: "send-message-button")
             } else {
                 primary = .init(kind: "stop", disabled: false, help: "Pause \(provider.displayName) response", label: "Stop response", value: "", testID: "pause-response-button")
@@ -240,7 +243,7 @@ extension TaskConversationView {
                 let inputTime = phInputEventTime()
                 switch kind {
                 case "stop":
-                    guard !composerDraft.stopProtection.ignoresStop(inputTime: inputTime, sameGestureInterval: phDoubleClickInterval()) else {
+                    guard hasQuestion || !composerDraft.stopProtection.ignoresStop(inputTime: inputTime, sameGestureInterval: phDoubleClickInterval()) else {
                         PlayhouseDiagnostics.record("conversation.stop.ignored", fields: [
                             "taskID": task.id.uuidString,
                             "reason": "recent_send"

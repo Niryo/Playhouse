@@ -257,7 +257,7 @@
   },
   {
     "id": "test_task_prompt_draft_persists_after_back",
-    "expectation": "Creating a repository task leaves its selected branch pending while the composer automatically saves an unsent prompt as it is typed; clearing the composer clears the stored draft, backing out needs no Save button, and reopening restores the draft without creating a branch or worktree. Blank drafts cannot be stored, and invalid status changes are rejected without mutation. If the title is renamed while delayed title generation is in flight, the late result is skipped, the renamed title persists, and diagnostics record the skip reason without prompt or title text. A prompt saved through the CLI without submitting is an unsent draft, so the composer shows it when the task is reopened. A send that fails before any turn starts, such as one into a folder that no longer exists, returns its prompt to the composer as the draft, clears the pending marker and leaves the task out of In Progress."
+    "expectation": "Creating a repository task leaves its selected branch pending while the composer automatically saves an unsent prompt as it is typed; clearing the composer clears the stored draft, backing out needs no Save button, and reopening restores the draft without creating a branch or worktree. Blank drafts cannot be stored, and invalid status changes are rejected without mutation. Backing out of an Untitled task with a draft reserves Generating title… on its card while the provider names it from the draft, then shows the generated title, with the draft still unsent and the task still in Backlog; a named task is not named again, and an emptied draft gives back Untitled task. If the title is renamed while delayed title generation is in flight, the late result is skipped, the renamed title persists, and diagnostics record the skip reason without prompt or title text. A prompt saved through the CLI without submitting is an unsent draft, so the composer shows it when the task is reopened. A send that fails before any turn starts, such as one into a folder that no longer exists, returns its prompt to the composer as the draft, clears the pending marker and leaves the task out of In Progress."
   },
   {
     "id": "test_composer_draft_autosaves_during_active_turn",
@@ -514,6 +514,10 @@
   {
     "id": "test_claude_outcome_reminder_rejects_user_questions",
     "expectation": "A successful Claude turn with an unanswered AskUserQuestion stays In Progress without outcome nudges; after the user answers, the next successful turn receives a hidden CLI status nudge. A question raised during that nudge is rejected through Claude's control protocol with completed, waiting-response, and keep-working instructions, which fails the private turn; the rejected question and the private rejection instructions stay out of the transcript, while a prompt that applied the user's answer is stored and shown as sent. Playhouse then stops driving the work and marks the task Blocked naming that reason."
+  },
+  {
+    "id": "test_standalone_chat_saved_question_controls",
+    "expectation": "After the provider exits, a standalone chat accepts a saved answer. Pause dismisses a second saved question even with a draft, and sending the draft reaches the provider."
   },
   {
     "id": "test_standalone_chat_stop_dismisses_question",

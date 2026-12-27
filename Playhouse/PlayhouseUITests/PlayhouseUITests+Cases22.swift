@@ -844,6 +844,46 @@ extension PlayhouseUITests {
         XCTAssertTrue(app.staticTexts["Answers received: Blue / fixture-secret."].waitToExist(timeout: 10))
     }
 
+    // case-contract: test_standalone_chat_saved_question_controls | After the provider exits, a standalone chat accepts a saved answer. Pause dismisses a second saved question even with a draft, and sending the draft reaches the provider.
+    func test_standalone_chat_saved_question_controls() throws {
+        codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-restart-question-no-secret").path
+        launchApp(defaultParent: fixture.parent.path)
+        element("chat-sidebar-button").click()
+        sendFromComposer("Ask a restart-safe non-secret question.")
+        let form = element("conversation-user-input-request")
+        XCTAssertTrue(form.waitToExist(timeout: 15))
+        app.terminate()
+        relaunchApp()
+        element("chat-sidebar-button").click()
+        XCTAssertTrue(form.waitToExist(timeout: 15))
+        let submit = element("submit-ai-answers-button")
+        XCTAssertFalse(submit.isEnabled)
+        selectQuestionOption(identifier: "ai-question-option-color-Blue")
+        XCTAssertTrue(submit.isEnabled)
+        attachAppWindowScreenshot(named: "Answer restored question")
+        submit.click()
+        XCTAssertTrue(transcriptMessage("Recovered answer: Blue; no secret was required.").waitToExist(timeout: 20))
+        XCTAssertTrue(waitForDisappearance(form, timeout: 10))
+        attachAppWindowScreenshot(named: "Saved answer applied")
+        sendFromComposer("Ask a second restart-safe structured question.")
+        XCTAssertTrue(element("ai-question-answer-token").waitToExist(timeout: 15))
+        let editor = element("message-composer")
+        editor.click()
+        editor.typeText("Proceed without it.")
+        let pause = element("pause-response-button")
+        XCTAssertTrue(pause.waitToExist(timeout: 5))
+        attachAppWindowScreenshot(named: "Pause with draft and saved question")
+        attachElementScreenshot(pause, named: "Pause remains available")
+        pause.click()
+        XCTAssertTrue(waitForDisappearance(form, timeout: 10))
+        let send = element("send-message-button")
+        XCTAssertTrue(waitUntil({ send.exists && send.isEnabled }, timeout: 5))
+        send.click()
+        XCTAssertTrue(transcriptMessage("Proceed without it.").waitToExist(timeout: 10))
+        XCTAssertTrue(transcriptMessage("Follow-up after private recovery.").waitToExist(timeout: 15))
+        attachAppWindowScreenshot(named: "Draft delivered after dismissal")
+    }
+
     // case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
     func test_standalone_chat_stop_dismisses_question() throws {
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-question-isolation-plan-slow").path

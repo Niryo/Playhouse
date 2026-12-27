@@ -324,7 +324,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await expect(hint()).toHaveCount(0, { timeout: 1_000 })
 
   const emptyComposer = page.getByTestId('message-composer')
-  await expect(emptyComposer).toHaveValue('')
+  await expect(emptyComposer).toHaveText('')
   // Selecting all of the reply's text spans both response paragraphs, so this comment covers
   // more than one block. Each paragraph is measured fully on screen.
   async function orangeIn(line: () => Locator) {
@@ -360,7 +360,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   expect(await orangeIn(firstResponseLine), 'A comment across paragraphs should highlight its first paragraph.').toBeGreaterThan(firstLineOrangeBefore + 5)
   expect(await orangeIn(secondResponseLine), 'A comment across paragraphs should highlight its last paragraph.').toBeGreaterThan(secondLineOrangeBefore + 5)
   await attachScreenshot(page, CASE, 'Comment spanning two reply paragraphs')
-  await expect(emptyComposer).toHaveValue('')
+  await expect(emptyComposer).toHaveText('')
   // Electron 09 composer: sent through the CLI.
   sendPendingComments(playhouse, taskID)
   await expect.poll(() => {

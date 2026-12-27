@@ -64,7 +64,7 @@ async function isolatedProfile(playhouse: Playhouse, name: string) {
   // The whole card is one button, as natively; its title passes the click to it.
   await reopened.getByRole('button', { name: title, exact: true }).click()
   // A saved conversation (the draft) remains visible after an app restart.
-  expect(await reopened.locator('#message-composer').inputValue()).toBe(draft)
+  expect(await reopened.getByTestId('message-composer').textContent()).toBe(draft)
   const paths = readFileSync(join(playhouse.dataDirectory, 'Diagnostics.jsonl'), 'utf8')
     .trim().split('\n').map(line => JSON.parse(line).storePath).filter(Boolean)
   expect(paths).toContain(join(playhouse.dataDirectory, 'Playhouse-v3.sqlite'))

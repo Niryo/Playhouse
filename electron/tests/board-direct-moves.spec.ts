@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragCard, dragToDone, expectDoneDrawerResting, expectTaskIn, statusSounds } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { openTask, returnToBoard } from './support/transcript'
+import { answerFixtureQuestions, sendPlanModeQuestion } from './support/turns'
 
 const CASE = 'test_waiting_and_blocked_tasks_move_directly_to_review_and_done'
 
@@ -39,16 +41,13 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   await expect(moveToReview, 'A Backlog card offers no Move to Review.').toHaveCount(0)
   await page.keyboard.press('Escape')
 
-  // Waiting Response -> Done, refused while the question's turn still runs. (The native case
-  // sends the Plan mode question from the composer, which Electron 09 ports.)
+  // Waiting Response -> Done, refused while the question's turn still runs: the Plan mode
+  // question is sent from the composer.
   const waitingTaskID = playhouse.cli('task', 'create', '--title', 'Direct waiting done', '--prompt', 'Fixture task description.', '--repo', primary).id as string
-  const turn = playhouse.startCLI({}, 'conversation', 'send', waitingTaskID, '--message', 'Please share your plan.', '--mode', 'plan')
-  let question: { id: string } | undefined
-  await expect.poll(() => {
-    question = playhouse.cli('conversation', 'history', waitingTaskID).pendingUserInputRequest ?? undefined
-    return question != null
-  }, { timeout: 30_000, message: 'The Plan mode question holds the turn open.' }).toBe(true)
+  await openTask(page, 'Direct waiting done')
+  await sendPlanModeQuestion(page)
   expect(playhouse.cli('task', 'get', waitingTaskID).status).toBe('Waiting Response')
+  await returnToBoard(page)
   const worktree = playhouse.cli('task', 'get', waitingTaskID).repositoryWorktrees[0].worktreePath as string
   await expectTaskIn(page, 'Direct waiting done', 'Waiting Response')
 
@@ -66,14 +65,16 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   expect(existsSync(worktree), 'A refused move must leave the running turn\'s worktree in place.').toBe(true)
   await expectTaskIn(page, 'Direct waiting done', 'Waiting Response')
 
-  // The answered turn finishes in Waiting Response. (The question form is Electron 08's.)
-  playhouse.cli('conversation', 'answer-user-input', waitingTaskID, question!.id, '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  expect((await turn.finish()).response.ok).toBe(true)
+  // Answered in the question form, the turn finishes in Waiting Response.
+  await openTask(page, 'Direct waiting done')
+  await answerFixtureQuestions(page)
+  await expect(page.getByTestId('ai-question-form-title'), 'The answered question form closes.').toHaveCount(0, { timeout: 10_000 })
   const threadID = playhouse.cli('task', 'get', waitingTaskID).codexThreadID as string
   await expect.poll(() => {
     const runtime = playhouse.cli('conversation', 'runtime')
     return !(runtime.activeThreadIDs ?? []).includes(threadID) && playhouse.cli('task', 'get', waitingTaskID).status === 'Waiting Response'
   }, { timeout: 30_000, message: 'The answered turn should finish in Waiting Response.' }).toBe(true)
+  await returnToBoard(page)
   await waitingCard.click({ button: 'right' })
   await expect(moveToDone).toBeVisible()
   await attachScreenshot(page, CASE, 'waiting-card-offers-move-to-done')

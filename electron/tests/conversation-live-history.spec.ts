@@ -13,13 +13,25 @@ import {
  * Opening a conversation: the reconciled opening read and its loading state, and the paged
  * window of a long conversation, newest messages first (Cases34, Cases17).
  *
- * The native cases send from the composer and switch providers from its menu, which Electron 09
- * ports; here the CLI sends and switches, and every transcript assertion stays. Where the native
- * case checks the composer's own controls (its attachment button and pending images, the window's
- * failed-send banner, the provider menu's value), the step is listed as outstanding in the report
- * and marked below. Assertions on behavior the Electron transcript is known to lay out differently
- * are left out with a comment naming the native mechanism they test.
+ * The window sends from the composer and switches providers from its menu where the native
+ * cases do, and checks the composer's own controls (its attachment button and pending images, the
+ * failed send's banner, the provider menu's value) as they do; where they send with the CLI, so
+ * does this file. The standalone chat's composer is the parallel-chats port's (Electron 10).
+ * Assertions on behavior the Electron transcript is known to lay out differently are left out with
+ * a comment naming the native mechanism they test.
  */
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 const OPEN = 'test_conversation_open_reads_reconciled_history_and_shows_loading'
 const delay = 'PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS'
@@ -101,7 +113,7 @@ test('test_conversation_open_reads_reconciled_history_and_shows_loading', async 
   await expect(composer()).toHaveCount(0)
   await open(title)
   await expect.poll(async () => await page.getByTestId('task-sidebar').count() + await page.getByTestId('task-sidebar-collapsed').count()).toBeGreaterThan(0)
-  // Outstanding (Electron 09): composer-attach-button is shown while loading.
+  await expect(page.getByTestId('composer-attach-button')).toBeAttached()
   await showsLoading('Task')
   expect(await scrollValue(page)).toBe('Loading conversation history')
   await expect(page.getByTestId('back-to-board-button')).toBeVisible()
@@ -117,18 +129,19 @@ test('test_conversation_open_reads_reconciled_history_and_shows_loading', async 
   await expect(empty()).toHaveCount(0)
   await expect(composer()).toBeVisible()
   await expect(composer()).toBeEditable()
+  await expect(page.getByTestId('composer-attach-button')).toBeAttached({ timeout: 5_000 })
   await expect.poll(async () => await page.getByTestId('task-sidebar').count() + await page.getByTestId('task-sidebar-collapsed').count(), { timeout: 5_000 }).toBeGreaterThan(0)
   await attachScreenshot(page, OPEN, 'The stored messages replace the loading state')
   await composer().fill('Return to task')
-  await expect(composer()).toHaveValue('Return to task', { timeout: 4_000 })
+  await expect(composer()).toHaveText('Return to task', { timeout: 4_000 })
   await page.getByTestId('back-to-board-button').click()
   await expect(composer()).toHaveCount(0, { timeout: 5_000 })
   await open(title)
   expect(await until(async () => (await replyRow().count()) > 0, 4_000), 'Warm task history stays available during the delayed read.').toBe(true)
-  await expect(composer()).toHaveValue('Return to task', { timeout: 4_000 })
+  await expect(composer()).toHaveText('Return to task', { timeout: 4_000 })
   await composer().fill('Resumed task')
-  await expect(composer()).toHaveValue('Resumed task', { timeout: 4_000 })
-  // Outstanding (Electron 09): composer-attach-button.
+  await expect(composer()).toHaveText('Resumed task', { timeout: 4_000 })
+  await expect(page.getByTestId('composer-attach-button')).toBeAttached({ timeout: 5_000 })
   await expect.poll(async () => await page.getByTestId('task-sidebar').count() + await page.getByTestId('task-sidebar-collapsed').count(), { timeout: 5_000 }).toBeGreaterThan(0)
   await attachScreenshot(page, OPEN, 'Reopened task accepts input alongside the latest reply')
   await page.getByTestId('back-to-board-button').click()
@@ -137,9 +150,15 @@ test('test_conversation_open_reads_reconciled_history_and_shows_loading', async 
   writeFileSync(externalImage, onePixelPNG)
   playhouse.cli('task', 'draft', taskID, '--text', 'External task', '--image', externalImage)
   await open(title)
-  await expect(composer()).toHaveValue('External task', { timeout: 5_000 })
-  // Outstanding (Electron 09): the restored attachment (pending-chat-image-*) opens in the full-size viewer
-  // (chat-image-full-size) and closes with close-chat-image-viewer.
+  await expect(composer()).toHaveText('External task', { timeout: 5_000 })
+  const attachment = page.locator('[data-testid^="pending-chat-image-"]').first()
+  await expect(attachment).toBeVisible({ timeout: 5_000 })
+  await attachment.click()
+  const viewer = page.getByTestId('chat-image-full-size')
+  await expect(viewer).toBeVisible({ timeout: 5_000 })
+  await attachScreenshot(page, OPEN, 'Externally restored attachment opens from the composer')
+  await page.getByTestId('close-chat-image-viewer').click()
+  await expect(viewer).toHaveCount(0, { timeout: 5_000 })
   await page.getByTestId('back-to-board-button').click()
   await expect(composer()).toHaveCount(0, { timeout: 5_000 })
   const externalTask = playhouse.cli('conversation', 'history', taskID, '--include-task')
@@ -159,7 +178,7 @@ test('test_conversation_open_reads_reconciled_history_and_shows_loading', async 
   await showsLoading('Empty task')
   await expect(empty(), 'Once the read answers with no messages, the empty state shows.').toBeVisible({ timeout: 20_000 })
   await expect(loading()).toHaveCount(0)
-  expect(await until(async () => await composer().inputValue() === submitted, 10_000),
+  expect(await until(async () => (await composer().textContent() ?? '') === submitted, 10_000),
     'The reconciled record returns the never-started prompt to the composer.').toBe(true)
   expect(playhouse.cli('task', 'get', neverStartedID).status).toBe('Waiting Response')
   const reopened = playhouse.cli('conversation', 'history', neverStartedID, '--include-task')
@@ -187,21 +206,21 @@ test('test_conversation_open_reads_reconciled_history_and_shows_loading', async 
   expect(chat.task?.id, "A chat's opening read returns the chat beside its messages.").toBe(chatID)
   await page.getByTestId('chat-sidebar-button').click()
   await expect(page.getByTestId('chat-sidebar')).toBeVisible({ timeout: 10_000 })
-  // Outstanding (parallel-chats port): the chat's loading state centered over its composer.
+  // Outstanding (Electron 10, parallel chats): the chat's loading state centered over its composer.
   await showsLoading('Standalone chat', false)
   await expect(transcriptMessage(page, 'Say hello in the chat.'), "The chat's stored messages replace the loading state.").toBeAttached({ timeout: 20_000 })
   await expect(loading()).toHaveCount(0)
   await expect(empty(), 'A chat with messages never shows its empty state.').toHaveCount(0)
   const chatReply: string = chat.messages[chat.messages.length - 1].text
   await expect(transcriptMessage(page, chatReply)).toBeAttached({ timeout: 10_000 })
-  // Outstanding (parallel-chats port): the chat's composer and attachment button.
+  // Outstanding (Electron 10, parallel chats): the chat's composer and attachment button.
   await attachScreenshot(page, OPEN, "The standalone chat's messages replace the loading state")
   await page.getByTestId('chat-sidebar-button').click()
   await expect(page.getByTestId('chat-sidebar')).toHaveCount(0, { timeout: 5_000 })
   await page.getByTestId('chat-sidebar-button').click()
   expect(await until(async () => (await transcriptMessage(page, chatReply).count()) > 0, 4_000),
     'Warm chat history stays available during the delayed read.').toBe(true)
-  // Outstanding (parallel-chats port): the chat composer's draft (Return to chat, Resumed chat, its
+  // Outstanding (Electron 10, parallel chats): the chat composer's draft (Return to chat, Resumed chat, its
   // autosave and an undone key) and the externally restored chat draft shown in it.
   await page.getByTestId('chat-sidebar-button').click()
   await expect(page.getByTestId('chat-sidebar')).toHaveCount(0, { timeout: 5_000 })
@@ -228,9 +247,7 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   const title = 'Long conversation history'
   const taskID = playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })
   await openTask(page, title)
-  await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
-  // CLI substitution for the composer's send (Electron 09); the open window follows the turn.
-  const firstSend = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Create a long history.')
+  await sendFromComposer(page, 'Create a long history.')
 
   // Locators of the current window; the relaunch below replaces them.
   let latest = page.getByTestId('assistant-message-item_long_history_assistant_60')
@@ -243,7 +260,6 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   // transcript virtualizes every loaded message, so only the settled total is compared.
   expect(await until(async () => (await scrollValue(page)).endsWith(' of 101 messages') && await noTurnIsRunning(playhouse, page), 60_000),
     `The sending window applies the completed page; value=${await scrollValue(page)}.`).toBe(true)
-  await firstSend.finish(120_000)
   await expect(transcriptMessage(page, 'Live long history reply 100.'), 'The newest live reply is rendered.').toBeAttached({ timeout: 10_000 })
   await attachScreenshot(page, LONG, 'long-history-0-live-newest-batch')
   expect(await until(async () => await page.getByTestId('codex-working-duration').count() === 0 && await noTurnIsRunning(playhouse, page), 20_000),
@@ -324,11 +340,12 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
     writeFileSync(release, '')
   }
 
-  // A provider that fails after writing a long turn. Outstanding (Electron 09): the native case
-  // sends it from the composer and checks the window's failed send (app.command.failed), its
-  // codex-chat-error banner and the composer left empty; the CLI sends it here.
-  const failing = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Fail after a long turn.')
-  await failing.finish(120_000)
+  // A provider that fails after writing a long turn: the window's send ends with the failed turn.
+  // (The native case also counts the app's app.command.failed record for that send; the Electron
+  // window records none, so the error banner is what shows the send ended.)
+  await sendFromComposer(page, 'Fail after a long turn.')
+  await expect(page.getByTestId('codex-chat-error'), "The window's send ends with the failed turn.").toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('message-composer'), 'The prompt reached the transcript before the failure.').toHaveText('')
   expect(await until(() => noTurnIsRunning(playhouse, page), 60_000)).toBe(true)
   await expect(transcriptMessage(page, 'Live long history reply 100.'), 'The latest replies remain visible after the failure.').toBeAttached({ timeout: 10_000 })
   await attachScreenshot(page, LONG, 'long-history-delivered-before-failure')
@@ -452,9 +469,14 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   expect(await until(() => isVisible(latest), 5_000), 'The end of the transcript shows the newest message.').toBe(true)
 
   // A provider switch only decides who runs the next turn, so the transcript stays as the reader
-  // left it, with the switch's divider below the newest message. CLI substitution for the
-  // composer's provider menu (Electron 09); outstanding there: the menu's enabled state and value.
-  playhouse.cli('conversation', 'provider', taskID, 'set', 'claude')
+  // left it, with the switch's divider below the newest message.
+  const providerMenu = page.getByTestId('conversation-provider-menu')
+  await expect(providerMenu, 'The provider menu should be available once the long history settles.').toBeEnabled({ timeout: 10_000 })
+  await providerMenu.click()
+  const claudeChoice = page.getByTestId('conversation-provider-claude')
+  await expect(claudeChoice).toBeVisible({ timeout: 5_000 })
+  await claudeChoice.click()
+  await expect(providerMenu, 'The conversation switches to Claude in place.').toHaveAttribute('data-accessibility-value', 'claude', { timeout: 10_000 })
   expect(await until(async () => await scrollValue(page) !== 'Showing latest 120 of 120 messages', 3_000),
     `Switching providers keeps the revealed history; value=${await scrollValue(page)}.`).toBe(false)
   const divider = page.getByTestId('provider-boundary-claude')
@@ -466,6 +488,7 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
     expect(line.y + line.height, 'The view stays at the end, with the divider fully in view.').toBeLessThanOrEqual(area.y + area.height + 1)
   }
   await expect.poll(() => playhouse.cli('task', 'get', taskID).conversationProvider, { timeout: 10_000, message: 'The task records the switch to Claude.' }).toBe('claude')
+  await expect(providerMenu, 'The switch holds once saved.').toHaveAttribute('data-accessibility-value', 'claude')
   await expect(page.getByTestId('codex-chat-error'), 'The switch saves without an error.').toHaveCount(0)
   expect(await scrollValue(page), 'Saving the switch keeps the revealed history too.').toBe('Showing latest 120 of 120 messages')
   await attachScreenshot(page, LONG, 'A provider switch keeps the revealed history')
@@ -475,7 +498,7 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   await openTask(page, title)
   expect(await until(async () => (await scrollValue(page)).endsWith(' of 120 messages') && (await latestQuestion.count()) > 0, 20_000),
     'Reopening after the switch should load the newest history.').toBe(true)
-  // Outstanding (Electron 09): the reopened composer's provider menu reads claude.
+  await expect(page.getByTestId('conversation-provider-menu'), 'The reopened conversation keeps the saved switch.').toHaveAttribute('data-accessibility-value', 'claude', { timeout: 10_000 })
   expect(await until(() => isVisible(latestQuestion), 5_000), 'The latest question should be visible again after reopening.').toBe(true)
   await assertPinnedToLatestQuestion('Reopening after the switch')
   await attachScreenshot(page, LONG, 'Reopening after the switch opens on the latest question')

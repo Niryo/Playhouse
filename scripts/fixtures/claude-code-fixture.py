@@ -511,9 +511,12 @@ def run_goal_command(session_id, arguments, before_result=lambda interrupted: No
     write_session_entry(session_id, {"type": "attachment", "attachment": {
         "type": "goal_status", "met": False, "sentinel": True, "condition": arguments}})
     command_output(f"Goal set: {arguments}")
-    text("msg_fixture_goal_working", f"Working toward the goal: {arguments}")
+    # Claude Code gives every message its own ID; a session that runs several goal turns must not
+    # repeat one (the transcript would list the same message twice).
+    working_id = f"msg_fixture_goal_working_{time.time_ns()}"
+    text(working_id, f"Working toward the goal: {arguments}")
     write_session_entry(session_id, {"type": "assistant", "message": {
-        "id": "msg_fixture_goal_working", "role": "assistant", "usage": call_usage(100, 400, 50, 20)}})
+        "id": working_id, "role": "assistant", "usage": call_usage(100, 400, 50, 20)}})
     if Path(str(sys.argv[0]) + ".goal-hold").exists():
         Path(str(sys.argv[0]) + ".goal-working").touch()
         deadline = time.monotonic() + 60
@@ -534,7 +537,7 @@ def run_goal_command(session_id, arguments, before_result=lambda interrupted: No
         "type": "goal_status", "met": True, "condition": arguments,
         "reason": "The fixture checked the condition and found it met.",
         "iterations": 1, "durationMs": 4000, "tokens": 1234}})
-    text("msg_fixture_goal_met", f"The goal is met: {arguments}")
+    text(f"msg_fixture_goal_met_{time.time_ns()}", f"The goal is met: {arguments}")
     before_result(False)
     write({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
            "result": f"The goal is met: {arguments}"})

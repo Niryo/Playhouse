@@ -1,4 +1,5 @@
 import { existsSync, writeFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
 import { attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { expectTranscriptEndsWithoutOverscroll, openTask, returnToBoard, scrollValue, scrollView, wheel } from './support/transcript'
@@ -12,11 +13,23 @@ import {
  * opened after its send (assertTurnProgressReachesReopenedConversation), and a streamed reply the
  * transcript follows at the bottom and stops following once the reader scrolls up.
  *
- * The native cases send from the composer, which Electron 09 ports; here the CLI sends the same
- * message (non-blocking while the fixture holds the turn), so the open window is one that did not
- * send it and follows the turn through the daemon's conversation watch, as a reopened native
- * window does. The native "other windows" are such a reopened conversation, not a second window.
+ * The window sends each message from its composer, as the native cases do; a conversation
+ * reopened after the send no longer reads the send's stream and follows the turn through the
+ * daemon's conversation watch. The native "other windows" are such a reopened conversation, not a
+ * second window.
  */
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 async function turnProgressReachesReopenedConversation(
   playhouse: Playhouse, caseID: string, provider: 'claude' | 'codex', executableName: string, activityID: string, modelID?: string
 ) {
@@ -44,17 +57,14 @@ async function turnProgressReachesReopenedConversation(
   if (modelID) playhouse.cli('conversation', 'model', taskID, 'set', modelID)
   const providerResumeCount = () => Number(fixtureHistory(executable).threadResumeCount ?? 0)
   await openTask(page, title)
-  await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
-  // CLI substitution for the composer's send (Electron 09).
-  const send = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', prompt)
+  await sendFromComposer(page, prompt)
   try {
     await expect.poll(() => existsSync(started), { timeout: 20_000, message: `The ${display} fixture should hold the turn before any output.` }).toBe(true)
     if (modelID) {
       const turns: any[] = fixtureHistory(executable).turns ?? []
-      expect(turns[turns.length - 1]?.modelID, "The send should run the turn with the task's selected model.").toBe(modelID)
+      expect(turns[turns.length - 1]?.modelID, "The window's send should run the turn with the task's selected model.").toBe(modelID)
     }
-    // The open view joined the turn as it began and reads its prompt, which the stream doesn't carry.
-    await expect(transcriptMessage(page, prompt), 'The open conversation shows the prompt of a turn it did not send while it runs.').toBeAttached({ timeout: 10_000 })
+    await expect(transcriptMessage(page, prompt), 'The sending conversation shows its prompt while the turn runs.').toBeAttached({ timeout: 10_000 })
     // Its reads settle before the count, so only the reopened view's are counted.
     let settledReads = -1
     await expect.poll(() => {
@@ -102,7 +112,6 @@ async function turnProgressReachesReopenedConversation(
     await expect(visibleText(page, finalText), 'The reopened conversation should show the final answer once the turn settles.').toBeAttached({ timeout: 30_000 })
     await expect.poll(() => conversationRevision(playhouse, taskID) > progressedRevision, { timeout: 10_000, message: 'The revision should rise again when the turn ends.' }).toBe(true)
     await attachScreenshot(page, caseID, `${provider}-reopened-conversation-shows-the-final-answer`)
-    await send.finish(60_000)
   } finally {
     writeFileSync(resume, 'Release after assertion failure.\n')
     writeFileSync(release, 'Release after assertion failure.\n')
@@ -147,8 +156,7 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
   await expect.poll(async () => (await scrollView(page).count()) > 0 && await scrollValue(page) !== 'Loading conversation history', {
     timeout: 15_000, message: 'The conversation should finish loading before the message is sent.'
   }).toBe(true)
-  // CLI substitution for the composer's send (Electron 09): the open window follows the turn.
-  const send = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', prompt)
+  await sendFromComposer(page, prompt)
   const inView = (candidate: ReturnType<typeof line>) => isInView(page, candidate)
   const outOfView = (candidate: ReturnType<typeof line>) => isOutOfView(page, candidate)
   try {
@@ -236,7 +244,6 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
     release(5)
     await expect(finalLine, 'The final line should arrive once the reply is released.').toBeAttached({ timeout: 30_000 })
     expect(await until(() => inView(finalLine), 10_000), 'The settled turn should leave its final line in view.').toBe(true)
-    await send.finish(60_000)
     // Settling folds the streamed lines into Worked for, so the settled turn fits the
     // viewport again and its question returns to the top.
     await expectTranscriptEndsWithoutOverscroll(page, question, latestMessageRow(playhouse, page, taskID), false)
@@ -247,13 +254,10 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
     // question alone at the moment it was sent.
     const followUp = 'Summarize the release notes.'
     const closing = page.locator('[role="group"][aria-label*="Tell me if you want the upgrade command."]').first()
-    await expect(page.getByTestId('message-composer')).toBeVisible({ timeout: 10_000 })
-    // CLI substitution for the composer's send (Electron 09).
-    const followUpSend = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', followUp)
+    await sendFromComposer(page, followUp)
     await expect.poll(async () => fixtureTurnCount(executable, followUp) > 0 && await noTurnIsRunning(playhouse, page), {
       timeout: 30_000, message: 'The follow-up turn should finish.'
     }).toBe(true)
-    await followUpSend.finish(60_000)
     await expect(closing, "The follow-up's answer should render.").toBeAttached({ timeout: 10_000 })
     await expectTranscriptEndsWithoutOverscroll(page, transcriptMessage(page, followUp), latestMessageRow(playhouse, page, taskID), false)
     await attachScreenshot(page, FOLLOW, 'Scrolled to the bottom after a short follow-up')

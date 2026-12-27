@@ -98,7 +98,7 @@ test('test_standalone_chat_stays_loaded_behind_open_task', async ({ playhouse })
     `The task's composer lies under the hidden chat: composer=${JSON.stringify(composerFrame)}, chat=${JSON.stringify(chatFrame)}`).toBe(true)
   await page.mouse.click((left + right) / 2, (top + bottom) / 2)
   await page.keyboard.type('Typed into the task.')
-  await expect(taskComposer, "Typing reaches the task's composer.").toHaveValue(/Typed into the task\./, { timeout: 5_000 })
+  await expect(taskComposer, "Typing reaches the task's composer.").toHaveText(/Typed into the task\./, { timeout: 5_000 })
   await attachScreenshot(page, CASE, 'Task open with the chat hidden behind it')
 
   // The covered board isn't rebuilt while the task is open, even when its tasks change, and its

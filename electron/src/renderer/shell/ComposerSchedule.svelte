@@ -7,8 +7,8 @@
   with the draft as its message (schedule set), then a task that hadn't started returns to the board
   while an existing conversation keeps its scheduled message in the composer. A task that hasn't
   started reopens armed with its saved schedule; `scheduleHint` opens the hint on Recurring as the
-  Scheduled Tasks popover's New Task asks. Sending a message now belongs to the conversation port,
-  so Send without a schedule stays disabled here.
+  Scheduled Tasks popover's New Task asks. The composer draws Send: `armedChanged` tells it what
+  the armed schedule reads, and its Send calls `send()`.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -20,8 +20,10 @@
     newSchedule, presetLabels, savedSchedule, scheduleRequest, select, summary, validationMessage, weekdayNames, type ComposerSchedule
   } from './board/schedule'
 
-  let { task, draft, scheduleHint, scheduled, removed, fail }: {
+  let { task, draft, scheduleHint, scheduled, removed, fail, armedChanged }: {
     task: Task; draft: string; scheduleHint?: 'recurring'
+    /** What Send shows while a schedule is armed (its label, summary and disabled state), or undefined. */
+    armedChanged?: (armed: { label: string; summary: string; disabled: boolean } | undefined) => void
     /** Send saved the schedule: `leaves` when the task hadn't started and the view returns to the board. */
     scheduled: (leaves: boolean) => void
     /** Remove cleared a saved schedule; `prompt` is the message it gives back to an empty composer. */
@@ -89,7 +91,14 @@
     removed(record?.savedPrompt || undefined)
   }
 
-  async function send() {
+  $effect(() => {
+    const schedule = armed
+    armedChanged?.(schedule ? {
+      label: existing ? 'Schedule message' : 'Schedule task', summary: summary(schedule, now), disabled: saving || !draft.trim()
+    } : undefined)
+  })
+
+  export async function send() {
     const schedule = armed
     if (!schedule || saving || !draft.trim()) return
     now = new Date()
@@ -183,22 +192,7 @@
       b.node('Stack', { spacing: 12, align: 'leading', width: 300, paddingX: 18, paddingY: 13, group: true, testID: 'schedule-hint' }, content)
     ], event => { if (event === 'onDismiss') open = false }, ['onDismiss'])
 
-    const blank = !draft.trim()
-    const label = existing ? 'Schedule message' : 'Schedule task'
-    const primary = armed
-      ? b.node('Button', {
-        disabled: saving || blank, testID: 'send-message-button', label, value: summary(armed, now), help: `Schedule: ${summary(armed, now)}`
-      }, [
-        b.node('Panel', { fill: 'accent', fillOpacity: 1, cornerRadius: 15.5, height: 31, padding: 0, paddingX: 12, opacity: saving || blank ? 0.45 : 1 }, [
-          b.node('Label', { text: 'Schedule', icon: 'clock', size: 12, weight: 'semibold', color: 'white' })
-        ])
-      ], press(() => void send()), ['onPress'])
-      : b.node('Button', { disabled: true, testID: 'send-message-button', label: 'Send message', help: 'Send message' }, [
-        b.node('Panel', { fill: 'accent', fillOpacity: 1, cornerRadius: 15.5, width: 31, height: 31, padding: 0, opacity: 0.45 }, [
-          b.node('Icon', { name: 'arrow.up', size: 13, weight: 'semibold', color: 'white' })
-        ])
-      ])
-    return { tree: b.node('Stack', { axis: 'h', spacing: 8 }, [popover, primary]), builder: b }
+    return { tree: popover, builder: b }
   })
   setParentAxis('h')
   setDispatch((node, event, value) => built.builder.dispatch(node, event, value))

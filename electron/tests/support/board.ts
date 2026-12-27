@@ -43,7 +43,15 @@ export async function attachScreenshot(page: Page, caseID: string, name: string)
 }
 
 export async function attachElementScreenshot(locator: Locator, caseID: string, name: string) {
-  await locator.screenshot({ path: join(captureDirectory(caseID), `${name}.png`), animations: 'disabled' })
+  // A view rebuilt while it is captured (a draft save renders its atoms again) is captured afresh.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await locator.screenshot({ path: join(captureDirectory(caseID), `${name}.png`), animations: 'disabled' })
+      return
+    } catch (error) {
+      if (attempt >= 3 || !String(error).includes('not attached to the DOM')) throw error
+    }
+  }
 }
 
 /** columnPurpleness: the mean of (red + blue) / 2 − green along a strip near the column's top. */

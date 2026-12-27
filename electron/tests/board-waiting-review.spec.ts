@@ -2,19 +2,11 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { alertNamed, attachScreenshot, dragCard, dragToDone, expectDoneDrawerResting, expectTaskIn, statusSounds as sounds } from './support/board'
 import { git } from './support/git'
-import { expect, test, type Playhouse } from './support/playhouse'
+import { expect, test } from './support/playhouse'
+import { openTask, returnToBoard } from './support/transcript'
+import { answerFixtureQuestions, sendPlanModeQuestion } from './support/turns'
 
 const CASE = 'test_waiting_response_task_moves_to_review_manually'
-
-/** Waits for the question a Plan mode turn asks, as the native question form appears. */
-async function pendingQuestion(playhouse: Playhouse, taskID: string): Promise<{ id: string }> {
-  let pending: { id: string } | undefined
-  await expect.poll(() => {
-    pending = playhouse.cli('conversation', 'history', taskID).pendingUserInputRequest ?? undefined
-    return pending != null
-  }, { timeout: 30_000, message: 'The Plan mode question holds the turn open.' }).toBe(true)
-  return pending!
-}
 
 // case-contract: test_waiting_response_task_moves_to_review_manually | A task in Waiting Response moves to Review through the CLI and on the board, both from its card's Move to Review context-menu item, which Waiting Response and Blocked cards offer, and by dragging the card onto the Review column. The move runs the same review gate as a completed outcome: local changes on a PR-linked worktree are committed before the task reaches Review. It clears the waiting status, persists across a fresh CLI/XPC read, keeps the linked pull request, returns a task already in Review unchanged, and the moved task can still complete to Done. A Backlog task is rejected and keeps its status; a task whose turn is still running while it shows Waiting Response is rejected and keeps both its status and its uncommitted changes; and when the pull request sync fails, the move reports the error, shown on the board as an alert, and leaves the task in Waiting Response; once GitHub reports the pull request merged, a retry commits local work, skips syncing the merged branch even though its remote is unreachable, and moves the task to Review. Each transition into Waiting Response plays Ping and each transition into Review plays Glass; rejected and repeated moves play no sound.
 test('test_waiting_response_task_moves_to_review_manually', async ({ playhouse }) => {
@@ -46,12 +38,12 @@ test('test_waiting_response_task_moves_to_review_manually', async ({ playhouse }
   await expect(page.getByTestId('move-task-to-review-menu-item'), 'A Backlog card offers no Move to Review.').toHaveCount(0)
   await page.keyboard.press('Escape')
 
-  // A pending blocking question shows Waiting Response while its turn still runs. (The native
-  // case sends it from the composer in Plan mode, which Electron 09 ports.)
-  const turn = playhouse.startCLI({}, 'conversation', 'send', menuTaskID, '--message', 'Please share your plan.', '--mode', 'plan')
-  const question = await pendingQuestion(playhouse, menuTaskID)
+  // A pending blocking question shows Waiting Response while its turn still runs.
+  await openTask(page, 'Manual review menu')
+  await sendPlanModeQuestion(page)
   expect(playhouse.cli('task', 'get', menuTaskID).status).toBe('Waiting Response')
   writeFileSync(join(worktree, 'manual-review.txt'), 'Waiting turn output.\n')
+  await returnToBoard(page)
   await expectTaskIn(page, 'Manual review menu', 'Waiting Response')
 
   const menuCard = page.getByTestId(`task-card-${menuTaskID}`)
@@ -71,15 +63,16 @@ test('test_waiting_response_task_moves_to_review_manually', async ({ playhouse }
   expect(git(worktree, 'status', '--porcelain', '--untracked-files=all'), 'A rejected move must leave the running turn\'s files untouched.').toContain('manual-review.txt')
   await expectTaskIn(page, 'Manual review menu', 'Waiting Response')
 
-  // Answering lets the turn finish in Waiting Response. (The native case answers in the question
-  // form, which Electron 08 ports; the CLI submits the same answers.)
-  playhouse.cli('conversation', 'answer-user-input', menuTaskID, question.id, '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-  expect((await turn.finish()).response.ok).toBe(true)
+  // Answering in the question form lets the turn finish in Waiting Response.
+  await openTask(page, 'Manual review menu')
+  await answerFixtureQuestions(page)
+  await expect(page.getByTestId('ai-question-form-title'), 'The answered question form closes.').toHaveCount(0, { timeout: 10_000 })
   const threadID = playhouse.cli('task', 'get', menuTaskID).codexThreadID as string
   await expect.poll(() => {
     const runtime = playhouse.cli('conversation', 'runtime')
     return !(runtime.activeThreadIDs ?? []).includes(threadID) && playhouse.cli('task', 'get', menuTaskID).status === 'Waiting Response'
   }, { timeout: 30_000, message: 'The answered turn should finish in Waiting Response.' }).toBe(true)
+  await returnToBoard(page)
 
   // A pull request sync that fails reports the error and leaves the task waiting.
   const missingRemote = join(playhouse.root, 'manual-review-missing-origin.git')

@@ -606,18 +606,16 @@ package struct RemoteConversationManager {
         ]).decoded(ConversationHistory.self)
     }
 
-    package func generateTitle(taskID: UUID, prompt: String) async -> (title: String, provider: ConversationProvider)? {
-        guard let result = try? await daemon.call("task.title.generate", ["taskID": id(taskID), "prompt": .string(prompt)]),
-              let title = result.object?["title"]?.string,
-              let providerName = result.object?["provider"]?.string,
-              let provider = ConversationProvider(rawValue: providerName) else { return nil }
-        return (title, provider)
-    }
-
     /// Names a one-time scheduled task that is still untitled; the daemon reserves the title and
     /// generates it in the background.
     package func nameScheduledTask(taskID: UUID) async throws {
         _ = try await daemon.call("schedule.name", ["taskID": id(taskID)])
+    }
+
+    /// Back from the composer: the daemon names an untitled task from its saved draft, reserving
+    /// the title before this returns and generating it in the background (task draft-title).
+    package func nameDraftedTask(taskID: UUID) async throws {
+        _ = try await daemon.call("task.draft.title", ["taskID": id(taskID)])
     }
 
     /// Sends a side chat message; without `sideChatID`, opens a side chat on `selection`.

@@ -408,10 +408,14 @@ def restart_question(runtime, _session_state, message):
     if not _session_state.asked.exists():
         runtime.question_request(901)
         _session_state.asked.write_text("Provider process ended with a pending question.\n", encoding="utf-8")
+        # Give the daemon time to record the request before the pipe closes, as a
+        # real crash would; exiting at once races the request against the EOF.
+        runtime.time.sleep(0.5)
         runtime.os._exit(0)
     if _session_state.mode.endswith("-restart-question-no-secret") and _session_state.turn_message == "Ask a second restart-safe structured question.":
         _session_state.secret_stage.write_text("A later secret question is pending.\n", encoding="utf-8")
         runtime.question_request(902)
+        runtime.time.sleep(0.5)
         runtime.os._exit(0)
     if _session_state.is_outcome_reminder:
         runtime.question_request(901)
@@ -461,7 +465,8 @@ def restart_question(runtime, _session_state, message):
     runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
         "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID,
         "item": {
-            "id": "item_private_recovery_live_async", "type": "agentMessage",
+            # Codex names each item once; a second recovery in the thread is a new item.
+            "id": f"item_private_recovery_live_async_{runtime.TURN_ID}", "type": "agentMessage",
             "phase": "final_answer", "delivery": "async", "text": "Private follow-up question",
             "questions": [{"title": "fixture-secret?", "options": ["fixture-secret"]}],
         },

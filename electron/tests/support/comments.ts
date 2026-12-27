@@ -54,10 +54,12 @@ async function span(message: Locator, phrase?: string): Promise<Span> {
       from = full.search(/\S/)
       to = full.length - (full.length - full.trimEnd().length)
     }
-    const locate = (offset: number) => {
+    // A start that falls on a node's end begins the next node instead, so it lies inside the
+    // text it selects rather than after the whitespace before it (outside any block).
+    const locate = (offset: number, start = false) => {
       let remaining = offset
       for (const node of nodes) {
-        if (remaining <= node.length) return { node, offset: remaining }
+        if (start ? remaining < node.length : remaining <= node.length) return { node, offset: remaining }
         remaining -= node.length
       }
       const last = nodes[nodes.length - 1]
@@ -79,7 +81,7 @@ async function span(message: Locator, phrase?: string): Promise<Span> {
       throw Error('No glyph at the offset')
     }
     const first = glyph(from), last = glyph(to - 1)
-    const start = locate(from), end = locate(to)
+    const start = locate(from, true), end = locate(to)
     const range = document.createRange()
     range.setStart(start.node, start.offset)
     range.setEnd(end.node, end.offset)
@@ -107,16 +109,18 @@ async function setSelection(message: Locator, phrase?: string) {
     const full = nodes.map(node => node.data).join('')
     const from = phrase ? full.indexOf(phrase) : full.search(/\S/)
     const to = phrase ? from + phrase.length : full.trimEnd().length
-    const locate = (offset: number) => {
+    // A start that falls on a node's end begins the next node instead, so it lies inside the
+    // text it selects rather than after the whitespace before it (outside any block).
+    const locate = (offset: number, start = false) => {
       let remaining = offset
       for (const node of nodes) {
-        if (remaining <= node.length) return { node, offset: remaining }
+        if (start ? remaining < node.length : remaining <= node.length) return { node, offset: remaining }
         remaining -= node.length
       }
       const last = nodes[nodes.length - 1]
       return { node: last, offset: last.length }
     }
-    const start = locate(from), end = locate(to)
+    const start = locate(from, true), end = locate(to)
     const range = document.createRange()
     range.setStart(start.node, start.offset)
     range.setEnd(end.node, end.offset)

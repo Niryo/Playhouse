@@ -1,14 +1,15 @@
 import { spawnSync } from 'node:child_process'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
-import { conversationExecute, conversationRows, openTask, returnToBoard } from './support/transcript'
+import { clickStop, conversationExecute, conversationRows, openTask, returnToBoard } from './support/transcript'
 import { fixtureHistory, transcriptMessage, visibleText } from './support/transcript-live'
 import { sqlQuote } from './support/transcript-history'
 import { touch, waitForFile } from './support/transcript-tools'
 import {
-  agentIsAlive, agentManifest, cliResponse, compactionRows, createTask, daemonPID, historyMessages, killDaemon, pidIsRunning, taskStatus
+  agentIsAlive, agentManifest, compactionRows, createTask, daemonPID, historyMessages, killDaemon, pidIsRunning, taskStatus
 } from './support/transcript-turns'
 
 /**
@@ -16,11 +17,23 @@ import {
  * warm-idle /compact before the cache expires, and each compaction shown as exactly one row
  * where it happened, across a daemon restart, a stop and a lost agent.
  *
- * The native cases send from the composer and stop with its Stop button (Electron 09), read
- * compaction details in the Token Stats modal and change the compaction settings in the Settings
- * window (Electron 12): the CLI sends and stops (each marked below), and the Token Stats and
- * Settings steps are listed as outstanding where they would run.
+ * The window sends from the composer and stops with its Stop button where the native cases do;
+ * where they send with runCLI, the CLI sends here too. The native cases also read compaction
+ * details in the Token Stats modal and change the compaction settings in the Settings window
+ * (Electron 12); those steps are listed as outstanding where they would run.
  */
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toBeVisible({ timeout: 15_000 })
+  await composer.click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
 
 const rowsSelector = '[data-testid^="context-compaction-row-"]'
 
@@ -292,9 +305,8 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
 
   await openTask(page, 'Compaction across a restart')
   touch(`${executable}.reattach-compact`)
-  // CLI substitution for the composer's send (Electron 09), left running while the fixture holds
-  // the turn; the daemon owns the turn, so it outlives that CLI's connection when the daemon dies.
-  playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Compact across a restart.')
+  // The fixture holds the turn; the window's send follows it onto the next daemon when this one dies.
+  await sendFromComposer(page, 'Compact across a restart.')
   await waitForFile(`${executable}.reattach-ready`, 20_000, 'The reattach fixture holds the turn.')
   await expect(spinningRows.first(), 'The compaction start shows a compacting row.').toBeAttached({ timeout: 15_000 })
   await expect.poll(() => compactionRows(playhouse, taskID).map(row => row.status), { timeout: 15_000, message: 'The compaction start is recorded once before the restart.' })
@@ -362,12 +374,9 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
 
   // A turn stopped during its compaction never reports that compaction's end, so the row ends with the turn.
   touch(`${executable}.reattach-compact`)
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Compact until stopped.')
+  await sendFromComposer(page, 'Compact until stopped.')
   await expect(spinningRows.first(), 'The second turn is compacting.').toBeAttached({ timeout: 20_000 })
-  // CLI substitution for the composer's Stop button (Electron 09).
-  const stopped = cliResponse(playhouse, {}, 'conversation', 'stop', taskID)
-  expect(stopped.status, `Stop is accepted: ${JSON.stringify(stopped.response)}`).toBe(0)
+  await clickStop(page.getByTestId('pause-response-button'))
   await expect(spinningRows, 'No row keeps compacting once its turn stopped.').toHaveCount(0, { timeout: 20_000 })
   await expect(stoppedRows.first(), 'The row says that the compaction stopped.').toBeAttached({ timeout: 10_000 })
   expect(compactionRows(playhouse, taskID).map(row => row.status).at(-1)).toBe('interrupted')
@@ -375,8 +384,7 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
   await attachElementScreenshot(stoppedRows.first(), ONE_ROW, 'Stopped compaction row')
 
   touch(`${executable}.reattach-compact`)
-  // CLI substitution for the composer's send (Electron 09).
-  playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Compact until the agent is lost.')
+  await sendFromComposer(page, 'Compact until the agent is lost.')
   await expect(spinningRows.first()).toBeAttached({ timeout: 20_000 })
   const agent = agentManifest(playhouse, 'claude')?.manifest.process
   expect(agent, 'The running Claude agent recorded its manifest.').toBeTruthy()

@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
 import { noTurnIsRunning, scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, transcriptContains, transcriptMessage, visibleText } from './support/transcript-live'
 import { revealAllMessages } from './support/transcript-tools'
-import { completeTaskWithFixtureAnswers } from './support/turns'
+import { conversationTurnLock, isLockHeld } from './support/locks'
 import { assistantRows, daemonPID, processRunning, relaunch, resolved, restartProvider } from './support/transcript-resume'
 
 /**
@@ -14,10 +15,9 @@ import { assistantRows, daemonPID, processRunning, relaunch, resolved, restartPr
  * resumed (or rebuilt from Playhouse's own transcript) across restarts, and a transcript a fresh
  * daemon serves from the local store.
  *
- * The native cases type into the composer and click Send, which Electron 09 ports; here the CLI
- * sends the same messages (`conversation send`) while the window shows the task, so the open
- * window follows each turn through the daemon's conversation watch. The provider menu and side
- * chats are likewise replaced by `conversation provider … set` and `conversation side-chat`.
+ * The native cases type into the composer and click Send, answer the Codex fixture's questions in
+ * the question form and switch providers from the composer's menu, and so do these. The side chat
+ * bubble is Electron 10's, so `conversation side-chat` stands in for it.
  */
 
 const story = 'BISCUIT-7 waited by the gate every evening. One night the boy finally came home.'
@@ -26,12 +26,60 @@ const story = 'BISCUIT-7 waited by the gate every evening. One night the boy fin
 const fixtureTurns = (executable: string): Record<string, any>[] => fixtureHistory(executable).turns ?? []
 
 /**
- * Sends a message with the CLI (the native composer send, Electron 09) and waits for the send to
- * end; the window that shows the task follows the turn. Returns the send's exit status.
+ * sendFromComposer: types the message and presses an enabled Send that starts a new turn. With
+ * `replace`, the composer's text is selected first, so a draft a failed turn restored is replaced.
  */
-async function send(playhouse: Playhouse, taskID: string, message: string, timeout = 90_000) {
-  const running = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', message)
-  return (await running.finish(timeout)).status
+async function sendFromComposer(page: Page, text: string, replace = false) {
+  const composer = page.getByTestId('message-composer')
+  await expect(composer, 'The composer should accept a message.').toBeVisible({ timeout: 15_000 })
+  await composer.click()
+  if (replace) await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/**
+ * completeCurrentTaskWithFixtureAnswers through the window: sends the prompt from the composer,
+ * answers the Codex fixture's questions in the question form (Blue, then the secret token),
+ * reports the completed outcome while the fixture holds the turn, then waits until the task
+ * settles in Review and the turn releases its reservation.
+ */
+async function completeWithQuestionForm(playhouse: Playhouse, page: Page, taskID: string, prompt: string) {
+  const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE!
+  const hold = `${executable}.outcome-hold`, active = `${executable}.outcome-active`, release = `${executable}.outcome-release`
+  rmSync(active, { force: true })
+  rmSync(release, { force: true })
+  writeFileSync(hold, '120')
+  try {
+    await sendFromComposer(page, prompt)
+    await expect(page.getByTestId('ai-question-form-title'), 'The fixture turn asks its questions; a loaded VM can take over 10 seconds to start it.').toBeVisible({ timeout: 30_000 })
+    const blue = page.getByTestId('conversation-user-input-request').getByRole('button', { name: 'Blue', exact: true }).first()
+    await expect(blue, 'Question option is missing: Blue').toBeVisible({ timeout: 5_000 })
+    await blue.scrollIntoViewIfNeeded()
+    await blue.click()
+    await expect(blue, 'Clicking the question option should select it: Blue').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
+    // The TextField atom carries its identifier on the label around its input.
+    const token = page.getByTestId('ai-question-answer-token').locator('input')
+    await token.click()
+    await page.keyboard.type('fixture-secret')
+    await page.getByTestId('submit-ai-answers-button').click()
+    await expect.poll(() => existsSync(active), { timeout: 10_000, message: 'The fixture should hold after receiving answers so the task outcome can be reported.' }).toBe(true)
+    await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 10_000 }).toBe('In Progress')
+    expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
+    writeFileSync(release, 'Release the answered fixture turn.\n')
+    await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 10_000, message: 'The completed turn should settle in Review.' }).toBe('Review')
+    await expect.poll(() => isLockHeld(conversationTurnLock(playhouse.dataDirectory, taskID)), {
+      timeout: 10_000, message: 'The completed turn should release its conversation-turn reservation.'
+    }).toBe(false)
+    await expect(page.getByTestId('pause-response-button'), 'The answered turn ends.').toHaveCount(0, { timeout: 10_000 })
+  } finally {
+    writeFileSync(release, 'Release the answered fixture turn.\n')
+    await expect.poll(() => existsSync(active), { timeout: 10_000 }).toBe(false).catch(() => {})
+    for (const file of [hold, active, release]) rmSync(file, { force: true })
+  }
 }
 
 // case-contract: test_new_task_has_empty_conversation_history | The CLI creates an Untitled task with no roots, logs task.create.succeeded for its ID, verifies empty history, and deletes it cleanly. New Task logs start and completion events with the same attempt ID and created task ID, then opens one empty conversation, the board never showing the new task's card on the way, with the repository picker closed, the composer focused, and no create sheet. With no selected repositories, the empty conversation, centered over the composer, prominently says no repository is selected and, in place of the send-a-message prompt, shows a standalone round + button with its explanation, Add repositories to the task's context, as separate text centered below it; the + opens the header's Add repository picker and keeps the typed draft; typing starts immediately and, with a configured repository root, the UI enables standalone Send. Adding folder-only context leaves history empty, and backing out deletes the pending task without confirmation. Backlog's Add opens the same pending conversation. An externally written draft preserves that new task when going Back, and a guarded CLI delete refuses a pending task with a draft until it is cleared.
@@ -63,9 +111,9 @@ test('test_new_task_has_empty_conversation_history', async ({ playhouse }) => {
   await expect(page.getByTestId('conversation-repository-search'), 'A new conversation should keep its repository picker closed.').toHaveCount(0)
   await expect(composer, 'A new conversation should focus the chat composer.').toBeFocused({ timeout: 10_000 })
   await page.keyboard.type('x')
-  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveValue('x')
+  await expect(composer, 'The chat composer should receive keyboard input immediately.').toHaveText('x')
   await page.keyboard.press('Backspace')
-  await expect(composer, 'The focus check should leave the new composer empty.').toHaveValue('')
+  await expect(composer, 'The focus check should leave the new composer empty.').toHaveText('')
   await expect(page.getByTestId('create-task-button'), 'Direct creation should not show the New Task sheet.').toHaveCount(0)
 
   await expect.poll(() => playhouse.diagnostics().some(event => event.event === 'ui.new_task.started'), {
@@ -73,20 +121,43 @@ test('test_new_task_has_empty_conversation_history', async ({ playhouse }) => {
   }).toBe(true)
   expect(app.windows().length, 'New Task should open one conversation window.').toBe(1)
   await expect(page.getByTestId('empty-conversation')).toBeVisible({ timeout: 10_000 })
-  // OUTSTANDING (Electron 09, the composer and the header's repository chips): the native case
-  // reads the header's "No repository selected" title, checks that Send is enabled with a
-  // configured root, and checks the empty state's round add-repository + (Add repository), its
-  // centered caption "Add repositories to the task's context" below it, that it replaces the
-  // send-a-message prompt (model-prompt), that the title and + are centered over the composer, and
-  // that the + opens the header's Add repository picker (conversation-repository-search), which
-  // Escape closes, keeping the typed draft. The Electron empty state has none of these yet.
+  const repositoryTitle = page.getByTestId('empty-conversation-repository-title')
+  await expect(repositoryTitle).toHaveAttribute('aria-label', 'No repository selected')
+  const repositorySearch = page.getByTestId('conversation-repository-search')
+  await expect(repositorySearch, 'The new conversation should keep the repository picker closed by default.').toHaveCount(0)
   await composer.click()
   await page.keyboard.type('Standalone draft')
-  await expect(composer, 'The composer should receive typing immediately.').toHaveValue('Standalone draft')
+  await expect(composer, 'The composer should receive typing immediately.').toHaveText('Standalone draft')
   await expect(page.getByTestId('create-task-button'), 'Direct task creation should not present a create sheet.').toHaveCount(0)
   await expect(page.getByTestId('workspace-repository-search'), 'The sheet repository search should not appear.').toHaveCount(0)
-  await attachScreenshot(page, CASE, 'Empty task shows its empty state')
-  await attachElementScreenshot(page.getByTestId('empty-conversation'), CASE, 'Empty conversation close-up')
+  await expect(page.getByTestId('send-message-button'), 'A configured root allows a standalone message even when no repository is selected.').toBeEnabled({ timeout: 5_000 })
+  // With no repository, the empty state's + replaces the send-a-message prompt and opens the header's picker.
+  const addRepositoryPrompt = page.getByTestId('empty-conversation-add-repository-button')
+  await expect(addRepositoryPrompt, 'A task with no repository should show the add-repository + in its empty state.').toBeVisible({ timeout: 10_000 })
+  await expect(addRepositoryPrompt).toHaveAttribute('aria-label', 'Add repository')
+  await expect(page.getByTestId('model-prompt'), 'The add-repository prompt replaces the send-a-message prompt.').toHaveCount(0)
+  const plusFrame = (await addRepositoryPrompt.boundingBox())!
+  expect(Math.abs(plusFrame.width - plusFrame.height), 'The add-repository + should be a standalone round button, not a capsule with its caption.').toBeLessThan(2)
+  expect(plusFrame.width, 'The + should hold only its icon, not the explanation.').toBeLessThan(60)
+  const addRepositoryCaption = page.getByTestId('empty-conversation-add-repository-caption')
+  await expect(addRepositoryCaption, 'The + should be explained by a caption.').toBeVisible({ timeout: 5_000 })
+  await expect(addRepositoryCaption).toHaveText("Add repositories to the task's context")
+  const captionFrame = (await addRepositoryCaption.boundingBox())!
+  expect(captionFrame.y, 'The explanation should sit below the +, not beside it.').toBeGreaterThanOrEqual(plusFrame.y + plusFrame.height)
+  const midX = (frame: { x: number; width: number }) => frame.x + frame.width / 2
+  expect(Math.abs(midX(captionFrame) - midX(plusFrame)), 'The explanation should be centered under the +.').toBeLessThan(2)
+  const composerMidX = midX((await composer.boundingBox())!)
+  expect(Math.abs(midX((await repositoryTitle.boundingBox())!) - composerMidX),
+    "The empty state's title should be centered over the composer, not pushed to the transcript's leading edge.").toBeLessThan(4)
+  expect(Math.abs(midX(plusFrame) - composerMidX), "The empty state's + should be centered over the composer.").toBeLessThan(4)
+  await attachScreenshot(page, CASE, 'Empty task shows the add-repository plus')
+  await attachElementScreenshot(page.getByTestId('empty-conversation'), CASE, 'Add-repository plus and explanation close-up')
+  await addRepositoryPrompt.click()
+  await expect(repositorySearch, "Clicking the empty state's + should open the header's Add repository picker.").toBeVisible({ timeout: 5_000 })
+  await attachScreenshot(page, CASE, 'Add-repository plus opens the Add repository picker')
+  await page.keyboard.press('Escape')
+  await expect(repositorySearch, "Escape should close the picker the empty state's + opened.").toHaveCount(0, { timeout: 5_000 })
+  await expect(composer, 'Opening the picker from the empty state keeps the typed draft.').toHaveText('Standalone draft')
   const shell = playhouse.cli('board', 'list').tasks[0]
   expect(shell, 'New Task should persist a pending task.').toBeTruthy()
   expect(shell.workspaceRoots ?? [], 'New Task should persist an empty pending task before repository selection.').toEqual([])
@@ -95,8 +166,11 @@ test('test_new_task_has_empty_conversation_history', async ({ playhouse }) => {
   playhouse.cli('task', 'roots', 'set', shellID, '--root', custom)
   await expect(page.getByTestId('empty-conversation')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('task-view-title'), 'An empty conversation should keep its untitled title until the first prompt is added.').toHaveText('Untitled task')
-  // OUTSTANDING (Electron 09): the title-generation loader and the Stop and Continue buttons the
-  // native case checks are absent do not exist in the Electron window yet.
+  // The Electron task header draws no title-generation loader and the composer no Continue
+  // control (continue-response-button) at all, so these two absences hold trivially there.
+  await expect(page.getByTestId('task-title-generating-loader'), 'Title generation should not start before the first prompt.').toHaveCount(0)
+  await expect(page.getByTestId('pause-response-button')).toHaveCount(0)
+  await expect(page.getByTestId('continue-response-button')).toHaveCount(0)
 
   const createdTask = playhouse.cli('board', 'list').tasks[0]
   const createdTaskID: string = createdTask.id
@@ -117,9 +191,11 @@ test('test_new_task_has_empty_conversation_history', async ({ playhouse }) => {
   expect(history.messages ?? []).toHaveLength(0)
   expect(history.diff).toBeUndefined()
 
-  // OUTSTANDING (Electron 09): the native composer saves its draft as it is typed, so the case
-  // first waits for savedPrompt "Standalone draft"; the Electron composer saves it only on Back.
-  await composer.fill('')
+  // Confirm the local draft really was saved before clearing it and leaving immediately.
+  await expect.poll(() => playhouse.cli('task', 'get', createdTaskID).savedPrompt, { timeout: 10_000 }).toBe('Standalone draft')
+  await composer.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.press('Backspace')
   await page.getByTestId('back-to-board-button').click()
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('confirm-discard-empty-task-button'), 'An empty new conversation should return to the board without a discard confirmation.').toHaveCount(0)
@@ -180,14 +256,11 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
   async function sendIn(title: string, text: string) {
     if (await page.getByTestId('back-to-board-button').isVisible()) await returnToBoard(page)
     await openTask(page, title)
-    const taskID = playhouse.taskID(title)
-    // CLI substitution for the composer's send (Electron 09).
     const sent = (candidate: Record<string, any>) => candidate.userText === text
     const earlier = fixtureTurns(executable).filter(sent).length
-    const running = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', text)
+    await sendFromComposer(page, text)
     const turn = await historyTurn(sent, `The Claude turn "${text}" should run.`, earlier)
-    await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000, message: `The Claude turn "${text}" should finish.` }).toBe(true)
-    await running.finish(60_000)
+    await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000, message: `The Claude turn "${text}" should run and finish.` }).toBe(true)
     return turn
   }
   function createRootlessClaudeTask(title: string) {
@@ -259,16 +332,16 @@ test('test_claude_resume_recovers_visible_history', async ({ playhouse }) => {
 
   // A first turn that fails after Claude Code created the session must not leave the
   // conversation unresumable: the retry resumes that session instead of claiming its ID again.
-  // (The native composer also clears the failed turn's restored draft before typing; the CLI
-  // sends each message as given.)
-  await send(playhouse, taskID, 'Please fail-this-claude-turn.')
+  // A prior failed turn restores its text as a pending draft so the user can retry it; each send
+  // selects that first, so the typed message replaces it.
+  await sendFromComposer(page, 'Please fail-this-claude-turn.', true)
   await expect.poll(() => task().status, { timeout: 20_000, message: 'A failed Claude turn should move the task to Blocked.' }).toBe('Blocked')
   expect(String(task().statusMessage ?? ''), 'The Blocked reason should name the provider failure.').toContain('Claude Code stopped unexpectedly')
   await attachScreenshot(page, CASE, 'Claude turn failed after its session was created')
   const sessionAfterFailure = task().claudeSessionID
   expect(typeof sessionAfterFailure).toBe('string')
 
-  await send(playhouse, taskID, 'Tell me a very short dog story.')
+  await sendFromComposer(page, 'Tell me a very short dog story.', true)
   await expect.poll(() => transcriptContains(page, story), { timeout: 20_000 }).toBe(true)
   await attachScreenshot(page, CASE, 'The next turn resumes the session the failed turn left behind')
   const afterFailureTurn = fixtureTurns(executable).filter(turn => turn.userText === 'Tell me a very short dog story.').at(-1)
@@ -276,9 +349,9 @@ test('test_claude_resume_recovers_visible_history', async ({ playhouse }) => {
   expect(afterFailureTurn?.sessionID).toBe(sessionAfterFailure)
   await expect.poll(() => task().status, { timeout: 20_000 }).toBe('Review')
   playhouse.cli('task', 'todo', 'add', taskID, '--title', 'Review recovery')
-  await send(playhouse, taskID, 'Please inspect the workspace.')
+  await sendFromComposer(page, 'Please inspect the workspace.', true)
   await expect.poll(() => transcriptContains(page, 'Inspection done: the workspace is ready.'), { timeout: 20_000 }).toBe(true)
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The normal resumed Claude turn should finish.' }).toBe(true)
+  await expect(page.getByTestId('pause-response-button'), 'The normal resumed Claude turn should finish.').toHaveCount(0, { timeout: 20_000 })
   const normalResume = fixtureTurns(executable).find(turn => String(turn.userText ?? '').endsWith('Please inspect the workspace.'))
   expect(normalResume?.resumed).toBe(true)
   expect(String(normalResume?.userText ?? '')).not.toContain('<playhouse-handoff-context>')
@@ -295,8 +368,7 @@ test('test_claude_resume_recovers_visible_history', async ({ playhouse }) => {
   writeFileSync(missingResume, 'Playhouse test owns this missing-session trigger.\n')
 
   playhouse.cli('task', 'todo', 'start', taskID, '1')
-  // CLI substitution for the composer's send; the send ends once the turn and its nudges do.
-  const recovering = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'What happened earlier?')
+  await sendFromComposer(page, 'What happened earlier?', true)
   // Earlier status nudges already show "OK." replies, so wait for the recovered turn itself.
   await expect.poll(() => fixtureTurns(executable).some(turn => String(turn.userText ?? '').endsWith('What happened earlier?')), {
     timeout: 20_000, message: 'Claude should complete after rebuilding its session from saved history.'
@@ -306,7 +378,6 @@ test('test_claude_resume_recovers_visible_history', async ({ playhouse }) => {
   // nudges leave the task: neither reply reports an outcome.
   await expect.poll(() => String(task().statusMessage ?? ''), { timeout: 30_000, message: 'The unanswered status nudges should leave the task Blocked.' })
     .toContain('one recovery prompt went unanswered')
-  await recovering.finish(60_000)
   const recoveredTurn = fixtureTurns(executable).filter(turn => !String(turn.userText ?? '').toLowerCase().includes('playhouse internal outcome nudge:')).at(-1)
   expect(recoveredTurn?.resumed ?? true, 'A missing native session should retry as a new Claude session.').toBe(false)
   const recoveryPrompt = String(recoveredTurn?.userText ?? '')
@@ -353,13 +424,9 @@ test('test_codex_resume_recovers_visible_history', async ({ playhouse }) => {
     expect(typeof thread).toBe('string')
     return thread
   }
-  /**
-   * completeCurrentTaskWithFixtureAnswers: the native case sends from the composer and answers in
-   * the question form (Electron 09); the CLI sends the prompt with the same answers, and the open
-   * window shows the turn's answer.
-   */
+  /** completeCurrentTaskWithFixtureAnswers from the window, then the turn's answer is shown. */
   async function complete(prompt: string) {
-    await completeTaskWithFixtureAnswers(playhouse, taskID, prompt)
+    await completeWithQuestionForm(playhouse, page, taskID, prompt)
     await expect(assistantRows(page, reply).first(), `The answer to ${prompt} should be shown.`).toBeAttached({ timeout: 10_000 })
   }
 
@@ -440,25 +507,27 @@ test('test_conversation_transcript_reopens_from_local_store', async ({ playhouse
   const title = 'Local transcript UI'
   const taskID = playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })
   await openTask(page, title)
-  // The native composer's model picker loads Codex's model list as the task opens, which saves the
-  // names replies are labelled with; Electron 09 ports the picker, so the CLI reads the list here.
+  // The native composer's model picker loads Codex's live model list as the task opens, which saves
+  // the names replies are labelled with; the Electron composer reads only the cached list until its
+  // picker opens, so the CLI loads the live list here.
   expect((playhouse.cli('conversation', 'models', taskID).models ?? []).map((model: any) => model.name)).toContain('GPT-6 Luna')
-  // completeCurrentTaskWithFixtureAnswers: the CLI sends with the question form's answers (Electron 09).
-  await completeTaskWithFixtureAnswers(playhouse, taskID, 'Start with Codex.')
+  await completeWithQuestionForm(playhouse, page, taskID, 'Start with Codex.')
   const codexReply = transcriptMessage(page, 'Answers received: Blue / fixture-secret.')
   await expect(codexReply).toBeAttached({ timeout: 10_000 })
 
-  // The native case switches from the provider menu (Electron 09); the CLI switches the same way.
-  playhouse.cli('conversation', 'provider', taskID, 'set', 'claude')
+  const providerMenu = page.getByTestId('conversation-provider-menu')
+  await expect(providerMenu).toBeEnabled({ timeout: 10_000 })
+  await providerMenu.click()
+  const claudeChoice = page.getByTestId('conversation-provider-claude')
+  await expect(claudeChoice).toBeVisible({ timeout: 5_000 })
+  await claudeChoice.click()
   await expect(page.getByTestId('provider-boundary-claude')).toBeAttached({ timeout: 10_000 })
-  // CLI substitution for the composer's send (Electron 09).
-  const sent = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Tell me a very short dog story.')
+  await sendFromComposer(page, 'Tell me a very short dog story.')
   const storyStart = 'BISCUIT-7 waited by the gate every evening.'
   // A message's group carries its whole text as the label.
   const storyText = () => page.locator(`[role="group"][aria-label^=${JSON.stringify(storyStart)}]`).first()
   await expect(storyText(), 'The Claude reply streams into the transcript.').toBeAttached({ timeout: 20_000 })
   await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The Claude turn settles.' }).toBe(true)
-  await sent.finish(60_000)
   await attachScreenshot(page, CASE, 'Codex and Claude turns in one transcript')
   const beforeMessages: any[] = playhouse.cli('conversation', 'history', taskID).messages
 

@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
-import { openTask, returnToBoard } from './support/transcript'
+import { clickStop, openTask, returnToBoard } from './support/transcript'
 import { transcriptMessage } from './support/transcript-live'
 import { activityDetails, expandActivityDetails, reveal, touch } from './support/transcript-tools'
 import {
   agentIsAlive, agentManifest, agentManifests, answerCount, cliResponse, createTask, historyMessages, historyTexts, jsonLines, killDaemon,
-  liveCodexPIDs, pidIsRunning, recordedAppServers, recordedSocketServers, serviceName, taskRecord, taskStatus, windowShowsResponding
+  liveCodexPIDs, pidIsRunning, recordedAppServers, recordedSocketServers, serviceName, taskRecord, taskStatus
 } from './support/transcript-turns'
 
 /**
@@ -18,10 +19,33 @@ import {
  *
  * The window's requests reach the same daemon the CLI does, so what the native cases read from
  * the fixture's server log, the agent manifests and the daemon's runtime is read the same way
- * here. The native window sends from the composer, sets, pauses and clears the Goal with its Goal
- * controls and stops a turn with Stop: Electron 09 ports those, so the CLI makes the same calls
- * (each marked below) while the open window shows what they do to the transcript.
+ * here. The window sends from the composer, sets, pauses and clears the Goal with its Goal
+ * controls and stops a turn with Stop as the native window does; where the native case makes a
+ * call with runCLI, the CLI makes it here too.
  */
+
+const composer = (page: Page) => page.getByTestId('message-composer')
+/** The composer's Stop control, shown while the window follows any running turn. */
+const stopControl = (page: Page) => page.getByTestId('pause-response-button')
+
+/** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
+async function sendFromComposer(page: Page, text: string) {
+  await expect(composer(page)).toBeVisible({ timeout: 15_000 })
+  await composer(page).click()
+  await page.keyboard.type(text)
+  const send = page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 5_000 })
+  await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
+  await send.click()
+}
+
+/** enterGoalMode: the Goal button turns goal entry on. */
+async function enterGoalMode(page: Page) {
+  const goalButton = page.getByTestId('conversation-goal-button')
+  await expect(goalButton, 'The composer should show its Goal button.').toBeVisible({ timeout: 10_000 })
+  if (await goalButton.getAttribute('data-accessibility-value') !== 'On') await goalButton.click()
+  await expect(goalButton, 'The Goal button should open the goal entry.').toHaveAttribute('data-accessibility-value', 'On', { timeout: 5_000 })
+}
 
 /** A Codex fixture whose sidecars go in a state folder inside the data folder (codexFixtureStateDirectory). */
 function codexFixtureWithState(playhouse: Playhouse, behavior: string, stateName: string) {
@@ -63,10 +87,9 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   page.on('pageerror', error => console.error(error))
   const taskID = createTask(playhouse, 'Shared Codex server', '--root', playhouse.repository('primary'), '--provider', 'codex')
   await openTask(page, 'Shared Codex server')
-  // CLI substitution for the window's composer send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Hello from the window.')
+  await sendFromComposer(page, 'Hello from the window.')
   await expect(transcriptMessage(page, 'Hello from the window.')).toBeAttached({ timeout: 15_000 })
-  await expect.poll(() => windowShowsResponding(page), { timeout: 30_000, message: "The window's Codex turn should finish." }).toBe(false)
+  await expect(stopControl(page), "The window's Codex turn should finish.").toHaveCount(0, { timeout: 30_000 })
   const server = assertOneLiveServer("After the window's send")
   const pid = Number(server.pid)
   expect(String(server.listen ?? '').startsWith('unix://'), 'The shared app-server listens on its unix socket.').toBe(true)
@@ -78,24 +101,15 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   await attachScreenshot(page, SHARED, 'shared-codex-server-1-window-turn')
 
   // The window sets a Goal and follows the turn Codex starts for it.
-  // CLI substitution for the window's Goal mode composer (Electron 09); the active-goal row it shows is Electron 09's too.
   const objective = 'Keep the shared server running.'
-  expect(cliGoal([taskID, 'set', '--text', objective])?.objective).toBe(objective)
-  // OUTSTANDING (Electron 09): the native case waits for the composer's stop control
-  // (pause-response-button), which shows while the window follows any running turn. Until the
-  // composer lands, the transcript's own busy state stands in for it: the window marks the
-  // conversation busy while it follows a running turn (its Working disclosure stays hidden after
-  // an earlier final answer, as natively), checked with the daemon's runtime state it follows.
-  const goalWorking = async () => {
-    const daemon = (playhouse.cli('conversation', 'runtime').activeTaskIDs ?? []).some((id: string) => id.toUpperCase() === taskID.toUpperCase())
-    const window = await page.getByTestId('conversation-scroll-view').getAttribute('aria-busy').catch(() => null) === 'true'
-    return daemon && window
-  }
-  const goalStopped = async () => {
-    const daemon = (playhouse.cli('conversation', 'runtime').activeTaskIDs ?? []).some((id: string) => id.toUpperCase() === taskID.toUpperCase())
-    const window = await page.getByTestId('conversation-scroll-view').getAttribute('aria-busy').catch(() => null) === 'true'
-    return !daemon && !window
-  }
+  await enterGoalMode(page)
+  await composer(page).click()
+  await page.keyboard.type(objective)
+  await page.getByTestId('send-message-button').click()
+  const row = page.getByTestId('active-goal-progress-row')
+  await expect(row).toBeVisible({ timeout: 10_000 })
+  // The window shows the followed Goal turn running with its stop control.
+  const goalWorking = async () => await stopControl(page).count() > 0
   await expect.poll(goalWorking, { timeout: 30_000, message: "The window should follow the Goal's work turn." }).toBe(true)
   expect(cliGoal([taskID, 'get'])?.objective).toBe(objective)
   assertOneLiveServer("After the window's Goal set", pid)
@@ -152,16 +166,17 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   expect(runtime().interruptibleThreadIDs ?? [], 'The Goal turn keeps running.').toContain(threadID)
   await attachScreenshot(page, SHARED, 'shared-codex-server-2-window-goal-working-after-cli-send')
 
-  // Pausing the Goal ends its turn; a rejected CLI set leaves the server running.
-  // CLI substitution for the window's Goal pause button (Electron 09); its "Paused goal" title is Electron 09's too.
-  cliGoal([taskID, 'pause'])
-  await expect.poll(() => cliGoal([taskID, 'get'])?.status, { timeout: 10_000, message: "The pause should reach the CLI's Goal read." }).toBe('paused')
+  // The window pauses the Goal, which ends its turn; the CLI reads it, and a rejected CLI set
+  // leaves the server running.
+  await page.getByTestId('goal-pause-resume-button').click()
+  await expect.poll(() => cliGoal([taskID, 'get'])?.status, { timeout: 10_000, message: "The window's pause should reach the CLI's Goal read." }).toBe('paused')
   await expect.poll(() => (runtime().activeThreadIDs ?? []).includes(threadID), { timeout: 10_000, message: 'Pausing the Goal ends the turn the window followed.' }).toBe(false)
-  await expect.poll(goalStopped, { timeout: 10_000, message: 'The window shows the followed turn ending.' }).toBe(true)
+  await expect(stopControl(page), 'The window shows the followed turn ending.').toHaveCount(0, { timeout: 10_000 })
+  await expect(page.getByTestId('active-goal-title')).toContainText('Paused goal', { timeout: 10_000 })
   const blank = playhouse.cliFailure('conversation', 'goal', taskID, 'set', '--text', '   ')
   expect(blank.status).toBe(2)
   expect(blank.code).toBe('invalid_argument')
-  assertOneLiveServer('After a pause and a rejected CLI Goal set', pid)
+  assertOneLiveServer('After a window pause and a rejected CLI Goal set', pid)
   await attachScreenshot(page, SHARED, 'shared-codex-server-3-window-paused-goal')
 
   // CLI history, usage refreshes (one the server never answers) and a CLI call with CODEX_HOME spelled differently use the same server.
@@ -199,28 +214,27 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   expect(cliGoal([taskID, 'get'], { CODEX_HOME: `${codexHome}/.` })?.status).toBe('paused')
   assertOneLiveServer('After CLI history, usage refreshes and a respelled CODEX_HOME', pid)
 
-  // Clearing the Goal; the CLI reads that it is gone.
-  // CLI substitution for the window's Goal clear button (Electron 09).
-  cliGoal([taskID, 'clear'])
+  // The window clears the Goal; the CLI reads that it is gone.
+  await page.getByTestId('goal-clear-button').click()
+  await expect(row).toHaveCount(0, { timeout: 10_000 })
   await expect.poll(() => {
     const { status, response } = cliResponse(playhouse, {}, 'conversation', 'goal', taskID, 'get')
     return status === 0 && response.ok === true && (response.result === null || typeof response.result !== 'object')
-  }, { timeout: 10_000, message: "The clear should reach the CLI's Goal read." }).toBe(true)
-  assertOneLiveServer('After a Goal clear', pid)
+  }, { timeout: 10_000, message: "The window's clear should reach the CLI's Goal read." }).toBe(true)
+  assertOneLiveServer('After a window Goal clear', pid)
 
-  // A Goal the CLI sets on the shared server reaches the open window without reopening the task:
-  // its turn's commentary streams into the open transcript. (The active-goal row and title the
-  // native window shows for it are Electron 09's.)
+  // A Goal the CLI sets on the shared server reaches the open window without reopening the task.
   const cliObjective = 'Set from the command line.'
   expect(cliGoal([taskID, 'set', '--text', cliObjective])?.objective).toBe(cliObjective)
+  await expect(row, 'The open window should show the Goal the CLI set on the same app-server.').toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('active-goal-title')).toContainText(cliObjective, { timeout: 10_000 })
   assertOneLiveServer('After a CLI Goal set', pid)
   await expect.poll(() => answerCount(page, firstProgress), { timeout: 15_000, message: "The second Goal turn's commentary appears before Stop." }).toBe(2)
   await attachScreenshot(page, SHARED, 'shared-codex-server-4-cli-goal-in-window')
   const stopTurnID: string = historyMessages(playhouse, taskID).filter(message => message.text === firstProgress).at(-1)?.turnID
   expect(stopTurnID).toBeTruthy()
   assertGoalMessages([firstProgress], stopTurnID, false)
-  // CLI substitution for the window's Stop button (Electron 09).
-  playhouse.cli('conversation', 'stop', taskID)
+  await clickStop(stopControl(page))
   const stoppedReply = `Goal work: ${cliObjective}`
   await expect(transcriptMessage(page, stoppedReply), 'Stop preserves the last item without a terminal event.').toBeAttached({ timeout: 15_000 })
   assertGoalMessages([firstProgress, stoppedReply], stopTurnID, false)
@@ -231,9 +245,10 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   const cleared = cliResponse(playhouse, {}, 'conversation', 'goal', taskID, 'clear')
   expect(cleared.status).toBe(0)
   expect(cleared.response.result === null || cleared.response.result === undefined, 'Clearing returns no Goal.').toBe(true)
+  await expect(row, "The CLI's clear should reach the open window.").toHaveCount(0, { timeout: 10_000 })
 
-  // The board's Agents info block (agents-info-codex-account) is not ported yet; the account the
-  // shared server read is checked through the CLI's usage read above.
+  // OUTSTANDING (the board sidebar's Agents info section is Electron 12's): the native case reads
+  // the Codex account in agents-info-codex-account; the CLI's usage read above checks it here.
   await returnToBoard(page)
   assertOneLiveServer('With the window and the CLI both done', pid)
   await attachScreenshot(page, SHARED, 'shared-codex-server-5-board')
@@ -254,10 +269,9 @@ test('test_codex_legacy_keyed_server_retires_after_restart', async ({ playhouse 
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Legacy Codex server')
-  // CLI substitution for the window's composer send (Electron 09).
-  playhouse.cli('conversation', 'send', taskID, '--message', 'Before the upgrade.')
+  await sendFromComposer(page, 'Before the upgrade.')
   await expect(transcriptMessage(page, 'Before the upgrade.')).toBeAttached({ timeout: 15_000 })
-  await expect.poll(() => windowShowsResponding(page), { timeout: 30_000, message: 'The first turn should finish.' }).toBe(false)
+  await expect(stopControl(page), "The window's first turn should finish.").toHaveCount(0, { timeout: 30_000 })
   const current = agentManifest(playhouse, 'codex')
   expect(current, 'The current server recorded its manifest.').toBeTruthy()
   const { path, manifest } = current!
@@ -292,12 +306,10 @@ test('test_codex_legacy_keyed_server_retires_after_restart', async ({ playhouse 
   await expect.poll(() => existsSync(legacyPath), { timeout: 10_000, message: "The retired server's manifest is removed." }).toBe(false)
 
   await openTask(page, 'Legacy Codex server')
-  // CLI substitution for the window's composer send (Electron 09); its success stands in for the
-  // composer's absent error banner.
-  const after = cliResponse(playhouse, {}, 'conversation', 'send', taskID, '--message', 'After the upgrade.')
-  expect(after.status, `The send on the new server succeeds: ${JSON.stringify(after.response)}`).toBe(0)
+  await sendFromComposer(page, 'After the upgrade.')
   await expect(transcriptMessage(page, 'After the upgrade.')).toBeAttached({ timeout: 15_000 })
-  await expect.poll(() => windowShowsResponding(page), { timeout: 30_000, message: 'The send should finish on the new server.' }).toBe(false)
+  await expect(stopControl(page), "The window's send should finish on the new server.").toHaveCount(0, { timeout: 30_000 })
+  await expect(page.getByTestId('codex-chat-error'), 'The send on the new server succeeds.').toHaveCount(0)
   expect(taskStatus(playhouse, taskID), 'The send on the new server succeeds.').not.toBe('Blocked')
   expect(historyTexts(playhouse, taskID), 'The new server holds the conversation.').toContain('After the upgrade.')
   const live = agentManifests(playhouse).filter(entry => entry.kind === 'codex' && entry.manifest.serviceName === service && agentIsAlive(playhouse, entry.manifest.process))
@@ -337,14 +349,12 @@ test('test_codex_app_server_that_never_listens_is_replaced_once', async ({ playh
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Stalled Codex server')
-  // CLI substitution for the window's composer send (Electron 09); its success stands in for the
-  // composer's absent error banner.
-  const first = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', 'Reach a listening server.')
+  await sendFromComposer(page, 'Reach a listening server.')
   await expect(transcriptMessage(page, 'Reach a listening server.')).toBeAttached({ timeout: 15_000 })
-  expect((await first.finish(60_000)).response.ok, 'The send that hit the hung server succeeds on the replacement.').toBe(true)
-  await expect.poll(async () => sockets().length === 2 && !(await windowShowsResponding(page)), {
-    timeout: 40_000, message: `The send should finish on the replacement: ${JSON.stringify(sockets())}`
+  await expect.poll(async () => sockets().length === 2 && await stopControl(page).count() === 0, {
+    timeout: 40_000, message: `The window's send should finish on the replacement: ${JSON.stringify(sockets())}`
   }).toBe(true)
+  await expect(page.getByTestId('codex-chat-error'), 'The send that hit the hung server shows no error.').toHaveCount(0)
   const servers = sockets()
   expect(servers.length, `The server that never listened is replaced once: ${servers}`).toBe(2)
   const [hung, replacement] = [servers[0], servers[servers.length - 1]]
@@ -365,20 +375,19 @@ test('test_codex_app_server_that_never_listens_is_replaced_once', async ({ playh
   // The first turn may also have answered Playhouse's outcome reminder, so the next send is
   // answered once the count grows past what it is now.
   const repliesBefore = assistantReplies()
-  // CLI substitution for the window's composer send (Electron 09).
-  const next = cliResponse(playhouse, {}, 'conversation', 'send', taskID, '--message', 'Reuse the replacement.')
-  expect(next.status, `The next send succeeds: ${JSON.stringify(next.response)}`).toBe(0)
+  await sendFromComposer(page, 'Reuse the replacement.')
   await expect(transcriptMessage(page, 'Reuse the replacement.')).toBeAttached({ timeout: 15_000 })
-  await expect.poll(async () => assistantReplies() > repliesBefore && !(await windowShowsResponding(page)), {
+  await expect.poll(async () => assistantReplies() > repliesBefore && await stopControl(page).count() === 0, {
     timeout: 30_000, message: 'The next send should be answered.'
   }).toBe(true)
+  await expect(page.getByTestId('codex-chat-error'), 'The next send succeeds.').toHaveCount(0)
   expect(sockets().length, 'The next send reuses the replacement without another launch.').toBe(2)
 
   // Every server the next fixture starts hangs: the send fails saying why.
   await app.close()
   const earlierManifests = codexManifestPaths()
   const { stalled: allStalled, sockets: allSockets } = useStallingFixture('single-server-stall-listen-always-success')
-  const failingID = createTask(playhouse, 'Codex server that never listens', '--root', playhouse.repository('primary'), '--provider', 'codex')
+  createTask(playhouse, 'Codex server that never listens', '--root', playhouse.repository('primary'), '--provider', 'codex')
   app = await playhouse.launch()
   page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
@@ -395,11 +404,10 @@ test('test_codex_app_server_that_never_listens_is_replaced_once', async ({ playh
     return current.length % 2 === 0 && current.every(pid => !pidIsRunning(pid)) && Date.now() - unchangedSince >= 2_000
   }, { timeout: 30_000, intervals: [250], message: `The window's own Codex reads finish before the send: ${JSON.stringify(allSockets())}` }).toBe(true)
   expect([0, 2], `The window's reads share one attempt: ${launchServers}`).toContain(launchServers.length)
-  // CLI substitution for the window's composer send (Electron 09): the CLI's error carries the
-  // reason the native window shows in its error banner (codex-chat-error).
-  const failed = cliResponse(playhouse, {}, 'conversation', 'send', failingID, '--message', 'Never reaches a server.')
-  expect(failed.status, 'The send fails.').not.toBe(0)
-  const errorText = `${failed.response.error?.message ?? ''}`
+  await sendFromComposer(page, 'Never reaches a server.')
+  const error = page.getByTestId('codex-chat-error')
+  await expect(error, 'The window shows that the send failed.').toBeVisible({ timeout: 40_000 })
+  const errorText = `${await error.getAttribute('aria-label') ?? ''}${await error.innerText()}`
   expect(errorText, errorText).toContain('never started listening')
   const failedServers = allSockets().filter(pid => !launchServers.includes(pid))
   expect(failedServers.length, `Playhouse starts one replacement and no more: ${failedServers}`).toBe(2)
@@ -408,5 +416,6 @@ test('test_codex_app_server_that_never_listens_is_replaced_once', async ({ playh
     await expect.poll(() => pidIsRunning(pid), { timeout: 10_000, message: 'Every server that never listened is stopped.' }).toBe(false)
   }
   expect(codexManifestPaths(), 'No Codex manifest is left behind.').toEqual(earlierManifests)
-  await attachScreenshot(page, STALLED, 'stalled-codex-server-2-window-after-never-listening-send')
+  await attachScreenshot(page, STALLED, 'stalled-codex-server-2-window-shows-never-listening-error')
+  await attachElementScreenshot(error, STALLED, 'stalled-codex-server-3-never-listening-error-close-up')
 })

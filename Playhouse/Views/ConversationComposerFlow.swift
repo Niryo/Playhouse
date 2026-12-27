@@ -363,6 +363,7 @@ extension TaskConversationView {
     }
 
     package func submitUserInput(_ request: ConversationUserInputRequest) async {
+        guard userInputRequest == request, !isPausingResponse else { return }
         var answers: [String: [String]] = [:]
         for question in request.questions {
             var values = userInputAnswers[question.id] ?? []
@@ -402,7 +403,8 @@ extension TaskConversationView {
                 return
             }
             answeredUserInputRequestIDs.insert(request.id)
-            userInputRequest = nil
+            // The provider can ask another question before acknowledging this answer.
+            guard userInputRequest == nil else { return }
             userInputAnswers = [:]
             userInputOther = [:]
             userInputOtherSelected = []
