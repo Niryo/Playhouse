@@ -11,7 +11,7 @@
   import ActivityRow from './ActivityRow.svelte'
   import SubagentRow from './SubagentRow.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { groupCalls, workDuration, type ToolGroup } from './timeline'
+  import { callTokenDescription, groupCalls, tokenLine, workDuration, type ToolGroup } from './timeline'
 
   let { store, now }: { store: TranscriptStore; now: number } = $props()
 
@@ -75,8 +75,16 @@
       {#if timeline.progress.length}
         <span class="heading">Progress</span>
         {#each timeline.progress as message (message.id)}
-          <div class="progress" data-testid={`codex-progress-message-${message.id}`} role="group" aria-label={message.display.text}>
-            <AtomMarkdown node={{ id: 0, type: 'Markdown', props: { text: message.display.text, size: 12, color: 'text', selectable: true } }} />
+          <div class="progress">
+            <div data-testid={`codex-progress-message-${message.id}`} role="group" aria-label={message.display.text}>
+              <AtomMarkdown node={{ id: 0, type: 'Markdown', props: { text: message.display.text, size: 12, color: 'text', selectable: true } }} />
+            </div>
+            {#if message.callTokenUsage}
+              <!-- CallTokenUsageLine at the bottom of the progress message. -->
+              {@const line = tokenLine(message.callTokenUsage.usage, message.callTokenUsage.calls)}
+              <span class="tokens" data-testid={`conversation-item-token-usage-${message.id}`} aria-label={line}
+                title={callTokenDescription(message.callTokenUsage.usage, message.callTokenUsage.calls)}>{line}</span>
+            {/if}
           </div>
         {/each}
       {/if}
@@ -128,7 +136,9 @@
   .worked, .header { color: var(--ph-color-secondary); }
   .details { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; }
   .heading { font-size: 10px; font-weight: 600; color: var(--ph-color-secondary); }
-  .progress { padding: 9px; border-radius: 8px; background: var(--ph-color-panel); }
+  .progress { display: flex; flex-direction: column; gap: 4px; padding: 9px; border-radius: 8px; background: var(--ph-color-panel); }
+  .tokens { font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .group { all: unset; display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 11px; font-weight: 500;
     color: var(--ph-color-secondary); cursor: pointer; align-self: flex-start; }
   .more { all: unset; align-self: flex-start; font-size: 11px; color: var(--ph-color-accent); cursor: pointer; }

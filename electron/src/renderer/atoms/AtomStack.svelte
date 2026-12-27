@@ -9,14 +9,21 @@
   the frame along that axis, as SwiftUI proposes the frame's size to it. Without `spacing`, two
   stacked Texts sit on each other's line boxes and other neighbors 8 apart, as SwiftUI's adaptive
   spacing on macOS. `textSize` and `textColor` set the font size and color its texts inherit.
+  `layout` "form" is macOS's grouped Form: its sections scroll inside the frame it is given, 20
+  points from its sides and 20 apart. "section" is one of them: its `sectionTitle` in bold above a
+  rounded, lightly filled group whose children are rows 10 points in from its sides, 8 above and
+  below, with a hairline between them; a labelled Toggle or Segmented there puts its label at the
+  row's leading edge and the control at its trailing one, as the grouped form style does.
 -->
 <script lang="ts">
   import AtomChildren from './AtomChildren.svelte'
   import AtomOutline from './AtomOutline.svelte'
+  import AtomNode from './AtomNode.svelte'
+  import ScrollKnob from './containers/ScrollKnob.svelte'
   import { color, paint } from './color'
   import { accessibility, css, flexibility, frameAlignment, frameStyle, parentAxis, setParentAxis, type Axis } from './common'
   import { fontStyle } from '../design/typography'
-  import type { PluginNode } from './types'
+  import { atomChildren, type PluginNode } from './types'
 
   let { node, atom = 'Stack' }: { node: PluginNode; atom?: string } = $props()
   const prop = $derived(node.props ?? {})
@@ -91,9 +98,31 @@
   const text = $derived(css(fontStyle({ size: prop.textSize }), prop.textColor != null && `color:${color(prop.textColor)}`))
   const role = $derived(prop.summary === true || prop.combine === true || prop.group === true ? 'group' : undefined)
   const collapsed = $derived(prop.collapsed === true ? 'height:0;overflow:hidden' : '')
+  let formViewport: HTMLElement | undefined = $state()
+  let formContent: HTMLElement | undefined = $state()
+  let formHovering = $state(false)
+  const formLayout = $derived(prop.layout === 'form' || prop.layout === 'section' ? prop.layout as 'form' | 'section' : undefined)
 </script>
 
-{#if wrapped}
+{#if formLayout === 'form'}
+  <div class="ph-atom form" data-atom={atom} {...accessibility(prop)} {role} style={css(frameStyle(prop, { axis: parent }), text)}
+    onpointerenter={() => formHovering = true} onpointerleave={() => formHovering = false}>
+    <div class="form-viewport" bind:this={formViewport}>
+      <div class="form-sections" bind:this={formContent}><AtomChildren nodes={node.children} /></div>
+    </div>
+    <!-- macOS's overlay scroller, revealed while the pointer is over the form (hoverRevealScrollers). -->
+    {#if formViewport && formContent}<ScrollKnob viewport={formViewport} content={formContent} orientation="v" shown={formHovering} />{/if}
+    <AtomOutline {atom} />
+  </div>
+{:else if formLayout === 'section'}
+  <div class="ph-atom section" data-atom={atom} {...accessibility(prop)} {role} style={css(frameStyle(prop, { axis: parent }), text)}>
+    {#if typeof prop.sectionTitle === 'string'}<div class="section-title">{prop.sectionTitle}</div>{/if}
+    <div class="section-rows">
+      {#each atomChildren(node) as child (child.id)}<div class="section-row"><AtomNode node={child} /></div>{/each}
+    </div>
+    <AtomOutline {atom} />
+  </div>
+{:else if wrapped}
   <!-- The frame is a box around the hugging stack, which it places at frameAlign. -->
   <div class="ph-atom frame" data-atom={atom} {...accessibility(prop)} {role} data-scroll-id={prop.scrollID}
     style={css(surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: surface ? 'center' : undefined, minIncludesPadding: surface }), text, collapsed)}>
@@ -114,4 +143,21 @@
   /* SwiftUI's adaptive spacing puts no gap between two stacked Texts. */
   .stack.adaptive > :global([data-atom='Text'] + [data-atom='Text']) { margin-top: calc(-1 * var(--ph-stack-gap, 8px)); }
   .frame { display: flex; justify-content: var(--ph-frame-justify, center); align-items: var(--ph-frame-align, center); }
+  .form { position: relative; display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; }
+  .form-viewport { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+  .form-viewport::-webkit-scrollbar { display: none; }
+  .form-sections { display: flex; flex-direction: column; gap: 20px; padding: 18px 20px; }
+  .section { display: flex; flex-direction: column; gap: 9px; }
+  .section-title { padding-left: 10px; font-size: 13px; font-weight: 700; line-height: var(--ph-line-height); color: var(--ph-color-primary); }
+  .section-rows { display: flex; flex-direction: column; border-radius: 6px; background: color-mix(in srgb, var(--ph-color-primary) 5%, transparent); }
+  .section-row {
+    position: relative; display: flex; flex-direction: column; align-items: stretch; justify-content: center;
+    box-sizing: border-box; min-height: 37px; padding: 8px 10px;
+  }
+  .section-row + .section-row::before {
+    content: ''; position: absolute; top: 0; left: 10px; right: 10px; height: 1px;
+    background: color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
+  }
+  .section-row > :global([data-atom='Toggle']) { flex-direction: row-reverse; justify-content: space-between; }
+  .section-row > :global([data-atom='Segmented']) { justify-content: space-between; }
 </style>

@@ -15,6 +15,8 @@
   import type { CardTags } from './organize'
   import { hasPluginRow, modePill, pluginRow, probeKey, pullRequestControls, resolveMode } from './pullRequests'
   import { chooseMode, createPullRequests, modes, probe, probeOf, probeState, watchModes } from './pullRequestState.svelte'
+  import { openTokenStats } from '../../conversation/tokenStats'
+  import { cpuIndicator, tokenIndicator, usage, watchUsage } from '../usage/state.svelte'
 
   let { task, tags, open, menu, start, dragStarted, dragEnded, alert }: {
     task: Task; tags: CardTags; open: () => void; menu: (id: string) => void; start: () => void
@@ -49,9 +51,15 @@
     return () => clearTimeout(timer)
   })
 
+  // The token counter and CPU bar (TaskItemModel.tokens and .cpu) against the settings' ceilings.
+  $effect(() => watchUsage())
+  const cardUsage = $derived({
+    tokens: tokenIndicator(task, usage.tokenUsageColorMax), cpu: cpuIndicator(task, usage.cpu, usage.cpuUsageColorMax)
+  })
+  const showTokenStats = () => openTokenStats({ id: task.id })
   const actions: CardActions = {
-    open: () => open(), menu: id => menu(id), start: () => start(),
-    hover: inside => { hovering = inside }
+    open: () => open(), menu: id => id === 'stats' ? showTokenStats() : menu(id), start: () => start(),
+    hover: inside => { hovering = inside }, showTokenStats
   }
   // PluginSlot mounts each built-in plugin only while it is enabled.
   const plugins = $derived(hasPluginRow(task) && (modes.modeEnabled || modes.linksEnabled) ? (b: Parameters<NonNullable<Parameters<typeof cardTree>[1]['plugins']>>[0]) => {
@@ -67,7 +75,8 @@
       }))
   } : undefined)
   const built = $derived(cardTree(task, {
-    hovering: hovering && task.offersBacklogStart, now, tags, plugins, pluginsInline: task.offersBacklogStart && plugins !== undefined
+    hovering: hovering && task.offersBacklogStart, now, tags, plugins, pluginsInline: task.offersBacklogStart && plugins !== undefined,
+    usage: cardUsage
   }, actions))
   setParentAxis('v')
   setLinkOpener(url => void window.playhouse.openExternal(url))

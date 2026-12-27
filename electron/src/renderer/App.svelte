@@ -7,12 +7,14 @@
   import { onMount } from 'svelte'
   import type { Outcome, Task } from '../api'
   import { applyTheme, currentPlatform } from './design/theme'
+  import { agentUsage } from './shell/agents/usage.svelte'
   import Board from './shell/Board.svelte'
   import { Navigation } from './shell/navigation.svelte'
   import SettingsPage from './shell/SettingsPage.svelte'
   import TaskView from './shell/TaskView.svelte'
   import TitleBar from './shell/TitleBar.svelte'
   import UpdateStatusBar from './shell/updates/UpdateStatusBar.svelte'
+  import TokenStatsHost from './shell/usage/TokenStatsHost.svelte'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -38,13 +40,20 @@
     if (appearance) applyTheme(appearance)
   })
 
+  // The board waits for the usage its sidebar's Agents info section shows, 1.5 seconds at the most,
+  // so the agents' blocks come with its first frame (BoardSidebarLaunch).
+  let sidebarReady = $state(false)
+  void agentUsage.prepared().then(() => { sidebarReady = true })
   const nav = new Navigation()
   const linux = currentPlatform() === 'linux'
   let title = $state('')
   let debug = $state(false)
+  // Acknowledge an upgrade only after the deferred board has rendered.
+  $effect(() => {
+    if (sidebarReady) void window.playhouse.windowInfo(true).then(info => { title = info.title; debug = info.debug })
+  })
   onMount(() => {
     client.mount()
-    void window.playhouse.windowInfo(true).then(info => { title = info.title; debug = info.debug })
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
     const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
     return () => { unsubscribe(); commands(); client.unmount() }
@@ -91,7 +100,9 @@
   {#if linux}<UpdateStatusBar />{/if}
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
-      <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />
+      {#if sidebarReady}
+        <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />
+      {/if}
     </div>
     {#if openTask && taskReady}
       {#key openTask.id}
@@ -100,7 +111,8 @@
         </div>
       {/key}
     {/if}
-    {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} />{/if}
+    {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
+    <TokenStatsHost />
   </div>
 </div>
 

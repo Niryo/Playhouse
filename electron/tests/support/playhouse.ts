@@ -6,6 +6,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 /**
+ * Moves the real macOS cursor into the menu bar, which no window covers. Playwright's pointer is
+ * synthetic, but a window another worker opens under the real cursor gets real pointer moves at
+ * the cursor's position, which would override the hover a case set up (the page labels', a
+ * comment's). Only the system cursor moves; nothing in the app is changed.
+ */
+function parkSystemCursor() {
+  if (process.platform !== 'darwin') return
+  spawnSync('osascript', ['-l', 'JavaScript', '-e', "ObjC.import('CoreGraphics'); $.CGWarpMouseCursorPosition($.CGPointMake(4, 4))"], { stdio: 'ignore', timeout: 5_000 })
+}
+
+/**
  * Isolated real-store Electron profiles for the Playwright parity suite.
  *
  * Each test gets its own DEBUG test identity (dev-bin.mjs), Swift data directory, preferences,
@@ -223,6 +234,19 @@ export class Playhouse {
     expect(result.stdout).toContain(`as ${status}`)
   }
 
+  /**
+   * seedLegacyStandaloneChatTask: a standalone chat left in the store as a hidden board task, as an
+   * earlier build kept it (scripts/seed-legacy-standalone-chat-task.swift); returns its ID.
+   */
+  seedLegacyStandaloneChatTask(sessionID = 'legacy-chat-session'): string {
+    // The seeder writes into the store a Playhouse process has opened; listing tasks with none
+    // stored yet migrates nothing.
+    this.cli('task', 'list')
+    const result = spawnSync(seeder('seed-legacy-standalone-chat-task'), [this.dataDirectory, sessionID], { encoding: 'utf8' })
+    expect(result.status, `The legacy hidden chat task should be seeded: ${result.stdout}${result.stderr}`).toBe(0)
+    return result.stdout.trim().split('\n').pop()!
+  }
+
   /** Links a pull request to a task's worktree, as GitHub would have (scripts/seed-task-pr-link.swift). */
   seedTaskPullRequest(taskID: string, number: number, url: string) {
     const result = spawnSync(seeder('seed-task-pr-link'), [this.dataDirectory, taskID, String(number), url], { encoding: 'utf8' })
@@ -280,6 +304,7 @@ export class Playhouse {
   }
 
   async launch(): Promise<ElectronApplication> {
+    parkSystemCursor()
     const app = await _electron.launch({
       args: ['.'], cwd: electronRoot, env: { ...this.env, PLAYHOUSE_ELECTRON_PROFILE: this.root } as Record<string, string>
     })
@@ -349,7 +374,13 @@ export async function openProfile(): Promise<Playhouse> {
     PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: '',
     // As the native runners do: status sounds still play and are recorded, at volume 0, so a
     // machine without an audio device (the Linux container) records them as played.
-    PLAYHOUSE_MUTE_SOUNDS: '1'
+    PLAYHOUSE_MUTE_SOUNDS: '1',
+    // As the native launchApp does: no provider CLI unless the case installs a fixture (it sets
+    // these before launch), so the machine's own Claude Code, Codex or OpenCode never answers a
+    // case, and the sidebar's Agents info section stays hidden where the native case has none.
+    PLAYHOUSE_E2E_CODEX_EXECUTABLE: process.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE || 'none',
+    PLAYHOUSE_E2E_CLAUDE_EXECUTABLE: process.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE || 'none',
+    PLAYHOUSE_E2E_OPENCODE_EXECUTABLE: process.env.PLAYHOUSE_E2E_OPENCODE_EXECUTABLE || 'none'
   }
   return new Playhouse(root, tools.PLAYHOUSE_BIN, env, request.dataDirectory, socket, tools.PLAYHOUSE_ELECTRON_ID,
     request.worktreeDirectory!)

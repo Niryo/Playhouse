@@ -30,6 +30,8 @@ export class Navigation {
   page: Page | null = $state(null)
   /** The standalone chat overlay beside the sidebar (Shift-Command-C). */
   chatShown = $state(false)
+  /** The chat's width as shown, its page labels' room included, which the board's columns move aside for. */
+  chatWidth = $state(460)
   /** The Done archive side panel (Shift-Command-D), shown only over the board. */
   archiveShown = $state(false)
   /** The task sidebar's collapsed rail (Control-Command-S), kept from task to task. */

@@ -68,6 +68,9 @@ contextBridge.exposeInMainWorld('playhouse', {
     return () => { ipcRenderer.off('command', listener) }
   },
   settings: () => ipcRenderer.invoke('settings'),
+  generalSettings: () => ipcRenderer.invoke('general-settings'),
+  systemPrompts: () => ipcRenderer.invoke('system-prompts'),
+  changeSetting: operation => ipcRenderer.invoke('change-setting', operation),
   onChange(callback) {
     const listener = () => callback()
     ipcRenderer.on('changed', listener)
@@ -93,6 +96,41 @@ contextBridge.exposeInMainWorld('playhouse', {
   standaloneChat: () => ipcRenderer.invoke('standalone-chat'),
   cachedModels: (taskID, provider) => ipcRenderer.invoke('cached-models', taskID, provider),
   openLink: url => ipcRenderer.invoke('open-link', url),
+  artifacts: taskID => ipcRenderer.invoke('artifacts', taskID),
+  artifactDocument: (taskID, artifactID) => ipcRenderer.invoke('artifact-document', taskID, artifactID),
+  comments: taskID => ipcRenderer.invoke('comments', taskID),
+  saveComments: (taskID, comments, append) => ipcRenderer.invoke('save-comments', taskID, comments, append === true),
+  editComment: (taskID, commentID, text) => ipcRenderer.invoke('edit-comment', taskID, commentID, text),
+  sideChats: taskID => ipcRenderer.invoke('side-chats', taskID),
+  async sideChat(request, delta) {
+    const token = crypto.randomUUID()
+    const onDelta = (_: unknown, from: string, text: string) => { if (from === token) delta(text) }
+    ipcRenderer.on('side-chat-delta', onDelta)
+    try {
+      return await ipcRenderer.invoke('side-chat', request, token)
+    } finally {
+      ipcRenderer.off('side-chat-delta', onDelta)
+    }
+  },
+  closeSideChat: (taskID, sideChatID) => ipcRenderer.invoke('close-side-chat', taskID, sideChatID),
+  chatPages: (limit, title) => ipcRenderer.invoke('chat-pages', limit, title),
+  chatPageTurns: () => ipcRenderer.invoke('chat-page-turns'),
+  chatPage: pageID => ipcRenderer.invoke('chat-page', pageID),
+  chatBubbles: () => ipcRenderer.invoke('chat-bubbles'),
+  sendChatBubble: message => ipcRenderer.invoke('send-chat-bubble', message),
+  closeChatBubble: bubbleID => ipcRenderer.invoke('close-chat-bubble', bubbleID),
+  tokenStats: (taskID, turnID) => ipcRenderer.invoke('token-stats', taskID, turnID),
+  rawInput: query => ipcRenderer.invoke('raw-input', query),
+  rawInputText: query => ipcRenderer.invoke('raw-input-text', query),
+  rawInputExport: query => ipcRenderer.invoke('raw-input-export', query),
+  openTextInEditor: (name, text) => ipcRenderer.invoke('open-text-in-editor', name, text),
+  usageScales: () => ipcRenderer.invoke('usage-scales'),
+  onCPUUsage(callback) {
+    const listener = (_event: unknown, usage: any) => callback(usage)
+    ipcRenderer.on('cpu-usage', listener)
+    void ipcRenderer.invoke('cpu-usage').then(usage => { if (usage) callback(usage) }).catch(() => {})
+    return () => { ipcRenderer.off('cpu-usage', listener) }
+  },
   watchConversation(taskID, event, ended) {
     const token = crypto.randomUUID()
     const onEvent = (_event: unknown, from: unknown, update: any) => { if (from === token) event(update) }
@@ -160,5 +198,14 @@ contextBridge.exposeInMainWorld('playhouse', {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)
     ipcRenderer.on('highlight', listener)
     return () => { ipcRenderer.off('highlight', listener) }
-  }
+  },
+  agentUsage: () => ipcRenderer.invoke('agent-usage'),
+  onAgentUsage(callback) {
+    const listener = (_event: unknown, report: any) => callback(report)
+    ipcRenderer.on('agent-usage', listener)
+    return () => { ipcRenderer.off('agent-usage', listener) }
+  },
+  agentAccount: (action, provider) => ipcRenderer.invoke('agent-account', action, provider),
+  agentsInfoPlugin: () => ipcRenderer.invoke('agents-info-plugin'),
+  setAgentsInfoCollapsed: collapsed => ipcRenderer.invoke('set-agents-info-collapsed', collapsed)
 } satisfies Bridge)

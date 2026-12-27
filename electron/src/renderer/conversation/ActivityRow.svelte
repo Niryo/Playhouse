@@ -4,7 +4,7 @@
   - In the details a row is one line until the reader expands it: the title (a long one previewed
     to its first line, cut to 160 characters), its elapsed time while it runs, the expand control
     and its status. Expanded, it shows the whole title, its detail in four monospaced lines and its
-    duration ("Duration · N ms", "Running · N ms", or "Duration unavailable"). A note the provider's
+    duration ("Duration · N ms", "Running · N ms", or "Duration unavailable") with, beside it, its model call's token line. A note the provider's
     runtime added about the result (Claude Code shrinking an image) is a caption under the first line.
   - The running process (compact) is one line with no expand control: the title's preview, its
     detail cut to one line, its status and its running time.
@@ -14,7 +14,7 @@
   import type { ConversationActivity } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { isActive, resultNoteCaption } from './timeline'
+  import { callTokenDescription, isActive, resultNoteCaption, tokenLine } from './timeline'
 
   let { store, activity, compact = false, now }: { store: TranscriptStore; activity: ConversationActivity; compact?: boolean; now: number } = $props()
 
@@ -79,6 +79,12 @@
       <div class="meta">
         {#if duration}<span class="duration" data-testid={`codex-activity-duration-${activity.id}`}>{duration}</span>
         {:else}<span class="duration unavailable" data-testid={`codex-activity-duration-${activity.id}`}>Duration unavailable</span>{/if}
+        {#if activity.callTokenUsage}
+          <!-- CallTokenUsageLine: what the model call that produced this row cost, beside its duration. -->
+          {@const line = tokenLine(activity.callTokenUsage.usage, activity.callTokenUsage.calls)}
+          <span class="tokens" data-testid={`conversation-item-token-usage-${activity.id}`} aria-label={line}
+            title={callTokenDescription(activity.callTokenUsage.usage, activity.callTokenUsage.calls)}>{line}</span>
+        {/if}
       </div>
     {/if}
   </div>
@@ -99,7 +105,9 @@
   .detail { font: 10px var(--ph-font-monospaced); color: var(--ph-color-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .detail.one-line { display: block; white-space: nowrap; }
-  .meta { display: flex; gap: 8px; }
+  .meta { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .tokens { flex: 1 1 auto; min-width: 0; font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note { font-size: 11px; color: var(--ph-color-secondary); overflow-wrap: anywhere; }
   .status { flex-shrink: 0; font-size: 10px; font-weight: 500; color: var(--ph-color-secondary); }
   .duration { flex-shrink: 0; font: 500 10px var(--ph-font-monospaced); color: var(--ph-color-secondary); }

@@ -366,13 +366,15 @@ extension ConversationSubject {
         set { callUsageSnapshotsData = newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue) }
     }
 
-    package var hasCallUsage: Bool { callUsageSnapshots.values.contains { $0.totalCalls > 0 } }
-    package var totalCalls: Int { callUsageSnapshots.values.reduce(0) { $0 + $1.totalCalls } }
+    /// The card counter's figures, from one decode of the call-usage snapshots.
+    package var callUsageTotals: ConversationCallUsageTotals {
+        ConversationCallUsageTotals(snapshots: callUsageSnapshots, tokenUsage: tokenUsage)
+    }
+    package var hasCallUsage: Bool { callUsageTotals.hasCallUsage }
+    package var totalCalls: Int { callUsageTotals.totalCalls }
     /// Everything re-sent across the task, subagents included; falls back to the
     /// turn totals for tasks recorded before call-level usage existed.
-    package var totalSentTokens: Int {
-        hasCallUsage ? callUsageSnapshots.values.reduce(0) { $0 + $1.totalSentTokens } : tokenUsage.totalTokens - totalOutputTokens
-    }
+    package var totalSentTokens: Int { callUsageTotals.totalSentTokens }
     /// Everything but cache reads (uncached input + cache writes + output),
     /// subagents included. Tasks recorded before the cache split was stored
     /// fall back to the turn-level buckets, which cover the main agent only.
@@ -384,11 +386,9 @@ extension ConversationSubject {
         return snapshots.reduce(0) { $0 + $1.totalTokensExcludingCacheReads }
     }
     /// The size of the transcript at the most recent main-agent call.
-    package var finalTranscriptTokens: Int {
-        callUsageSnapshots.values.filter { !$0.main.isEmpty }.max { $0.updatedAt < $1.updatedAt }?.main.lastContextTokens ?? 0
-    }
+    package var finalTranscriptTokens: Int { callUsageTotals.finalTranscriptTokens }
     /// What the card's counter shows: total sent, or the legacy total.
-    package var counterTokens: Int { hasCallUsage ? totalSentTokens : totalTokens }
+    package var counterTokens: Int { callUsageTotals.counterTokens }
 
     package var currentInProgressSeconds: Double {
         totalInProgressSeconds + (status == .inProgress ? max(0, Date.now.timeIntervalSince(inProgressStartedAt ?? .now)) : 0)
@@ -625,4 +625,27 @@ package enum PersistedAnnotations {
 package enum ConversationContextMode: String, CaseIterable, Hashable, Codable {
     case full
     case optimized
+}
+
+/// A task's call-level totals (ConversationSubject.callUsageTotals), computed once from its
+/// call-usage snapshots and turn buckets, so readers needing several figures decode once.
+package struct ConversationCallUsageTotals: Sendable {
+    package let hasCallUsage: Bool
+    package let totalCalls: Int
+    package let totalSentTokens: Int
+    package let finalTranscriptTokens: Int
+    package let totalTokens: Int
+    package let counterTokens: Int
+
+    package init(snapshots: [String: ConversationCallUsageSnapshot], tokenUsage: ConversationTokenUsage) {
+        let values = snapshots.values
+        hasCallUsage = values.contains { $0.totalCalls > 0 }
+        totalCalls = values.reduce(0) { $0 + $1.totalCalls }
+        totalSentTokens = hasCallUsage
+            ? values.reduce(0) { $0 + $1.totalSentTokens }
+            : tokenUsage.totalTokens - tokenUsage.outputTokens
+        finalTranscriptTokens = values.filter { !$0.main.isEmpty }.max { $0.updatedAt < $1.updatedAt }?.main.lastContextTokens ?? 0
+        totalTokens = tokenUsage.totalTokens
+        counterTokens = hasCallUsage ? totalSentTokens : totalTokens
+    }
 }

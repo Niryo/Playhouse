@@ -9,7 +9,7 @@
   and autosaves the draft; `active` is false while a page covers the view, which turns its shortcuts off.
 -->
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import type { Task } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import type { Navigation } from './navigation.svelte'
@@ -20,6 +20,11 @@
   import { accents, type Status } from './board/model'
   import Transcript from '../conversation/Transcript.svelte'
   import { transcriptFor } from '../conversation/store.svelte'
+  import TodosOverlay from '../conversation/TodosOverlay.svelte'
+  import CommentLayer from '../conversation/CommentLayer.svelte'
+  import { CommentState, setComments } from '../conversation/commentState.svelte'
+  import ArtifactsPanel from '../panels/ArtifactsPanel.svelte'
+  import { todosClearance, transcriptInset } from '../conversation/todos'
   import AtomNode from '../atoms/AtomNode.svelte'
   import { setDispatch, setLinkOpener } from '../atoms/common'
   import RepositoryChips from './repositories/RepositoryChips.svelte'
@@ -61,6 +66,9 @@
     : restoringPaths.length ? restoringPaths.map(folderName) : gitRoots.map(folderName))
   /** safetyNotice: the task's roots that aren't one of its repository worktrees, in root order. */
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
+  // The todo list's room beside the transcript: the rows move right only as far as they must.
+  let historyWidth = $state(0)
+  const todoInset = $derived(task?.todos.length ? transcriptInset(todosClearance, historyWidth) : 0)
   const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
   const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
   // The view's atom trees: the header's pull request links, and the terminal's resize handle under its own keyed ID.
@@ -71,9 +79,33 @@
   setLinkOpener(url => void window.playhouse.openExternal(url))
 
   // The conversation's history, read from the daemon's store a page at a time and kept current
-  // by its events; a brand-new task has none, so it shows its empty state at once (no read).
+  // by its events; a brand-new task has none, so it shows its empty state at once (no read) and
+  // its first turn appears in the same transcript once it is sent.
   // svelte-ignore state_referenced_locally
-  const transcript = task && !isNew ? transcriptFor(task.id) : undefined
+  const transcript = task ? transcriptFor(task.id) : undefined
+  // svelte-ignore state_referenced_locally
+  if (isNew) transcript?.startEmpty()
+  // Comments and side chats on the conversation's text; a Done task's are read-only.
+  // svelte-ignore state_referenced_locally
+  const comments = task ? new CommentState(task.id, transcript, () => task?.status === 'Done') : undefined
+  if (comments) setComments(comments)
+  let history: HTMLElement | undefined = $state()
+  // The conversation shows first; its comments and side chats load once its first read answers.
+  let commentsLoaded = false
+  $effect(() => {
+    if (commentsLoaded || !comments || (transcript && !transcript.loaded)) return
+    commentsLoaded = true
+    void comments.load()
+  })
+  // Comments saved elsewhere (the CLI, another window) change the record's count: read them again.
+  // Only the record's count is followed: the list changing here first (a comment just added) waits
+  // for its save to come back as the count instead of being read over.
+  $effect(() => {
+    const count = task?.pendingCommentCount
+    untrack(() => {
+      if (commentsLoaded && comments && count !== undefined && count !== comments.unsent.length) void comments.load()
+    })
+  })
   onMount(() => {
     const stop = window.playhouse.onChange(() => transcript?.storeChanged())
     void window.playhouse.layoutPreferences().then(saved => {
@@ -83,6 +115,7 @@
     const stopAppearance = followAppearance(dark => terminal?.setDark(dark))
     return () => {
       stop()
+      comments?.dispose()
       stopAppearance()
       transcript?.close()
       // Closing the task's conversation ends its shells.
@@ -234,7 +267,14 @@
       </button>
       <div class="titles">
         <!-- TaskConversationTitle: selectable text, with no copy button. -->
-        <h1 data-testid="conversation-title"><span class="title-text" data-testid="task-view-title">{task?.title ?? ''}</span></h1>
+        {#if task?.title === 'Generating title…'}
+          <!-- The title the daemon is generating: a spinner beside the placeholder (task-title-generating). -->
+          <span class="generating" data-testid="task-title-generating" role="status" aria-label="Generating title…">
+            <span class="title-spinner" data-testid="task-title-generating-loader" role="progressbar" aria-label="Loading"></span>Generating title…
+          </span>
+        {:else}
+          <h1 data-testid="conversation-title"><span class="title-text" data-testid="task-view-title">{task?.title ?? ''}</span></h1>
+        {/if}
         {#if task}
           <!-- The status (task-header-status) and, beside it, the dependencies, which a recurring template doesn't have. -->
           <div class="status-row">
@@ -253,25 +293,10 @@
           fail={message => { workspaceError = message }} changed={refresh} restoring={paths => { restoringPaths = paths }} />
       {/if}
     </header>
-    {#if additionalFolders.length}
-      <!-- safetyNotice: the roots that aren't repository worktrees, read as their full paths. -->
-      <div class="working-folders"><div class="working-folders-line" role="group" data-testid="working-folders-summary"
-        aria-label={`Working in: ${additionalFolders.join(' · ')}`}>Working in: {additionalFolders.map(folderName).join(' · ')}</div></div>
-    {/if}
-    <div class="history" data-testid="conversation-history">
-      {#if transcript}
-        <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} />
-      {:else}
-        {@render emptyConversation()}
-      {/if}
-    </div>
-    {#if workspaceError}
-      <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
-    {/if}
     {#if task}
-      <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
-        removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
-        openSkills={() => { skillsShown = true }} assistantLabel={label => { assistant = label }} />
+      <ArtifactsPanel taskID={task.id}>{@render conversationBody()}</ArtifactsPanel>
+    {:else}
+      {@render conversationBody()}
     {/if}
     {#if diffShown && selectedChange && task}
       <div class="diff-layer" transition:phFly={{ x: -60, speed: 'base' }}>
@@ -292,6 +317,31 @@
   {/if}
   {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
 </div>
+
+{#snippet conversationBody()}
+  {#if additionalFolders.length}
+    <!-- safetyNotice: the roots that aren't repository worktrees, read as their full paths. -->
+    <div class="working-folders"><div class="working-folders-line" role="group" data-testid="working-folders-summary"
+      aria-label={`Working in: ${additionalFolders.join(' · ')}`}>Working in: {additionalFolders.map(folderName).join(' · ')}</div></div>
+  {/if}
+  <div class="history" data-testid="conversation-history" bind:clientWidth={historyWidth} bind:this={history}>
+    {#if task}<TodosOverlay todos={task.todos} />{/if}
+    {#if comments && history}<CommentLayer {comments} container={history} />{/if}
+    {#if transcript}
+      <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} inset={todoInset} />
+    {:else}
+      {@render emptyConversation()}
+    {/if}
+  </div>
+  {#if workspaceError}
+    <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
+  {/if}
+  {#if task}
+    <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
+      removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
+      openSkills={() => { skillsShown = true }} assistantLabel={label => { assistant = label }} />
+  {/if}
+{/snippet}
 
 {#snippet changes(rail: boolean)}
   <ChangesSection taskID={task!.id} revision={workspaceRevision} {rail} open={openDiff} refresh={refreshWorkspace}
@@ -373,6 +423,13 @@
   }
   .back:hover { background: var(--ph-hover-fill); }
   .titles { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+  .generating { display: inline-flex; align-items: center; gap: 7px; font: 13px var(--ph-font-system); color: var(--ph-color-primary); }
+  .title-spinner {
+    width: 10px; height: 10px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ph-color-secondary) 35%, transparent);
+    border-top-color: var(--ph-color-secondary); animation: title-spin 0.9s linear infinite;
+  }
+  @keyframes title-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .title-spinner { animation: none; } }
   .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 38px 30px; }
   .working-folders { display: flex; justify-content: center; padding: 12px 28px 0; }
@@ -394,7 +451,7 @@
   .status-message { font-size: 10px; color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
   .status-message.blocked { color: var(--ph-color-red); }
   .failure { font-size: 12px; color: var(--ph-control-red); }
-  .history { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
+  .history { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
   button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

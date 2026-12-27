@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
@@ -10,11 +10,13 @@ import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
 import { Terminals } from './terminal'
+import { registerUsageHandlers } from './usage-ipc'
 import { LinuxPackageDesktop } from './linux-package'
 import { updateActions, Updates } from './updates'
 import { watchPaths, watchWorkspace } from './watch'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
 import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
+import type { AgentUsageReport } from '../agents-types'
 
 /** The daemon's last turn state, for a window that opens after it changed. */
 let latestRuntime: ConversationRuntime | undefined
@@ -100,6 +102,9 @@ function savePreferences(next: Preferences) {
   renameSync(preferencesFile + '.new', preferencesFile)
 }
 
+// Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
+protocol.registerSchemesAsPrivileged([{ scheme: 'playhouse-artifact', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }])
+
 const title = windowTitle(process.env, packaged)
 app.setName('Playhouse')
 
@@ -124,6 +129,10 @@ function createWindow(hash: string, options: Electron.BrowserWindowConstructorOp
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', event => event.preventDefault())
+  // An artifact preview's frame shows only what the window put in it: its links go nowhere.
+  win.webContents.on('will-frame-navigate', event => {
+    if (!event.isMainFrame && !['about:srcdoc', 'about:blank'].includes(event.url) && !event.url.startsWith('playhouse-artifact:')) event.preventDefault()
+  })
   // The window keeps its own title rather than the page's <title>.
   win.on('page-title-updated', event => event.preventDefault())
   void win.loadFile(page, hash ? { hash } : undefined)
@@ -191,6 +200,10 @@ function setHighlight(enabled: boolean) {
 // Colors are authored in sRGB, as the native appearance's; without this Chromium composites in the
 // display's profile (Display P3), which washes translucent colored fills out against the native ones.
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
+// The HTML artifact preview is a sandboxed frame with no scripts (allow nothing, CSP default-src
+// 'none'), so it gains nothing from a process of its own, and a frame in another process takes
+// the pointer from the split handle that drags across it.
+app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
 
 /**
  * The app's update controller (UpdateController): one for every window, whose state each window's
@@ -238,6 +251,9 @@ function command(name: 'settings') {
 
 if (primary) app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
+  // Nothing the window shows downloads a file: an artifact's links and media stay in its preview.
+  session.defaultSession.on('will-download', event => event.preventDefault())
+  protocol.handle('playhouse-artifact', request => daemon.panels.artifactResponse(request))
   function authorized(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
     const url = event.senderFrame?.url.split('#')[0]
     return event.senderFrame === event.sender.mainFrame && url === pageURL
@@ -378,16 +394,20 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.pullRequestModes()
   })
-  // The picker's Choose suggestion folder… panel.
+  // The Suggestions from folder panel (SuggestionsFolderPrompt.chooseFolder) that the picker's Change…
+  // and Settings' Choose… open, with the native panel's title, message and button.
   ipcMain.handle('choose-folder', async (event, startingAt) => {
     authorize(event)
     const window = BrowserWindow.fromWebContents(event.sender)
     const options: Electron.OpenDialogOptions = {
-      properties: ['openDirectory', 'createDirectory'], buttonLabel: 'Choose',
-      defaultPath: typeof startingAt === 'string' && startingAt.startsWith('/') ? startingAt : undefined
+      properties: ['openDirectory', 'createDirectory'], title: 'Suggestions from', buttonLabel: 'Use This Folder',
+      message: 'Choose the folder that holds your Git repositories. Playhouse suggests repositories from it.',
+      defaultPath: typeof startingAt === 'string' && startingAt.startsWith('/') ? startingAt : app.getPath('home')
     }
     const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
-    return result.canceled ? null : result.filePaths[0] ?? null
+    const chosen = result.canceled ? undefined : result.filePaths[0]
+    // As the native panel's standardizedFileURL: /private/tmp, /private/var and /private/etc lose /private.
+    return chosen ? chosen.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, '') : null
   })
   // A pull request link: https only.
   ipcMain.handle('open-external', async (event, url) => {
@@ -549,6 +569,19 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.settings()
   })
+  // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
+  ipcMain.handle('general-settings', event => {
+    authorize(event)
+    return daemon.generalSettings()
+  })
+  ipcMain.handle('system-prompts', event => {
+    authorize(event)
+    return daemon.systemPrompts()
+  })
+  ipcMain.handle('change-setting', (event, operation) => {
+    authorize(event)
+    return daemon.changeSetting(operation)
+  })
   ipcMain.handle('symbol', (event, name) => {
     authorize(event)
     return symbol(name)
@@ -586,6 +619,32 @@ if (primary) app.whenReady().then(() => {
     try { parsed = new URL(url) } catch { return }
     if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void shell.openExternal(parsed.toString())
   })
+  ipcMain.handle('artifacts', (event, taskID) => {
+    authorize(event)
+    return daemon.panels.artifacts(taskID)
+  })
+  ipcMain.handle('artifact-document', (event, taskID, artifactID) => {
+    authorize(event)
+    return daemon.panels.artifactDocument(taskID, artifactID)
+  })
+  ipcMain.handle('comments', (event, taskID) => { authorize(event); return daemon.panels.comments(taskID) })
+  ipcMain.handle('save-comments', (event, taskID, comments, append) => { authorize(event); return daemon.panels.saveComments(taskID, comments, append) })
+  ipcMain.handle('edit-comment', (event, taskID, commentID, text) => { authorize(event); return daemon.panels.editComment(taskID, commentID, text) })
+  ipcMain.handle('side-chats', (event, taskID) => { authorize(event); return daemon.panels.sideChats(taskID) })
+  // A side chat's reply streams to the window that asked, under the token it chose.
+  ipcMain.handle('side-chat', (event, request, token) => {
+    authorize(event)
+    if (typeof token !== 'string' || token.length > 100) throw Error('Invalid token')
+    const contents = event.sender
+    return daemon.panels.sideChat(request, text => { if (!contents.isDestroyed()) contents.send('side-chat-delta', token, text) })
+  })
+  ipcMain.handle('close-side-chat', (event, taskID, sideChatID) => { authorize(event); return daemon.panels.closeSideChat(taskID, sideChatID) })
+  ipcMain.handle('chat-pages', (event, limit, title) => { authorize(event); return daemon.panels.chatPages(limit, title) })
+  ipcMain.handle('chat-page-turns', event => { authorize(event); return daemon.panels.chatPageTurns() })
+  ipcMain.handle('chat-page', (event, pageID) => { authorize(event); return daemon.panels.chatPage(pageID) })
+  ipcMain.handle('chat-bubbles', event => { authorize(event); return daemon.panels.chatBubbles() })
+  ipcMain.handle('send-chat-bubble', (event, message) => { authorize(event); return daemon.panels.sendChatBubble(message) })
+  ipcMain.handle('close-chat-bubble', (event, bubbleID) => { authorize(event); return daemon.panels.closeChatBubble(bubbleID) })
   ipcMain.handle('conversation-runtime', event => {
     authorize(event)
     return latestRuntime
@@ -734,6 +793,49 @@ if (primary) app.whenReady().then(() => {
     latestRuntime = runtime
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('conversation-runtime', runtime)
   })
+  // The board sidebar's Agents info section (AgentUsageModel): the saved usage is read as the app
+  // launches, and a window's board waits up to 1.5 seconds for that read, as the native board does
+  // (BoardSidebarLaunch), so the agents' blocks come with its first frame; then the daemon's usage
+  // watch pushes every change, and the app reads every account again once per launch (the
+  // plugin's app.launched refresh). Every window gets each report.
+  let latestUsage: AgentUsageReport | undefined
+  let usageRead: () => void = () => {}
+  const firstUsage = new Promise<void>(resolve => { usageRead = resolve })
+  const showUsage = (report: AgentUsageReport) => {
+    // A read and the watch answer on separate connections, so a slow refresh's report can arrive
+    // after a newer pushed one (a failed sign-in, say); the older one must not replace it.
+    if (latestUsage && report.generatedAt < latestUsage.generatedAt) return
+    latestUsage = report
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('agent-usage', report)
+  }
+  const refreshUsage = () => daemon.agentUsage(true).then(showUsage).catch(error => console.warn(String(error)))
+  void daemon.watchAgentUsage(showUsage, usageRead)
+  void firstUsage.then(refreshUsage)
+  ipcMain.handle('agent-usage', async event => {
+    authorize(event)
+    await Promise.race([firstUsage, new Promise(resolve => setTimeout(resolve, 1500))])
+    return latestUsage ?? null
+  })
+  // Log in and Switch account, as the plugin runs them: Codex answers with its sign-in page, which
+  // opens in the browser; every account is read again afterwards, whether or not it worked.
+  ipcMain.handle('agent-account', async (event, action, provider) => {
+    authorize(event)
+    const result = await daemon.agentAccount(action, provider)
+    const url = result.ok ? result.value.loginURL : undefined
+    if (url && /^https?:\/\/[^\s]+$/.test(url)) void shell.openExternal(url).catch(error => console.warn(String(error)))
+    void refreshUsage()
+    return result
+  })
+  ipcMain.handle('agents-info-plugin', event => {
+    authorize(event)
+    return daemon.agentsInfoPlugin()
+  })
+  ipcMain.handle('set-agents-info-collapsed', (event, collapsed) => {
+    authorize(event)
+    return daemon.setAgentsInfoCollapsed(collapsed)
+  })
+  // Token Stats, the raw input sheet and the cards' usage indicators (usage-ipc.ts).
+  registerUsageHandlers(daemon, authorize)
   // Monitor changes have their own feed (MonitorChanges), so a run or notification rereads only
   // the Monitors list, and the list is never polled.
   void daemon.watchMonitors(() => {
