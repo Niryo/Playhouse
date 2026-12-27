@@ -5,7 +5,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { attachElementScreenshot, attachScreenshot, card } from './support/board'
+import { attachElementScreenshot, attachPopoverScreenshot, attachScreenshot, card } from './support/board'
 import { git } from './support/git'
 import { conversationTurnLock, holdLock, taskOperationLock } from './support/locks'
 import { expect, fixtureTaskPrompt, repositoryRoot, test, type Playhouse } from './support/playhouse'
@@ -253,6 +253,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await replaceText(page, 'conversation-repository-new-worktree-branch', 'second-line')
   await attachScreenshot(page, SEVERAL, 'repository-settings-offer-another-worktree-on-its-own-branch')
   await attachElementScreenshot(settingsPopover(page), SEVERAL, 'the-repository-settings-add-worktree-section')
+  await attachPopoverScreenshot(page, settingsPopover(page), SEVERAL, 'the-repository-settings-popover-with-its-arrow-and-edge')
   await el('conversation-repository-add-worktree-button').click()
   await expect.poll(() => worktrees(playhouse, taskID).length, { timeout: 20_000 }).toBe(2)
   const second = worktrees(playhouse, taskID).at(-1)!
@@ -364,8 +365,27 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   const anchorFrame = (await overflow.boundingBox())!
   expect(Math.abs((popoverFrame.x + popoverFrame.width / 2) - (anchorFrame.x + anchorFrame.width / 2)),
     'The listed chip\'s settings point at the +1 button.').toBeLessThan(popoverFrame.width / 2)
+  // The drawn arrow follows floating-ui's placement, so its tip, read from the outline as drawn,
+  // stands above the body and points at the +1 button even when the popover is pushed in from the
+  // window's edge.
+  const anchorCenter = anchorFrame.x + anchorFrame.width / 2
+  await expect.poll(async () => {
+    const body = (await settingsPopover(page).boundingBox())!
+    const tip = await settingsPopover(page).locator('.ph-popover-edge').evaluate((path: SVGPathElement) => {
+      const matrix = path.getScreenCTM()!
+      const length = path.getTotalLength()
+      let top = { x: 0, y: Infinity }
+      for (let at = 0; at <= length; at += 0.5) {
+        const point = new DOMPoint(path.getPointAtLength(at).x, path.getPointAtLength(at).y).matrixTransform(matrix)
+        if (point.y < top.y) top = { x: point.x, y: point.y }
+      }
+      return top
+    })
+    return tip.y < body.y - 8 && Math.abs(tip.x - anchorCenter) < anchorFrame.width / 2
+  }, { timeout: 5_000, message: 'The listed chip\'s settings draw their arrow above the body, pointing at the +1 button.' }).toBe(true)
   await attachScreenshot(page, SEVERAL, 'a-listed-chip-settings-open-from-the-plus-one-button')
   await attachElementScreenshot(settingsPopover(page), SEVERAL, 'the-listed-alternate-chip-settings')
+  await attachPopoverScreenshot(page, settingsPopover(page), SEVERAL, 'the-listed-chip-settings-arrow-points-at-the-plus-one-button')
   await page.keyboard.press('Escape')
   await expect(settingsTitle).toHaveCount(0, { timeout: 5_000 })
   await overflow.click()
