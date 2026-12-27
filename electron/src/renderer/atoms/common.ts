@@ -115,6 +115,24 @@ export function css(...parts: (string | false | undefined | null)[]): string {
 }
 
 /**
+ * Whether a node holds, with no width of its own in between, a child that takes all the width it is
+ * offered (a fillWidth atom, or a Meter, StepSlider, TextField, Editor or Scroll, which size
+ * themselves against their container's width). Such a stack or section must take the width its parent offers, as SwiftUI
+ * proposes it, or the leaf has no width to measure against and sizes to its intrinsic maximum.
+ */
+export function greedyWidth(node: { type: string; props?: Record<string, any>; children?: any[] }): boolean {
+  const prop = node.props ?? {}
+  if (num(prop.width) != null || num(prop.maxWidth) != null) return false
+  if (prop.fillWidth === true) return true
+  switch (node.type) {
+    case 'Meter': case 'StepSlider': case 'TextField': case 'Editor': case 'Scroll': return true
+    case 'Stack': case 'Panel': case 'Card': case 'Disclosure':
+      return (node.children ?? []).some(child => typeof child === 'object' && child != null && child.type !== '#text' && greedyWidth(child))
+    default: return false
+  }
+}
+
+/**
  * Whether a node grows along each axis when its parent proposes more room, as SwiftUI's flexible
  * views do: a fill or max size, a Spacer along its stack, a Divider or ResizeHandle across it, a
  * Scroll, TextField, Editor, Meter or StepSlider, or a stack holding any of those along that axis.
@@ -130,7 +148,7 @@ export function flexibility(node: { type: string; props?: Record<string, any>; c
     case 'Scroll': width = true; height ||= prop.axis !== 'h'; break
     case 'TextField': case 'Editor': width = true; height ||= node.type === 'Editor'; break
     case 'Meter': case 'StepSlider': width = true; break
-    case 'Stack': case 'Panel': case 'Card': {
+    case 'Stack': case 'Panel': case 'Card': case 'Disclosure': {
       const inner: Axis = prop.axis === 'h' ? 'h' : prop.axis === 'z' ? 'z' : 'v'
       for (const child of node.children ?? []) {
         if (typeof child !== 'object' || !child || child.type === '#text') continue

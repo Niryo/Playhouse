@@ -178,6 +178,8 @@ export type SymbolImage = { url: string; width: number; height: number }
 export type CatalogRender = {
   atoms: string[]; containerAtoms: string[]; tree: unknown; errors: string[]
   commits: { step: string; number: number; ops: string[]; touchedNodes: number[] }[]; log: string[]
+  /** Each atom's own props and events, and the props every atom takes (the catalog's Props list). */
+  atomSchema: Record<string, { props: string[]; events: string[] }>; commonProps: string[]
 }
 /** A model call's tokens, as the daemon encodes ConversationTokenUsage (its total is computed). */
 export type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }
@@ -265,11 +267,13 @@ export type MentionCatalog = { items: MentionItem[]; recentIDs: string[] }
 /** A `/` command the composer offers (SlashCommandEntry). */
 export type SlashEntry = { name: string; title: string; detail: string; list: boolean; enabled: boolean; plugin?: string; icon?: string; disabledReason?: string }
 /** A listed command's rows (PluginCommandItem), narrowed. */
-export type SlashItem = { id: string; title: string; detail?: string; disabled?: boolean; icon?: string; help?: string }
+export type SlashItem = { id: string; title: string; detail?: string; disabled?: boolean; icon?: string; help?: string; buttons?: SlashItemButton[] }
+/** One of a listed row's buttons (PluginCommandButton): `slash-<id>-<item>`, a borderless icon or a small bordered button with its text. */
+export type SlashItemButton = { id: string; label: string; help?: string; icon?: string; text?: string; style?: string; disabled?: boolean; destructive?: boolean }
 /** The `/` menu for what was typed (SlashCommandMenu). */
 export type SlashMenu = {
   commands: SlashEntry[]; command?: SlashEntry; filter: string
-  list?: { title: string; items: SlashItem[]; empty?: string; pending?: string }
+  list?: { title: string; items: SlashItem[]; empty?: string; noMatch?: string; pending?: string }
 }
 /** What a `/` command did: the text that replaces it, and the window actions it asked for. */
 export type SlashOutcome = { text?: string; notice?: string; hostCalls: { kind: string; name: string; arguments?: unknown }[] }
@@ -307,7 +311,7 @@ export type ConversationOperation =
   /** Back's naming of an untitled task from its saved draft (task draft-title). */
   | { op: 'draft.title'; taskID: string }
   | { op: 'slash.list'; taskID: string; query: string; draft: string; complete?: boolean }
-  | { op: 'slash.run'; taskID: string; command: string; item?: string; button?: string; draft: string }
+  | { op: 'slash.run'; taskID: string; command: string; item?: string; button?: string; draft: string; confirm?: boolean }
 /** A request that runs (or resumes) a turn and streams its updates until it ends. */
 /** A window event the daemon records (PlayhouseDiagnostics.windowEvents). */
 export type WindowDiagnostic = { event: 'ui.interaction.started' | 'composer.draft'; fields: Record<string, string> }
@@ -423,6 +427,41 @@ export type MonitorOperation =
 /** The login item that runs schedules and monitors while the app is closed (schedule agent). */
 export type SchedulerAgent = { status: string; needsLoginItemsApproval: boolean }
 
+/** An installed or built-in plugin, as `plugin list` reports it (PluginRecord). */
+export type PluginRecord = {
+  id: string; name: string; icon: string; version: number; placement: string; presentation: string
+  width?: number; height?: number; folder: string; sourceSignature?: string; builtIn: boolean; enabled: boolean; valid: boolean; errors: string[]
+  state: Record<string, unknown>; commands: { name: string; detail: string; icon?: string; list: boolean }[]; events: string[]
+}
+/** A plugin editor conversation (`plugin sessions`). */
+export type PluginAuthoringSession = { id: string; title: string; authoredPluginID: string; pluginPlacement?: string }
+/** A plugin editor conversation as its editor opens it: the session's task record and its setup choices. */
+export type PluginEditorSession = PluginAuthoringSession & { task: Task; authoringName?: string; authoringPresentation?: string }
+/** What the plugin editor's preview shows (`plugin versions`): the history, the draft and whether it differs. */
+export type PluginDraftState = { versions: number[]; hasChanges: boolean; installed: boolean; draft?: PluginRecord; draftSignature?: string }
+export type PluginList = { revision: number; directory: string; plugins: PluginRecord[]; sessions: PluginAuthoringSession[] }
+/** A Plugins menu or editor action: the CLI's `plugin` commands. */
+export type PluginAction =
+  | { op: 'enable' | 'disable' | 'delete' | 'edit' | 'save' | 'discard' | 'versions'; pluginID: string }
+  | { op: 'restore'; pluginID: string; version: number }
+  | { op: 'refresh' }
+  | { op: 'mode'; enabled: boolean }
+  | { op: 'author'; placement: string; name?: string; presentation?: string }
+  | { op: 'state'; pluginID: string; key: string; value: unknown }
+  | { op: 'session'; taskID: string }
+/** What a live surface runs: an installed plugin at its placement (with its task), its unpublished draft (the editor's preview), or a catalog page. */
+export type PluginSurfaceSpec = { pluginID?: string; page?: string; taskID?: string; props?: Record<string, unknown>; draft?: boolean }
+/** The daemon's stream for a live surface: its tree after each commit, and each `Playhouse.ui` call to answer. */
+export type PluginSurfaceFrame =
+  | { type: 'plugin_surface_tree'; payload: { tree: import('./renderer/atoms/types').PluginNode | null; commit: { number: number; ops: string[]; touchedNodes: number[] } | null; errors: string[] } }
+  | { type: 'plugin_surface_host_call'; payload: { callID: number; kind: string; name: string; arguments: any } }
+  | { type: 'plugin_surface_ended'; payload: { error?: string } }
+export type PluginSurfaceOperation =
+  | { op: 'dispatch'; nodeID: number; event: string; value?: unknown }
+  | { op: 'update'; props?: Record<string, unknown>; reload?: boolean }
+  | { op: 'emit'; name: 'app.focus' | 'app.launched' | 'task.pullRequestMerged'; payload?: Record<string, unknown> }
+  | { op: 'answer'; callID: number; ok: true; result?: unknown }
+  | { op: 'answer'; callID: number; ok: false; error: { code: string; message: string } }
 /** A release the update feed offers (UpdateRelease): its version, notes and publication day. */
 export type UpdateRelease = { version: string; notes: string; publishedDay?: string }
 /** What the last install did (UpdateInstallRecord), kept until its notice is dismissed. */
@@ -541,6 +580,7 @@ export interface Bridge {
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */
   setMinimumWidth(width: number): Promise<void>
   /** Plugins ▸ Plugin Catalog from the Linux title bar. */
+  openPluginsMenu(): Promise<void>
   openCatalog(): Promise<void>
   /** Debug ▸ Highlight Native Atoms from the Linux title bar. */
   setHighlight(enabled: boolean): Promise<void>
@@ -550,6 +590,8 @@ export interface Bridge {
   symbol(name: string): Promise<SymbolImage | null>
   /** Renders a catalog page in the daemon, replaying `events` (`<testID>:<event>[:<value>]`) in order. */
   renderCatalog(page: string, events: string[]): Promise<CatalogRender>
+  /** An Image atom's http(s) or file picture, loaded by Electron main as a data URL (null when it isn't a picture or fails). */
+  loadImage(url: string): Promise<string | null>
   /** Debug ▸ Highlight Native Atoms, persisted in the Electron profile. */
   highlight(): Promise<boolean>
   onHighlight(callback: (enabled: boolean) => void): () => void
@@ -570,7 +612,7 @@ export interface Bridge {
    */
   watchConversation(taskID: string, event: (update: ConversationEvent) => void, ended: (watched: boolean) => void): () => void
   /** Runs a composer operation (steer, queue, stop, model, effort, provider, goal, draft …); a refusal comes back to show. */
-  conversation(operation: ConversationOperation): Promise<Outcome<unknown>>
+  conversation(operation: ConversationOperation, confirm?: (question: { title: string; message: string; confirm: string; destructive: boolean }) => Promise<boolean>): Promise<Outcome<unknown>>
   /** Records a window event in the daemon's diagnostics log under `actionID` (diagnostics record); best effort. */
   recordDiagnostic(diagnostic: WindowDiagnostic, actionID?: string): Promise<void>
   /**
@@ -643,6 +685,12 @@ export interface Bridge {
   setAgentsInfoCollapsed(collapsed: boolean): Promise<Outcome<unknown>>
   /** Runs a Monitors popover operation through the daemon's MonitorManager; a refusal comes back to show. */
   monitor(operation: MonitorOperation): Promise<Outcome<unknown>>
+  /** Runs one Skills, Rules & MCP page command (skills.*, rules.*, mcp.*); a refusal comes back to show. */
+  skills(operation: import('./skills-types').SkillsOperation): Promise<Outcome<unknown>>
+  /** Checks MCP sign-in for a task, calling back with each provider's answer as it arrives. */
+  mcpStatus(taskID: string, update: (update: import('./skills-types').McpProviderStatusUpdate) => void): Promise<Outcome<unknown>>
+  /** Shows a catalog file or folder in Finder. */
+  revealSkillPath(path: string): Promise<void>
   /** Calls back after monitors change (a run, a notification, an edit) and when the daemon reconnects. */
   onMonitorsChange(callback: () => void): () => void
   /** The scheduler login item's status, for the Login Items notice (schedule agent). */
@@ -651,6 +699,23 @@ export interface Bridge {
   openLoginItems(): Promise<void>
   /** The user's home folder, a new monitor's default working directory (MonitorConfiguration). */
   homeDirectory(): Promise<string>
+  /** Every plugin (built-ins first), the plugins revision and the open plugin editor conversations. */
+  pluginList(): Promise<PluginList>
+  /** Add Plugin mode and the plugins revision. */
+  pluginMode(): Promise<{ enabled: boolean; revision: number }>
+  /** Calls back when the plugins revision or Add Plugin mode changes (a refresh, an enable, a save). */
+  onPluginsChange(callback: (mode: { enabled: boolean; revision: number }) => void): () => void
+  /** Calls back when the app comes to the front from another app, as the daemon's services hear app.focus (mounted plugin surfaces raise it too). */
+  onAppFocus(callback: () => void): () => void
+  /** A Plugins menu or editor action, through the daemon's shared plugin commands. */
+  pluginAction(action: PluginAction): Promise<Outcome<unknown>>
+  /** Mounts a live plugin surface in the daemon's plugin runtime; frames arrive on `onPluginSurface` under `token`. */
+  openPluginSurface(token: string, spec: PluginSurfaceSpec): Promise<void>
+  closePluginSurface(token: string): Promise<void>
+  pluginSurface(token: string, operation: PluginSurfaceOperation): Promise<Outcome<unknown>>
+  onPluginSurface(callback: (token: string, frame: PluginSurfaceFrame) => void): () => void
+  /** Plugins menu commands for the board window: Add Plugin mode's placeholders, an editor to open. */
+  onPluginCommand(callback: (command: { name: 'edit'; taskID: string } | { name: 'alert'; title: string; message: string } | { name: 'confirm-delete'; pluginID: string; title: string; message: string }) => void): () => void
   /** The app's update state now (UpdateController). */
   updates(): Promise<UpdateState>
   /** Calls back with the update state each time it changes. Returns a function that stops. */

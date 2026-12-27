@@ -7,7 +7,8 @@
   which saves what was typed since the last autosave.
 -->
 <script lang="ts">
-  import { onDestroy, onMount, untrack } from 'svelte'
+  import type { Snippet } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import ImageViewer from '../../conversation/ImageViewer.svelte'
   import type { Task } from '../../../api'
   import AtomNode from '../../atoms/AtomNode.svelte'
@@ -26,13 +27,18 @@
   import { publishQueue } from '../../conversation/asyncQuestions.svelte'
   import { goalRow, mentionMenu, notices, pendingImages, questionForm, queuedPanel, slashMenu, suggestionChip } from './sections'
   import { ComposerState, effortTitles, providerNames } from './state.svelte'
+  import { takeFixPrompt } from '../skills/fixPrompts'
+  import { confirmPlugin } from '../../plugins/alerts.svelte'
+  import { skillsFocus, type SkillsFocus } from '../../plugins/host'
 
-  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel }: {
+  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions }: {
     task: Task; isNew: boolean; transcript: TranscriptStore | undefined; active?: boolean; scheduleHint?: 'recurring'
     /** The provider and model the empty conversation names ("Codex · Luna"). */
     assistantLabel?: (label: string) => void
     scheduled: (leaves: boolean) => void; removed: (prompt: string | undefined) => void; fail: (message: string) => void
-    showRepositoryPicker: () => void; openSkills: () => void
+    showRepositoryPicker: () => void; openSkills: (focus: SkillsFocus) => void
+    /** The composer placement's plugin entry buttons (ComposerView's pluginActions), beside the attach button. */
+    pluginActions?: Snippet
   } = $props()
 
   // svelte-ignore state_referenced_locally
@@ -40,13 +46,27 @@
   // The unsent review comments shown in the box (the task view owns them; the chat has none).
   const comments = getComments()
   c.hostCalls = call => {
-    if (call.name === 'openSkills') openSkills()
+    if (call.name === 'openSkills') openSkills(skillsFocus(call.arguments as Record<string, unknown> | undefined))
     else if (call.name === 'openURL') {
       const url = (call.arguments as { url?: string } | undefined)?.url
       if (url) void window.playhouse.openExternal(url)
+    } else if (call.name === 'editPlugin') {
+      // The plugin's editor conversation, as its Edit item in the Plugins menu opens it.
+      const pluginID = (call.arguments as { pluginID?: string } | undefined)?.pluginID
+      // The draft without the typed command is saved first, so coming back doesn't bring the command back.
+      // CodeMirror applies the command replacement in its next effect. Queue the
+      // resulting draft behind any autosave still writing the typed command.
+      if (pluginID) void tick().then(async () => {
+        await c.persist('plugin_editor')
+        try { await c.flush() } catch { return }
+        await window.playhouse.pluginAction({ op: 'edit', pluginID })
+      })
     }
     return true
   }
+  c.confirm = confirmPlugin
+  /** When a press on a disabled row of the `/` or `@` menu last started. */
+  let menuPressedAt = -Infinity
   let schedule: ComposerSchedule | undefined = $state()
   let armed = $state<{ label: string; summary: string; disabled: boolean } | undefined>()
   let fullImage = $state<string | undefined>()
@@ -76,6 +96,15 @@
   // svelte-ignore state_referenced_locally
   if (isNew) c.focusRequest = 1
 
+  /** The draft and selection a composer placement's plugin reads. */
+  export function pluginContext() { return c.pluginContext() }
+  /** A plugin's composer edit (Playhouse.ui.composer). */
+  export function pluginEdit(edit: { kind: string; text?: string }) { if (!readOnly) c.pluginEdit(edit) }
+  /** A plugin's setMode call: plan, or goal where the provider has it. */
+  export function pluginSetMode(mode: string) {
+    if (mode === 'goal') { if (c.supportsGoals) { c.enteringGoal = true; if (c.mode === 'plan') c.setMode('default') } } else c.setMode('plan')
+  }
+
   /** Saves the draft typed since the last autosave (Back's saveAndBack). */
   export function flush(): Promise<void> { return c.flush() }
   /** Back: saves the draft and names an untitled task from it. */
@@ -84,6 +113,13 @@
   /** A cancelled schedule gives its message back to an empty composer. */
   export function restore(prompt: string | undefined) {
     if (!c.draft.trim() && prompt) c.typed(prompt, readOnly)
+  }
+  /** The Skills page's Use: the skill's command leads the draft, once (useSkill). */
+  export function useSkill(token: string) {
+    if (readOnly) return
+    const draft = c.draft.trim()
+    if (draft !== token && !draft.startsWith(token + ' ')) c.typed(draft ? `${token} ${draft}` : `${token} `, readOnly)
+    c.focusRequest++
   }
 
   // The rest of the composer reads once the conversation has been read (it never delays the history).
@@ -94,7 +130,11 @@
     if (opened || (transcript && !transcript.loaded)) return
     opened = true
     untrack(() => {
-      void c.open()
+      // A task Fix with Agent just created sends its prompt once its empty conversation shows.
+      void c.open().then(() => {
+        const prompt = takeFixPrompt(task.id)
+        if (prompt && !readOnly && !c.hasMessages) { c.draft = prompt; void c.send() }
+      })
       void c.recoverSuggestion(transcript?.task?.status ?? task.status).then(started => {
         if (started) suggestUntil = Date.now() + 60_000
       })
@@ -244,6 +284,7 @@
       placeholder: c.enteringGoal ? 'Set a goal to keep pursuing' : c.activeTurn || c.goal ? 'Ask for follow-up changes' : 'Message…',
       enabled: !readOnly && !c.preparing,
       attach: { disabled: readOnly || c.preparing, help: 'Attach images' },
+      plugins: !!pluginActions && !readOnly,
       plan: { on: plan, help: plan ? 'Turn off Plan mode' : 'Plan before making changes' },
       optimizedContext: {
         on: c.optimizedContext,
@@ -332,7 +373,7 @@
     let menu
     const slash = c.slashMatch
     const mention = c.mentionMatch
-    if (slash) menu = slashMenu(b, slash.query, c.slashMenu, c.slashSelection, index => void c.chooseSlash(index))
+    if (slash && !c.emptySlashCatalog) menu = slashMenu(b, slash.query, c.slashMenu, c.slashSelection, index => void c.chooseSlash(index), (index, button) => void c.chooseSlash(index, button))
     else if (mention) {
       menu = mentionMenu(b, mention.query, c.mentionItems, !!c.mentions, (c.mentions?.recentIDs.length ?? 0) > 0, c.mentionSelection,
         item => c.insertMention(item))
@@ -367,7 +408,7 @@
   })
 
   setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
-  setSlots({ editor, comments: commentsSlot, header: headerSlot, schedule: scheduleSlot })
+  setSlots({ editor, comments: commentsSlot, header: headerSlot, schedule: scheduleSlot, plugins: pluginsSlot })
 
   const editorHelp = $derived(readOnly ? 'Archived conversation, read-only.'
     : c.historyLoading ? 'Composer unavailable while conversation history loads.'
@@ -387,8 +428,12 @@
   <ChatEditor text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
     help={editorHelp} change={text => c.typed(text, readOnly)}
     submit={() => c.submit(readOnly, armed ? () => void schedule?.send() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
-    steer={() => void c.steer()} caret={offset => c.caretMoved(offset)}
-    focusChanged={focused => { c.focused = focused; if (focused) c.caretMoved(c.caret) }}
+    steer={() => void c.steer()} caret={offset => c.caretMoved(offset)} selected={(location, length) => { c.selection = { location, length } }}
+    focusChanged={focused => {
+      // A press on the menu's disabled row (no mousedown reaches it to keep the focus here) doesn't close the menu.
+      if (!focused && performance.now() - menuPressedAt < 500) { c.focusRequest++; return }
+      c.focused = focused; if (focused) c.caretMoved(c.caret)
+    }}
     key={key => c.key(key)} images={files => void c.paste(files)} />
 {/snippet}
 
@@ -409,6 +454,10 @@
   {#if built.header}<AtomNode node={built.header} />{/if}
 {/snippet}
 
+{#snippet pluginsSlot()}
+  {@render pluginActions?.()}
+{/snippet}
+
 {#snippet scheduleSlot()}
   <ComposerSchedule bind:this={schedule} {task} draft={c.draft} {scheduleHint} {scheduled} {removed} {fail}
     armedChanged={value => { armed = value }} />
@@ -417,7 +466,8 @@
 <div class="column" data-testid="chat-composer" role="group" aria-label="Composer">
   {#if built.above}<AtomNode node={built.above} />{/if}
   <div class="box">
-    {#if built.menu}<div class="menu"><AtomNode node={built.menu} /></div>{/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions (the menu's rows are its controls; this only notes a press on a disabled one) -->
+    {#if built.menu}<div class="menu" onpointerdown={event => { if ((event.target as Element | null)?.closest('button:disabled')) menuPressedAt = performance.now() }}><AtomNode node={built.menu} /></div>{/if}
     <AtomNode node={built.box} />
   </div>
 </div>

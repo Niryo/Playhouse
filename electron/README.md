@@ -42,9 +42,7 @@ turn (the sent message, the reply, a question form) as soon as it is sent. Back 
 nobody added work to (`task delete --if-empty`), and returns.
 
 `shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
-hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The
-composer, Skills page and Settings show only their frames here; their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
-app's catalog page over the board is left to the plugins port.
+hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The Plugin Catalog opens in a separate window on both platforms.
 
 ## Board and task lifecycle
 
@@ -394,6 +392,69 @@ General tab also shows Updates. The Suggestions from prompt (at launch, and for 
 send or schedule without a folder) isn't ported yet; New Task and the composer work without a
 folder, and the picker's Change… opens the system folder panel, then reopens on the new folder.
 
+## Installed plugins
+
+The macOS application menu and Linux title bar share the Plugins menu built in
+`main/plugins-ipc.ts`. Add Plugin mode places the creation controls in the board,
+task and chat. The editor uses the daemon's authoring sessions, draft preview,
+publish, discard and restore operations. Reload Plugins runs `plugin.refresh`.
+The registry compares script digests as well as versions so editing an entry file
+replaces its running instance. Changes to saved state update props in place.
+
+Each mounted surface subscribes to a Swift `PluginRuntime` through the daemon.
+The renderer draws committed trees with the atom registry. It returns control
+events and answers window actions for that placement. Swift checks host permissions
+and handles storage, network and bridge calls. A handler error appears in its own
+surface. Subscribers close on unmount, with a short retention period for inline
+surfaces moving between the conversation sidebar and rail. Slash commands use
+the same command manager as the CLI. Each interactive confirmation resumes the
+pending handler once.
+
+## Skills, Rules & MCP
+
+`shell/SkillsPage.svelte` is TaskConversationComposerView's modal card: 403 points wide, at most
+760 tall, over a backdrop that makes the conversation inert. The task sidebar's Skills button
+(`open-skills-button`) or Shift-Command-K opens it. Its header comes from `skills/gallery.ts`'s
+`header`, the page's icon, then Skills | Rules | MCP (`skills-kind-picker`) and the close button.
+It shows one of three sections, each with its own atom trees built from shared helpers (search
+field, anchor bar, group header, card, badge):
+
+- `skills/SkillsSection.svelte`, with `gallery.ts` and SkillsPageModel ported as `model.ts`. This
+  is the same tree the catalog's SkillsPage.js draws.
+- `skills/RulesSection.svelte`, with `rules.ts`.
+- `skills/McpSection.svelte`, with `mcp.ts`.
+
+Each section reads the task's catalog through the daemon's `skills.*`, `rules.*` and `mcp.*`
+commands, the ones the CLI runs. They go through `window.playhouse.skills`, and
+`src/main/skills.ts` checks every command and argument against a whitelist. File skills are
+listed first; Claude Code's built-ins follow from the provider session.
+
+Rows show hover hints (Popover `hover`), provider marks, flags and an actions menu. They cover:
+
+- Use, Enable or Disable, Edit…, and Reveal in Finder (`skills-reveal`).
+- The moves between repository, global and private.
+- Make Available Outside Playhouse… and Remove Outside Link.
+- Delete…, which confirms through `Alert.svelte`.
+
+A press and hold starts selecting several skills; Fix and Delete then act on the selection.
+
+The editor and New panels slide up over the page (`skills/PanelLayer.svelte`). They put the
+document's text in a plain text area (`DocumentEditor.svelte`), reached through the stable
+`editor` slot, and offer an Edit | Preview picker (Markdown with a frontmatter table) and
+Command-S. Escape closes an open panel first, then ends a selection, then closes the page; an
+open alert or menu takes its own Escape.
+
+Fix with Agent creates the task through `*.fix`. The page leaves the task's prompt in
+`skills/fixPrompts.ts` and opens the task, whose composer sends that prompt once its empty
+conversation shows. Use puts the skill's command at the start of the composer's draft
+(`Composer.useSkill`).
+
+MCP sign-in status streams each provider's answer as it arrives (`mcpStatus`, the daemon's
+`mcp.status` with `progress`). In standalone chat, the composer opens the same gallery over the board
+beside the main sidebar. Use inserts the token into the chat draft. A main sidebar page
+can also toggle a companion using the standalone transcript, page history and composer.
+The companion closes with its page and accepts card text drops into the unsent draft.
+
 ## Agents info
 
 The board sidebar's Agents info section (`shell/agents/`) mirrors AgentsInfoView. `main/agents.ts`
@@ -480,8 +541,8 @@ animation honors Reduce Motion) and `selection.ts` (Select All scoped like AppKi
 
 `src/renderer/atoms` draws every plugin atom (`Atom<Type>.svelte`, found by `registry.ts`) from
 the tree the daemon's plugin runtime renders; overlays and controls build on Bits UI. Plugins ▸
-Plugin Catalog opens the atom pages (the native catalog's JavaScript pages, rendered by
-`plugin render`), and Debug ▸ Highlight Native Atoms outlines each atom as a container (orange)
+Plugin Catalog opens the atom pages (the native catalog's JavaScript pages running live
+through `plugin.surface.subscribe`; snapshot capture uses `plugin render`), and Debug ▸ Highlight Native Atoms outlines each atom as a container (orange)
 or a leaf (green), persisted in the profile's `electron-preferences.json`.
 
 `capture-atoms.mjs <output>` captures every fixture of `scripts/atom-snapshots/catalog-fixtures.json`

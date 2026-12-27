@@ -15,6 +15,7 @@
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
   import SkillsPage from './SkillsPage.svelte'
+  import { queueFixPrompt } from './skills/fixPrompts'
   import Composer from './composer/Composer.svelte'
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
@@ -38,6 +39,14 @@
   import { followAppearance } from './terminal/theme'
   import { TreeBuilder } from './board/model'
   import { phFly } from '../design/motion'
+  import type { PluginRecord } from '../../api'
+  import type { PluginUIActions, SkillsFocus } from '../plugins/host'
+  import PluginSlot from '../plugins/PluginSlot.svelte'
+  import PluginInlineSlot from '../plugins/PluginInlineSlot.svelte'
+  import PluginPresentation from '../plugins/PluginPresentation.svelte'
+  import { alertPlugin, confirmPlugin } from '../plugins/alerts.svelte'
+  import { pluginActive, pluginRegistry } from '../plugins/registry.svelte'
+  import { startPluginAuthoring } from '../plugins/authoring'
 
   let { nav, task, isNew, active, refresh, scheduleHint }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
@@ -48,6 +57,9 @@
   let composer: Composer | undefined = $state()
   let assistant = $state('')
   let skillsShown = $state(false)
+  /** What the Skills page opens on (a plugin's or a / command's openSkills); null opens it as it is. */
+  let skillsFocus: SkillsFocus = $state(null)
+  const openSkillsOn = (focus: SkillsFocus) => { skillsFocus = focus; skillsShown = true }
   let leaving = $state(false)
   let failure = $state('')
   // A repository, folder or pull request change that failed (TaskConversationView.errorMessage).
@@ -155,6 +167,37 @@
     diffShown = true
   }
 
+  // The conversation's plugin placements (the sidebar's, its toolbar's and the composer's), with
+  // the context only the window has: the workspace revision and open diff, the sidebar's state and
+  // the draft (TaskConversationView.pluginProps), and the actions the conversation answers.
+  let openConversationPlugin = $state<PluginRecord>()
+  /** In Add Plugin mode the sidebar shows expanded, so its placeholders are reachable. */
+  const sidebarShownCollapsed = $derived(nav.taskSidebarHidden && !pluginRegistry.addMode)
+  function pluginProps(plugin: PluginRecord): Record<string, unknown> | undefined {
+    if (plugin.placement === 'conversationSidebar') {
+      return {
+        workspace: { revision: workspaceRevision, openDiff: diffShown && selectedChange ? { repository: selectedChange.repository, path: selectedChange.path, group: selectedChange.group } : null },
+        sidebar: { collapsed: sidebarShownCollapsed }
+      }
+    }
+    if (plugin.placement === 'composerActions') return { composer: composer?.pluginContext() ?? { draft: '', selection: { location: 0, length: 0, text: '' } } }
+    return undefined
+  }
+  const conversationReadOnly = false
+  const pluginActions: PluginUIActions = {
+    close: () => { openConversationPlugin = undefined },
+    openTask: id => { openConversationPlugin = undefined; void nav.openTask(id) },
+    composer: conversationReadOnly ? undefined : edit => composer?.pluginEdit(edit),
+    openDiff: entry => openDiff(entry as unknown as ChangeEntry),
+    refreshWorkspace: () => refreshWorkspace(),
+    confirm: confirmPlugin,
+    alert: alertPlugin,
+    setMode: conversationReadOnly ? undefined : mode => composer?.pluginSetMode(mode),
+    openSkills: openSkillsOn,
+    editPlugin: pluginID => void window.playhouse.pluginAction({ op: 'edit', pluginID })
+  }
+  const startAuthoring = (placement: string) => startPluginAuthoring(placement, nav, message => { workspaceError = message })
+
   // The terminal panel floating over the conversation's right edge.
   let terminal = $state<TerminalSessionView>()
   let terminalShown = $state(false)
@@ -229,17 +272,20 @@
   useAppShortcut(AppShortcut.back, usable, () => void back())
   useAppShortcut(AppShortcut.sidebar, usable, () => setSidebarHidden(!nav.taskSidebarHidden))
   useAppShortcut(AppShortcut.terminal, () => usable() && (terminalShown || !terminalUnavailable), () => setTerminalShown(!terminalShown))
-  useAppShortcut(AppShortcut.skills, () => active, () => { skillsShown ? void closeSkills() : (skillsShown = true) })
+  useAppShortcut(AppShortcut.skills, () => active, () => { skillsShown ? void closeSkills() : openSkillsOn(null) })
 </script>
 
 <div class="task" data-testid="task-conversation" bind:clientWidth={viewWidth}>
-  {#if nav.taskSidebarHidden}
+  {#if sidebarShownCollapsed}
     <aside class="rail" data-testid="task-sidebar-collapsed" aria-label="Task sidebar">
       <button type="button" class="tool" data-testid="show-task-sidebar-button" aria-label="Show sidebar"
         title={hint('Show sidebar', AppShortcut.sidebar)} onclick={() => setSidebarHidden(false)}>
         <PHIcon name="sidebar.left" size={14} />
       </button>
-      {#if task}{@render changes(true)}{/if}
+      {#if task}
+        {#if pluginActive('changes')}{@render changes(true)}{/if}
+        {#if transcript?.loaded}<PluginInlineSlot placement="conversationSidebar" taskID={task.id} props={pluginProps} actions={pluginActions} />{/if}
+      {/if}
       <span class="grow"></span>
       {@render skillsButton()}
     </aside>
@@ -251,9 +297,22 @@
           <PHIcon name="sidebar.left" size={14} />
         </button>
       </div>
-      {#if task}{@render changes(false)}{:else}<span class="grow"></span>{/if}
+      {#if task}
+        <!-- Plugins lead the sidebar's sections, above the inline ones such as Changes. -->
+        <div class="sidebar-plugins">
+          <PluginSlot placement="conversationSidebar" taskID={task.id} props={pluginProps} actions={pluginActions}
+            open={plugin => { openConversationPlugin = plugin }} add={startAuthoring} openPluginID={openConversationPlugin?.id} />
+        </div>
+        {#if pluginActive('changes')}{@render changes(false)}{/if}
+        {#if transcript?.loaded}<PluginInlineSlot placement="conversationSidebar" taskID={task.id} props={pluginProps} actions={pluginActions} />{/if}
+      {/if}
+      <span class="grow"></span>
       <!-- sidebarCommandRow: quick actions, right-aligned along the sidebar's bottom. -->
       <div class="sidebar-bottom" data-testid="sidebar-command-row" role="group" aria-label="Task commands">
+        {#if task}
+          <PluginSlot placement="conversationToolbar" taskID={task.id} props={pluginProps} actions={pluginActions} axis="h"
+            open={plugin => { openConversationPlugin = plugin }} add={startAuthoring} openPluginID={openConversationPlugin?.id} />
+        {/if}
         {@render skillsButton()}
         {@render terminalButton()}
       </div>
@@ -294,7 +353,10 @@
       {/if}
     </header>
     {#if task}
-      <ArtifactsPanel taskID={task.id}>{@render conversationBody()}</ArtifactsPanel>
+      <!-- A sidebar or composer entry's modal, sidebar or page plugin, over the conversation (pluginPresentation). -->
+      <PluginPresentation bind:plugin={openConversationPlugin} taskID={task.id} props={pluginProps} actions={pluginActions}>
+        <ArtifactsPanel taskID={task.id}>{@render conversationBody()}</ArtifactsPanel>
+      </PluginPresentation>
     {:else}
       {@render conversationBody()}
     {/if}
@@ -315,7 +377,11 @@
       <TerminalPanel session={terminal} close={() => setTerminalShown(false)} />
     </div>
   {/if}
-  {#if skillsShown}<SkillsPage close={() => void closeSkills()} />{/if}
+  {#if skillsShown && task}
+    <SkillsPage taskID={task.id} focus={skillsFocus} close={() => void closeSkills()}
+      use={token => { skillsShown = false; void tick().then(() => composer?.useSkill(token)) }}
+      fixTask={(id, prompt) => { skillsShown = false; queueFixPrompt(id, prompt); void nav.openTask(id) }} />
+  {/if}
 </div>
 
 {#snippet conversationBody()}
@@ -339,8 +405,13 @@
   {#if task}
     <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
       removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
-      openSkills={() => { skillsShown = true }} assistantLabel={label => { assistant = label }} />
+      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} />
   {/if}
+{/snippet}
+
+{#snippet composerPlugins()}
+  <PluginSlot placement="composerActions" taskID={task!.id} props={pluginProps} actions={pluginActions} axis="h"
+    open={plugin => { openConversationPlugin = plugin }} add={startAuthoring} openPluginID={openConversationPlugin?.id} />
 {/snippet}
 
 {#snippet changes(rail: boolean)}
@@ -376,7 +447,7 @@
 
 {#snippet skillsButton()}
   <button type="button" class="tool" class:active={skillsShown} data-testid="open-skills-button" aria-label="Skills"
-    title={hint('Skills, Rules & MCP', AppShortcut.skills)} onclick={() => { skillsShown = true }}>
+    title={hint('Skills, Rules & MCP', AppShortcut.skills)} onclick={() => openSkillsOn(null)}>
     <PHIcon name="sparkles" size={13} />
   </button>
 {/snippet}
@@ -393,6 +464,8 @@
   .sidebar-top { display: flex; padding: 12px 10px; box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .sidebar-bottom { display: flex; justify-content: flex-end; gap: 4px; padding: 6px 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .grow { flex: 1 1 auto; }
+  .sidebar-plugins { display: flex; flex-direction: column; padding: 8px 10px 0; }
+  .sidebar-plugins:empty { display: none; }
   .tool {
     display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: none; border-radius: 6px;
     background: none; color: var(--ph-color-secondary); cursor: default;

@@ -278,6 +278,21 @@ class BridgeTestCases25:
         self.assertEqual((flaky["pluginID"], flaky["enabled"]), ("flaky-commands", False))
         self.assertIn("Can't tell yet", flaky["disabledReason"], "The available handler's error is the reason.")
         self.assert_failure(run("flaky", expected_status=1), "unavailable")
+        self.write_installed_plugin("question-command", """Playhouse.commands.register("asktwice", {
+  run: async function () {
+    await Playhouse.setState("runs", ((Playhouse.props.state || {}).runs || 0) + 1);
+    if (!await Playhouse.ui.confirm({title: "First question"})) return {text:"first declined"};
+    return {text: await Playhouse.ui.confirm({title:"Second question"}) ? "both accepted" : "second declined"};
+  }
+});""", presentation="headless",
+                                    manifest={"commands": [{"name": "asktwice", "detail": "Ask two questions"}]})
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+        self.assertEqual(run("asktwice")["outcome"]["text"], "first declined")
+        accepted = run("asktwice", "--confirm")
+        self.assertEqual(accepted["outcome"]["text"], "both accepted")
+        self.assertEqual([call["name"] for call in accepted["hostCalls"]], ["plugin.state.set", "confirm", "confirm"])
+        records = self.assert_success(self.call_cli("plugin", "list")[0])["plugins"]
+        self.assertEqual(next(r for r in records if r["id"] == "question-command")["state"]["runs"], 2)
 
 
     # case-contract: test_cli_help_lists_commands_by_group_and_audience | The CLI's help is printed from its single command catalog, which the parser also requires: help, help <group> and <group> --help print that group's declared commands with their usage and a one-line description, and --for <audience> narrows them to one agent. The standalone chat's help lists the board commands, task create and every schedule command but no internal command (schedule tick) and no task-only command (task outcome, task progress publish, task pr autopilot, task move to Done --discard-changes); the task agent's help lists those task commands and still no internal one; the side chat's help lists only the read-only board commands its hook lets it run, the same list it is refused with, and never the option that starts a task; the plugin editor's help lists plugin render and no task or schedule command. The full help lists everything, internal commands marked. An unknown group or audience and an undeclared command or operation are refused as invalid_argument, pointing at help. Following the chat's help, a new task is created and scheduled once for tomorrow at 09:00 with schedule set, and it is in schedule list and in the Scheduled Tasks popover with that run time. The help reads only the CLI's own catalog and the schedule goes through the shared board manager, so provider selection cannot change either; no provider runs.

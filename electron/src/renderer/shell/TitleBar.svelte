@@ -43,11 +43,7 @@
           select={() => void window.playhouse.setHighlight(!highlight)} />
       </DropdownMenu.Root>
     {/if}
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger class="command" data-testid="plugins-menu">Plugins</DropdownMenu.Trigger>
-      <MenuContent groups={[[{ id: 'catalog', title: 'Plugin Catalog', help: 'Open the Plugin Catalog', testID: 'open-plugin-catalog' }]]}
-        select={() => void window.playhouse.openCatalog()} />
-    </DropdownMenu.Root>
+    <button type="button" class="command" data-testid="plugins-menu" onclick={() => void window.playhouse.openPluginsMenu()}>Plugins</button>
     <button type="button" class="command settings" data-testid="open-workspace-settings" aria-label="Settings"
       title={hint('Open Settings', AppShortcut.settings)} onclick={openSettings}>
       <PHIcon name="gearshape" size={12} />Settings

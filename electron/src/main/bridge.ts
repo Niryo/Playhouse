@@ -20,6 +20,7 @@ import type { GeneralSettings, SettingsOperation, SystemPrompt } from '../api'
 import { generalSettings, settingsRequest, systemPrompts } from './settings'
 import { tokenCounter, usageOperations } from './usage'
 import { agentsOperations } from './agents'
+import { pluginOperations } from './plugins'
 
 import type { profile } from '../../profile.mjs'
 import { panels } from './panels'
@@ -390,7 +391,8 @@ export function conversationRequest(operation: ConversationOperation): [string, 
       return ['slash.run', {
         taskID, command: name, draft: messageText(value.draft, 'draft'),
         ...(value.item === undefined ? {} : { item: itemID(value.item, 'item') }),
-        ...(value.button === undefined ? {} : { button: itemID(value.button, 'button') })
+        ...(value.button === undefined ? {} : { button: itemID(value.button, 'button') }),
+        interactive: true
       }, 60_000]
     }
     default: throw Error('Invalid operation')
@@ -558,13 +560,22 @@ export function slashMenu(value: unknown): SlashMenu {
   const list = record.list && typeof record.list === 'object' ? record.list : undefined
   return {
     commands: (Array.isArray(record.commands) ? record.commands : []).map(slashEntry).filter((entry): entry is SlashEntry => entry !== undefined),
-    command: slashEntry(record.command), filter: string(record.filter) ?? '',
+    // The listed command comes by name (SlashCommandMenu.command); an entry is accepted too.
+    command: typeof record.command === 'string' && record.command
+      ? { name: record.command, title: record.command, detail: '', list: true, enabled: true }
+      : slashEntry(record.command),
+    filter: string(record.filter) ?? '',
     list: list ? {
-      title: string(list.title) ?? '', empty: string(list.empty), pending: string(list.pending),
+      title: string(list.title) ?? '', empty: string(list.empty), noMatch: string(list.noMatch), pending: string(list.pending),
       items: (Array.isArray(list.items) ? list.items : []).filter((item: any) => typeof item?.id === 'string')
         .map((item: any) => ({
           id: item.id, title: string(item.title) ?? item.id, detail: string(item.detail) ?? string(item.subtitle), disabled: item.disabled === true,
-          icon: string(item.icon), help: string(item.help)
+          icon: string(item.icon), help: string(item.help),
+          buttons: (Array.isArray(item.buttons) ? item.buttons : []).filter((button: any) => typeof button?.id === 'string' && typeof button?.label === 'string')
+            .map((button: any) => ({
+              id: button.id, label: button.label, help: string(button.help), icon: string(button.icon), text: string(button.text), style: string(button.style),
+              disabled: button.disabled === true, destructive: button.destructive === true
+            }))
         }))
     } : undefined
   }
@@ -923,7 +934,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     ...(process.platform === 'linux' ? ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR'] : [])]
   const environment = Object.fromEntries(Object.entries(variables).filter((entry): entry is [string, string] =>
     typeof entry[1] === 'string' && (sessionNames.includes(entry[0]) || ('defaultsSuite' in fields && entry[0].startsWith('PLAYHOUSE_E2E_')))))
-  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string): Promise<unknown> {
+  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       // The window is a GUI runtime, as DaemonClient's requests say: the daemon then follows the
@@ -954,6 +965,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
             buffer = buffer.subarray(size + 4)
             if (value.version !== 1) throw Error('Unsupported bridge version')
             if (kind === 'event' && value.requestID === id && typeof value.type === 'string') {
+              if (ask && value.type === 'slash_confirm' && typeof value.payload?.questionID === 'string') {
+                const { questionID, question } = value.payload
+                void ask(questionID, question).then(answer => request('plugin.surface.confirm', undefined, { questionID, answer }))
+                  .catch(error => client.destroy(error))
+              }
               changed?.()
               continue
             }
@@ -981,6 +997,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     failed?: (error: BridgeError) => void, actionID?: string) {
     let client: ReturnType<typeof createConnection> | undefined
     let stopped = false
+    let connected = false
     const done = new Promise<unknown>(resolve => {
       const id = randomUUID()
       const payload = Buffer.from(JSON.stringify({ version: 1, id, command, ...(actionID ? { actionID } : {}), arguments: { ...args, ...fixture }, environment, ...fields }))
@@ -990,7 +1007,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       let buffer = Buffer.alloc(0)
       client.on('error', () => resolve(null))
       client.on('close', () => resolve(null))
-      client.on('connect', () => client!.write(Buffer.concat([header, payload])))
+      client.on('connect', () => { connected = true; client!.write(Buffer.concat([header, payload])) })
       client.on('data', chunk => {
         try {
           buffer = Buffer.concat([buffer, chunk])
@@ -1017,7 +1034,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
       })
     })
-    return { done, stop: () => { stopped = true; client?.destroy() } }
+    /** `connected()`: the request reached the daemon (a refused connection never did). */
+    return { done, stop: () => { stopped = true; client?.destroy() }, connected: () => connected }
   }
 
   async function list(args: Record<string, unknown>): Promise<Task[]> {
@@ -1040,6 +1058,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
   const usage = usageOperations(request, stream, async () => { await startup }, sessionHomes, outcome)
   // The board sidebar's Agents info section: plan usage and accounts (agents.ts).
   const agents = agentsOperations(request, stream, async () => { await startup }, outcome)
+  // Installed plugins: the registry, the Plugins menu's commands and the live surfaces (plugins.ts).
+  const plugins = pluginOperations(request, stream, async () => { await startup }, outcome)
 
   return {
     /** The conversation panels' operations (artifacts, comments, side chats, chat pages and bubbles). */
@@ -1057,6 +1077,22 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     }),
     ...usage,
     ...agents,
+    ...plugins,
+    /** The Skills, Rules & MCP page's commands, which skills.ts checks before they get here. */
+    skills: {
+      call: async (command: string, args: Record<string, unknown>, timeout = 30_000) => {
+        await startup
+        return request(command, undefined, args, timeout)
+      },
+      stream: async (command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void) => {
+        await startup
+        let error: BridgeError | undefined
+        const result = await stream(command, args, event, failure => { error = failure }).done
+        if (error) throw error
+        if (result === null) throw Error('The daemon stopped answering.')
+        return result
+      }
+    },
     /** The board's columns: every task but the Done ones, which the archive pages. */
     tasks: () => list({ active: true }),
     async doneTasks(offset: number, limit: number): Promise<Task[]> {
@@ -1397,7 +1433,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (!result || typeof result !== 'object' || !Array.isArray(result.atoms) || !result.tree) throw Error('Invalid catalog render')
       return {
         atoms: result.atoms, containerAtoms: result.containerAtoms ?? [], tree: result.tree,
-        errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? []
+        errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? [],
+        atomSchema: result.atomSchema ?? {}, commonProps: result.commonProps ?? []
       }
     },
     /**
@@ -1489,7 +1526,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       }
     },
     /** A composer operation (steer, queue, stop, model, effort, provider, goal, draft …), as the CLI runs it. */
-    conversation(operation: ConversationOperation): Promise<Outcome<unknown>> {
+    conversation(operation: ConversationOperation, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<Outcome<unknown>> {
       const [command, args, timeout] = conversationRequest(operation)
       return outcome(async () => {
         await startup
@@ -1500,7 +1537,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
         // A request with no time limit (a Claude goal's turn) streams events until it ends.
         return conversationResult(operation.op, await request(command, timeout === 0 ? () => {} : undefined, args, timeout || 15_000,
-          actionOf((operation as { actionID?: unknown }).actionID)))
+          actionOf((operation as { actionID?: unknown }).actionID), ask))
       })
     },
     /**
@@ -1520,9 +1557,18 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
         if (stopped) return { ok: false, message: 'Stopped' }
         let failure: { message: string; code?: string } | undefined
-        watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
-          actionOf((turn as { actionID?: unknown }).actionID))
-        const result = await watch.done as Record<string, unknown> | null
+        let result: Record<string, unknown> | null
+        // DaemonClient starts the daemon a request needs: a send made while the daemon restarts
+        // (the store watch starts the next one) never reached it, so it waits for that daemon.
+        const restartDeadline = Date.now() + 20_000
+        for (;;) {
+          watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
+            actionOf((turn as { actionID?: unknown }).actionID))
+          result = await watch.done as Record<string, unknown> | null
+          if (result !== null || failure || watch.connected() || stopped || Date.now() > restartDeadline) break
+          await delay(300)
+          try { await startup } catch {}
+        }
         if (failure) return { ok: false, message: failure.message, code: failure.code }
         if (result === null) {
           // RemoteConversationManager.send: the agent outlives its daemon, so the fresh daemon

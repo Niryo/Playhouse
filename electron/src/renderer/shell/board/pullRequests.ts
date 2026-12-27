@@ -228,11 +228,12 @@ export const hasPluginRow = (task: Task) => task.worktrees.length > 0 || task.li
  * TaskItemPluginRow: the mode pill and the pull request controls, right-aligned on a row of their
  * own, or (`inline`, a Backlog card that can start) laid on the time row before the Send arrow.
  */
-export function pluginRow(b: TreeBuilder, task: Task, inline: boolean, pill: PluginNode, controls: PluginNode): PluginNode {
+export function pluginRow(b: TreeBuilder, task: Task, inline: boolean, pill: PluginNode, controls: PluginNode, installed = false): PluginNode {
   // SwiftUI's Spacer stretches the native row to the card's width; this one says so, keeping the
   // controls at the trailing edge.
   return b.keyed(`task-card-plugins-${task.id}`, 'Stack', { axis: 'h', spacing: 8, minHeight: inline ? undefined : 30, fillWidth: inline ? undefined : true, frameAlign: inline ? undefined : 'trailing', testID: `task-card-plugins-${task.id}`, group: false }, [
     ...(inline ? [] : [b.node('Spacer', { minLength: 8 })]),
-    b.keyed(`task-card-plugin-controls-${task.id}`, 'Stack', { axis: 'h', spacing: 5 }, [pill, controls])
+    // The installed plugins' entry buttons and inline surfaces follow the built-ins (PluginSlot, PluginInlineSlot).
+    b.keyed(`task-card-plugin-controls-${task.id}`, 'Stack', { axis: 'h', spacing: 5 }, [pill, controls, ...(installed ? [b.slot('plugins', true)] : [])])
   ])
 }

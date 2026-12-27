@@ -13,7 +13,7 @@
   import AtomChildren from './AtomChildren.svelte'
   import AtomOutline from './AtomOutline.svelte'
   import ScrollKnob from './containers/ScrollKnob.svelte'
-  import { accessibility, css, frameStyle, getDispatch, parentAxis, setParentAxis } from './common'
+  import { accessibility, css, flexibility, frameStyle, getDispatch, parentAxis, setParentAxis } from './common'
   import { duration } from '../design/motion'
   import type { PluginNode } from './types'
 
@@ -26,6 +26,13 @@
   setParentAxis(direction === 'h' ? 'h' : 'v')
 
   const spacing = $derived(typeof prop.spacing === 'number' ? prop.spacing : 8)
+  /**
+   * A vertical scroller proposes its width to its rows, as SwiftUI's ScrollView does: a row
+   * flexible across it (one holding a fillWidth button, say) takes the whole width.
+   */
+  const rows = $derived(direction === 'h' ? node.children : node.children?.map(child =>
+    typeof child === 'object' && child && child.type !== '#text' && child.props?.fillWidth !== true && flexibility(child, 'v').width
+      ? { ...child, props: { ...child.props, fillWidth: true } } : child))
   const inset = $derived(typeof prop.inset === 'number' ? prop.inset : 0)
 
   let viewport = $state<HTMLDivElement>()
@@ -35,12 +42,19 @@
   let scrolling = $state(false)
   let scrollTimer: ReturnType<typeof setTimeout> | undefined
 
-  /** The frame: greedy like SwiftUI's ScrollView, so it takes its maxHeight and the width it is offered. */
+  /**
+   * The frame: the width it is offered, and with `maxHeight` its content's height up to that cap,
+   * as SwiftUI's ScrollView framed with a maxHeight takes inside a page or popover that proposes
+   * no height (the Plugin Catalog's Scroll page shrinks to its four rows).
+   */
   const frame = $derived.by(() => {
     const out = [frameStyle({ ...prop, maxHeight: undefined }, { axis })]
     const max = typeof prop.maxHeight === 'number' ? prop.maxHeight : undefined
-    if (max != null && typeof prop.height !== 'number') out.push(`height:${max}px;max-height:${max}px;min-height:0;flex-shrink:1`)
+    if (max != null && typeof prop.height !== 'number') out.push(`max-height:${max}px;min-height:0;flex-shrink:1`)
     if (prop.width == null && prop.maxWidth == null) out.push(axis === 'h' ? 'flex:1 1 0;min-width:0' : 'align-self:stretch')
+    // A vertical scroller is greedy along a column, as SwiftUI's ScrollView is: in a stack framed
+    // taller than its content (a SidePanel's content) it takes the height left; unbounded, it still hugs.
+    if (axis === 'v' && direction !== 'h' && prop.height == null && max == null && prop.fillHeight !== true) out.push('flex-grow:1')
     return css(...out)
   })
 
@@ -95,7 +109,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="viewport" tabindex="0" class:h={direction === 'h'} class:both={direction === 'both'} bind:this={viewport} onscroll={scrolled}>
     <div class="column" class:row={direction === 'h'} bind:this={column} style={css(`gap:${spacing}px`, inset > 0 && `padding:${inset}px`)}>
-      <AtomChildren nodes={node.children} />
+      <AtomChildren nodes={rows} />
     </div>
     <div class="end" bind:this={end} aria-hidden="true"></div>
   </div>

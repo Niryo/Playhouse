@@ -10,7 +10,7 @@
   import { cubicInOut } from 'svelte/easing'
   import AtomNode from './AtomNode.svelte'
   import AtomOutline from './AtomOutline.svelte'
-  import { frameStyle, parentAxis, setParentAxis } from './common'
+  import { flexibility, frameStyle, parentAxis, setParentAxis } from './common'
   import { duration } from '../design/motion'
   import { atomChildren, type PluginNode } from './types'
 
@@ -21,7 +21,15 @@
 
   const children = $derived(atomChildren(node))
   const base = $derived(children[0])
-  const content = $derived(children.slice(1))
+  /**
+   * The panel proposes its size to its content, as SwiftUI does: a child flexible across it (a
+   * fill, a Spacer, a field) takes the whole width, and one flexible along it (a Scroll) the height left.
+   */
+  const content = $derived(children.slice(1).map(child => {
+    const flex = flexibility(child, 'v')
+    const fillWidth = flex.width && child.props?.fillWidth !== true, fillHeight = flex.height && child.props?.fillHeight !== true
+    return fillWidth || fillHeight ? { ...child, props: { ...child.props, ...(fillWidth ? { fillWidth: true } : {}), ...(fillHeight ? { fillHeight: true } : {}) } } : child
+  }))
   const presented = $derived(prop.isPresented === true)
   const leading = $derived(prop.edge === 'leading')
   const width = $derived(typeof prop.width === 'number' ? prop.width : 340)

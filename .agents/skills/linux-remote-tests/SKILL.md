@@ -21,6 +21,8 @@ Use `scripts/test-linux-remote.sh` from the task worktree. It streams that workt
 | Screen parity on the real home seat (explicit real-desktop check) | `desktop-screens OUTPUT` |
 | Native hardware-rendered benchmark | `desktop-perf OUTPUT --sizes small` or `desktop-perf OUTPUT --sizes large` |
 
+When the same step also needs macOS runs (Tart or `scripts/test-e2e.sh`), start the Linux run and the macOS run at the same time, each in the background, as `AGENTS.md` requires. They run on different machines, so never run one platform after the other.
+
 Repeat `--case ID` for multiple focused cases. Use case IDs from `Playhouse/BridgeTests/BridgeTestContracts.json`. The full GTK suite uses `ui OUTPUT --all` and requires an explicit request. Use `clean` to reap the remote container after an interrupted job. Keep warm caches and shared locks intact.
 
 ## Unattended execution

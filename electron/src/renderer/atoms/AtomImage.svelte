@@ -3,9 +3,8 @@
   the picture's own aspect ratio filling in a missing side), filling and cropping its frame
   (contentMode fill, the default) or shown whole (fit), clipped to a circle or rounded by
   `cornerRadius`. While it loads, and when it fails, a faint square shows the `placeholder` SF
-  Symbol at half its size. The renderer's content security policy admits only data: pictures
-  (img-src 'self' data:), so an http(s) or file URL shows its placeholder as a failed load.
-  Decorative unless it has a label.
+  Symbol at half its size. Electron main loads an http(s) or file URL (content/images.ts), as the
+  renderer's content security policy admits only data: pictures. Decorative unless it has a label.
 -->
 <script lang="ts">
   import AtomOutline from './AtomOutline.svelte'

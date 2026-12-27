@@ -15,6 +15,10 @@
   import TitleBar from './shell/TitleBar.svelte'
   import UpdateStatusBar from './shell/updates/UpdateStatusBar.svelte'
   import TokenStatsHost from './shell/usage/TokenStatsHost.svelte'
+  import PluginAlertHost from './plugins/PluginAlertHost.svelte'
+  import PluginEditorHost from './plugins/authoring/PluginEditorHost.svelte'
+  import PluginModeBanner from './plugins/PluginModeBanner.svelte'
+  import { pluginRegistry } from './plugins/registry.svelte'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -97,6 +101,8 @@
 
 <div class="window">
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
+  <!-- Add Plugin mode's bar spans the window above the board, an open task or a plugin editor. -->
+  {#if pluginRegistry.addMode}<PluginModeBanner />{/if}
   {#if linux}<UpdateStatusBar />{/if}
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
@@ -111,8 +117,10 @@
         </div>
       {/key}
     {/if}
+    <PluginEditorHost {nav} />
     {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
     <TokenStatsHost />
+    <PluginAlertHost />
   </div>
 </div>
 

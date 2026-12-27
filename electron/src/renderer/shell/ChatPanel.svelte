@@ -8,7 +8,7 @@
   import type { Navigation } from './navigation.svelte'
   import StandaloneChat from './chat/StandaloneChat.svelte'
 
-  let { nav }: { nav: Navigation } = $props()
+  let { nav, embedded = false }: { nav: Navigation; embedded?: boolean } = $props()
   let chatID = $state<string | undefined>()
   onMount(() => {
     let closed = false
@@ -18,9 +18,9 @@
 </script>
 
 {#if chatID}
-  <StandaloneChat {nav} {chatID} />
+  <StandaloneChat {embedded} {nav} {chatID} />
 {:else}
-  <section class="chat" data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
+  <section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
     <div class="empty" data-testid="empty-conversation">
       <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
       <span>Chat</span>
@@ -33,6 +33,7 @@
     position: absolute; top: 0; bottom: 0; left: 217px; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column;
     background: var(--ph-color-window); box-shadow: 1px 0 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
   }
+  .chat.embedded { left: 0; max-width: 100%; }
   .empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
     color: var(--ph-color-secondary); font-size: 13px; }
 </style>
