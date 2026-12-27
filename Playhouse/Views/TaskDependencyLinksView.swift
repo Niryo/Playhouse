@@ -47,7 +47,7 @@ package struct TaskDependencyLinks: PHView {
                 common: AtomCommon(testID: "task-header-dependencies"),
                 action: { showsPopover.toggle() }
             ) {
-                AtomText(props: TextProps(text: "Dependencies", size: 11))
+                AtomText(props: TextProps(text: "Dependencies (\(task.dependencyIDs.count))", size: 11))
             }
         } content: {
             let links = TaskDependencyLinkModel.links(of: task, in: modelContext)
