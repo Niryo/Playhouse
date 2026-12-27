@@ -47,6 +47,7 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
   for (const path of [childMarker, ready, `${executable}.interrupt-received`, release, `${executable}.stop-ack-only`]) rmSync(path, { force: true })
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
 
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))

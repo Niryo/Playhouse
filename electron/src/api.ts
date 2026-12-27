@@ -462,6 +462,21 @@ export type PluginSurfaceOperation =
   | { op: 'emit'; name: 'app.focus' | 'app.launched' | 'task.pullRequestMerged'; payload?: Record<string, unknown> }
   | { op: 'answer'; callID: number; ok: true; result?: unknown }
   | { op: 'answer'; callID: number; ok: false; error: { code: string; message: string } }
+/** A release the update feed offers (UpdateRelease): its version, notes and publication day. */
+export type UpdateRelease = { version: string; notes: string; publishedDay?: string }
+/** What the last install did (UpdateInstallRecord), kept until its notice is dismissed. */
+export type UpdateInstall = { status: 'installed' | 'failed' | 'rolled-back' | string; fromVersion: string; toVersion: string; message?: string; notes?: string }
+/** The daemon's update status (update.status): the channel, phase and what is offered or downloading. */
+export type UpdateStatus = {
+  channel: string; currentVersion: string
+  phase: 'development' | 'misplaced' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'waiting' | 'installing' | 'failed' | string
+  lastCheckedAt?: string; available?: UpdateRelease; progress?: number
+  activeTurns?: number; unsentDrafts?: number; error?: string
+}
+/** The app's update state, which main's controller sends every window (UpdateController). */
+export type UpdateState = { status?: UpdateStatus; notice?: UpdateInstall; working: boolean; lastError?: string; release: boolean }
+/** What a window can ask the update controller to do. */
+export type UpdateAction = 'check' | 'update' | 'restart-now' | 'cancel' | 'dismiss-notice'
 
 export interface Bridge {
   /** process.platform of the window's machine. */
@@ -559,7 +574,7 @@ export interface Bridge {
   /** The daemon's turn state now and whenever it changes. */
   onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
-  windowInfo(): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
+  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */
@@ -701,6 +716,12 @@ export interface Bridge {
   onPluginSurface(callback: (token: string, frame: PluginSurfaceFrame) => void): () => void
   /** Plugins menu commands for the board window: Add Plugin mode's placeholders, an editor to open. */
   onPluginCommand(callback: (command: { name: 'edit'; taskID: string } | { name: 'alert'; title: string; message: string } | { name: 'confirm-delete'; pluginID: string; title: string; message: string }) => void): () => void
+  /** The app's update state now (UpdateController). */
+  updates(): Promise<UpdateState>
+  /** Calls back with the update state each time it changes. Returns a function that stops. */
+  onUpdates(callback: (state: UpdateState) => void): () => void
+  /** Asks the update controller to check, download and install, restart now, cancel or dismiss the notice. */
+  updateAction(action: UpdateAction): Promise<void>
 }
 declare global {
   interface Window { playhouse: Bridge }

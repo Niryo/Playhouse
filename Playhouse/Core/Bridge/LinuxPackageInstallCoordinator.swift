@@ -10,8 +10,8 @@ package struct LinuxPackageInstallCoordinator: Codable {
     package var environment: [String: String]
     package var whenIdle: Bool
 
-    private var application: URL { LinuxPackageRelease.installDirectory.appendingPathComponent("playhouse") }
-    private var installer: URL { LinuxPackageRelease.installDirectory.appendingPathComponent("playhouse-package-installer") }
+    private var application: URL { LinuxPackageRelease.package.application }
+    private var installer: URL { LinuxPackageRelease.package.installer }
     private var launchRecord: URL { Self.desktopRecord(in: stateDirectory) }
 
     private static func desktopRecord(in directory: URL) -> URL {
@@ -23,12 +23,21 @@ package struct LinuxPackageInstallCoordinator: Codable {
     }
 
     package static func hasRunningDesktop(in directory: URL) -> Bool {
-        let application = LinuxPackageRelease.installDirectory.appendingPathComponent("playhouse")
+        let application = LinuxPackageRelease.package.application
         guard let data = try? Data(contentsOf: desktopRecord(in: directory)),
               let record = try? JSONDecoder().decode(RunningDesktop.self, from: data),
               record.processID > 0,
               POSIX.executablePath(pid: record.processID) == application.path else { return false }
         return POSIX.processStartMicroseconds(pid: record.processID) == record.started
+    }
+
+    /// The reopened app confirms it started: the installer named a `health-` file in the update
+    /// folder (PLAYHOUSE_UPDATE_HEALTH_MARKER), and the version written there keeps the install.
+    package static func confirmStartup(marker: String, version: String, in stateDirectory: URL) {
+        let url = URL(fileURLWithPath: marker).standardizedFileURL
+        guard url.deletingLastPathComponent().path == stateDirectory.standardizedFileURL.path,
+              url.lastPathComponent.hasPrefix("health-") else { return }
+        try? Data(version.utf8).write(to: url, options: .atomic)
     }
 
     package func schedule() throws {
@@ -98,8 +107,14 @@ package struct LinuxPackageInstallCoordinator: Codable {
         package let started: Int64
 
         package static func publish(in stateDirectory: URL) throws {
-            let processID = ProcessInfo.processInfo.processIdentifier
-            guard let started = POSIX.processStartMicroseconds(pid: processID) else {
+            try publish(processID: ProcessInfo.processInfo.processIdentifier, in: stateDirectory)
+        }
+
+        /// Records `processID` as the running desktop app. It must be the installed package's own
+        /// application, the only process the installer may quit and reopen.
+        package static func publish(processID: Int32, in stateDirectory: URL) throws {
+            guard POSIX.executablePath(pid: processID) == LinuxPackageRelease.package.application.path,
+                  let started = POSIX.processStartMicroseconds(pid: processID) else {
                 throw ReleaseVerificationError.rejected("Could not identify the running Playhouse process.")
             }
             let record = RunningDesktop(processID: processID, started: started)

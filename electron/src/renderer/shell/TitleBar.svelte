@@ -4,7 +4,7 @@
   no window-manager frame, so this bar is the whole window chrome (LinuxWindowTitleBar): the
   title, then the app's own commands, Debug (development builds), Plugins and Settings, then the
   Minimize and Close buttons; it moves the window when dragged and maximizes on a double-click.
-  A 31-point row over a one-point divider, as GTK's.
+  A 31-point row over a one-point divider, as GTK's. On macOS the bar ends with the update button.
 -->
 <script lang="ts">
   import { DropdownMenu } from 'bits-ui'
@@ -12,6 +12,7 @@
   import MenuContent from '../atoms/controls/MenuContent.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
+  import UpdatePill from './updates/UpdatePill.svelte'
 
   let { title, linux, debug, openSettings }: { title: string; linux: boolean; debug: boolean; openSettings: () => void } = $props()
 
@@ -55,6 +56,10 @@
         <PHIcon name="xmark" size={10} />
       </button>
     </span>
+  {:else}
+    <!-- The update button at the bar's trailing end (UpdateTitlebarAccessory); Linux shows its status bar instead. -->
+    <span class="spacer"></span>
+    <UpdatePill />
   {/if}
 </div>
 

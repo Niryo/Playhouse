@@ -2,9 +2,9 @@
 import Foundation
 
 extension LinuxPackageRelease {
-    package static let feedURL = URL(
-        string: "https://github.com/\(PlayhouseRelease.repository)/releases/latest/download/\(manifestAssetName)"
-    )!
+    package static var feedURL: URL {
+        URL(string: "https://github.com/\(PlayhouseRelease.repository)/releases/latest/download/\(manifestAssetName)")!
+    }
     package static let releaseAPIURL = URL(string: "https://api.github.com/repos/\(PlayhouseRelease.repository)/releases/latest")!
 
     package static func rollbackFeed(version: String) throws -> URL {

@@ -2,7 +2,7 @@
   The Settings page, as the Linux app presents Settings (atomPage over the board, sliding in from
   the trailing edge): a header with Back, which Escape presses, and the Settings title, then the
   General and System Prompts tabs of WorkspaceSettingsView (settings/model.ts builds them from
-  atoms). The window opens it from Settings… in the macOS menu bar (Command-comma) or the Linux
+  atoms). General includes the update controls. The window opens it from Settings… in the macOS menu bar (Command-comma) or the Linux
   title bar's Settings button (Control-comma).
 
   Every value is read from and written through the daemon's settings commands, the CLI's, so the
@@ -25,6 +25,8 @@
     formatNumber, generalForm, parseInteger, promptsForm, settingsTree, type NumberField, type SettingsTab
   } from './settings/model'
   import { hint, useAppShortcut } from './shortcuts'
+  import { settingsTree as updateSection } from './updates/model'
+  import { updates } from './updates/state.svelte'
 
   let { close, refresh = () => {} }: { close: () => void; refresh?: () => void } = $props()
   let back: HTMLButtonElement | undefined = $state()
@@ -66,6 +68,7 @@
     prompts = latest
   }
 
+  onMount(() => updates.follow())
   onMount(() => {
     back?.focus()
     void loadGeneral()
@@ -172,7 +175,7 @@
         commitField: id => void commitField(id),
         chooseFolder: () => void chooseFolder(),
         clearFolder: () => void change({ op: 'clear-parent' }, "Couldn't choose folder")
-      })
+      }, updateSection(b, updates.state, action => updates.run(action)))
     } else {
       form = promptsForm(b, prompts, {
         draft: prompt => promptDrafts[prompt.id] ?? prompt.text,
@@ -199,7 +202,9 @@
     </button>
     <h1>Settings</h1>
   </header>
-  <div class="body">{#if built}<AtomNode node={built.tree} />{/if}</div>
+  <div class="body">
+    {#if built}<AtomNode node={built.tree} />{/if}
+  </div>
   {#if alert}<Alert {alert} close={() => { alert = undefined }} />{/if}
 </section>
 

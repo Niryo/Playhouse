@@ -13,6 +13,7 @@
   import SettingsPage from './shell/SettingsPage.svelte'
   import TaskView from './shell/TaskView.svelte'
   import TitleBar from './shell/TitleBar.svelte'
+  import UpdateStatusBar from './shell/updates/UpdateStatusBar.svelte'
   import TokenStatsHost from './shell/usage/TokenStatsHost.svelte'
   import PluginAlertHost from './plugins/PluginAlertHost.svelte'
   import PluginEditorHost from './plugins/authoring/PluginEditorHost.svelte'
@@ -51,9 +52,12 @@
   const linux = currentPlatform() === 'linux'
   let title = $state('')
   let debug = $state(false)
+  // Acknowledge an upgrade only after the deferred board has rendered.
+  $effect(() => {
+    if (sidebarReady) void window.playhouse.windowInfo(true).then(info => { title = info.title; debug = info.debug })
+  })
   onMount(() => {
     client.mount()
-    void window.playhouse.windowInfo().then(info => { title = info.title; debug = info.debug })
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
     const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
     return () => { unsubscribe(); commands(); client.unmount() }
@@ -99,6 +103,7 @@
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
   <!-- Add Plugin mode's bar spans the window above the board, an open task or a plugin editor. -->
   {#if pluginRegistry.addMode}<PluginModeBanner />{/if}
+  {#if linux}<UpdateStatusBar />{/if}
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
       {#if sidebarReady}

@@ -19,7 +19,21 @@ package enum PlayhouseRelease {
     package static let manifestAssetName = "playhouse-release.json"
     /// GitHub serves the latest release's assets from its download CDN, which has
     /// no API rate limit, so many installs behind one address can all check.
-    package static let feedURL = URL(string: "https://github.com/\(repository)/releases/latest/download/\(manifestAssetName)")!
+    package static let feedURL = feedURL(asset: manifestAssetName)
+    /// Info.plist key naming the manifest asset a build updates from. The Electron app
+    /// (electron/electron-builder.cjs) names its own, so it and the native app each
+    /// follow their own releases and never offer each other's archives. A build
+    /// without it, or with a name that isn't a JSON file name, reads `manifestAssetName`.
+    package static let feedAssetKey = "PlayhouseReleaseFeedAsset"
+
+    package static func manifestAssetName(of info: [String: Any]) -> String {
+        let name = info[feedAssetKey] as? String ?? ""
+        return name.range(of: #"^[A-Za-z0-9._-]{1,100}\.json$"#, options: .regularExpression) == nil ? manifestAssetName : name
+    }
+
+    package static func feedURL(asset: String) -> URL {
+        URL(string: "https://github.com/\(repository)/releases/latest/download/\(asset)")!
+    }
     /// Used only when the feed above fails: the REST API names the same asset.
     package static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(repository)/releases/latest")!
     /// Posted by the installer with the target bundle's `realPath` as its object;
