@@ -1,13 +1,15 @@
 import AxeBuilder from '@axe-core/playwright'
-import type { ElectronApplication, Page } from '@playwright/test'
-import { expect } from './playhouse'
+import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, type Playhouse } from './playhouse'
 
 /**
  * The Linux title bar's path to each menu bar command: Linux has no menu bar, so a person opens
  * the title bar's menu and picks the item there (or presses Settings).
  */
 const titleBarPaths: Record<string, string[]> = {
-  'plugin-catalog': ['plugins-menu', 'open-plugin-catalog'],
   'highlight-native-atoms': ['debug-menu', 'debug-highlight-native-atoms'],
   settings: ['open-workspace-settings']
 }
@@ -17,7 +19,7 @@ const titleBarPaths: Record<string, string[]> = {
  * from the board window's title bar on Linux.
  */
 export async function clickMenuItem(app: ElectronApplication, id: string) {
-  if (process.platform === 'linux') {
+  if (process.platform === 'linux' && id !== 'plugin-catalog') {
     const board = app.windows().find(window => !window.url().endsWith('#catalog'))
     if (!board || !titleBarPaths[id]) throw Error(`No title bar path to ${id}`)
     for (const testID of titleBarPaths[id]) await board.getByTestId(testID).click()
@@ -56,6 +58,24 @@ export async function selectAtom(catalog: Page, atom: string) {
   await expect(catalog.getByTestId('plugin-last-commit')).toBeVisible({ timeout: 10_000 })
 }
 
+/** Selects a composite example's page (plugin-catalog-<id>) and waits until its JavaScript side has rendered. */
+export async function selectExample(catalog: Page, id: string) {
+  await catalog.getByTestId(`plugin-catalog-${id}`).click()
+  await expect(catalog.getByTestId(`plugin-catalog-js-${id}`)).toBeVisible({ timeout: 10_000 })
+  await expect(catalog.getByTestId(`plugin-catalog-js-${id}`).getByTestId('plugin-last-commit')).toBeVisible({ timeout: 10_000 })
+}
+
+/** A catalog page's commit readout ("Commit 2: text → node 7"), within `scope`. */
+export const lastCommit = (scope: Page | Locator) => scope.getByTestId('plugin-last-commit').first()
+
+/** Scrolls the catalog's detail until `target` is wholly inside it (the native showInCatalog). */
+export async function showInCatalog(catalog: Page, target: Locator) {
+  await target.scrollIntoViewIfNeeded()
+  const detail = (await catalog.getByTestId('plugin-catalog-scroll').boundingBox())!
+  const box = (await target.boundingBox())!
+  expect(box.y >= detail.y - 1 && box.y + box.height <= detail.y + detail.height + 1, 'The example is inside the catalog\'s visible area.').toBe(true)
+}
+
 /** The debug highlight's outlines, optionally only those naming one atom type. */
 export function outlines(page: Page, atom?: string) {
   const all = page.locator('[data-testid="atom-highlight-container"], [data-testid="atom-highlight-leaf"]')
@@ -72,4 +92,33 @@ export async function accessibilityViolations(page: Page, selector: string) {
   return results.violations
     .filter(violation => violation.impact === 'serious' || violation.impact === 'critical')
     .map(violation => `${violation.id}: ${violation.nodes.map(node => node.target.join(' ')).join(', ')}`)
+}
+
+/** Whether an element carries the selected trait: a selected Button, a chosen option, radio or segment. */
+export async function isSelected(locator: Locator): Promise<boolean> {
+  return locator.evaluate(element => element.getAttribute('aria-pressed') === 'true' || element.getAttribute('aria-checked') === 'true' ||
+    element.getAttribute('aria-selected') === 'true' || element.getAttribute('data-state') === 'checked' || element.getAttribute('data-state') === 'on')
+}
+
+export type PluginRender = { errors: string[]; tree: any; commits: { step: string; number: number; ops: string[]; touchedNodes: number[] }[]; [key: string]: any }
+
+/**
+ * `plugin render --file` of a plugin source, as the native cases write one to the data directory
+ * and run it. A failing render still reports its result, with exit status 1.
+ */
+export function renderPluginSource(playhouse: Playhouse, source: string, failing = false, extra: string[] = []): PluginRender {
+  const file = join(playhouse.root, `plugin-surface-${Math.random().toString(36).slice(2, 10)}.js`)
+  writeFileSync(file, source)
+  if (!failing) return playhouse.cli<PluginRender>('plugin', 'render', '--file', file, ...extra)
+  const result = spawnSync(join(playhouse.bin, 'playhouse-cli'), ['plugin', 'render', '--file', file, ...extra], { env: playhouse.env, encoding: 'utf8' })
+  expect(result.status, `${source} exits 1: ${result.stdout}`).toBe(1)
+  return JSON.parse(result.stdout.trim().split('\n').pop() ?? '{}').result as PluginRender
+}
+
+/** Every `[source, message]` renders with errors, one of which contains its message. */
+export function expectRenderErrors(playhouse: Playhouse, cases: [string, string][]) {
+  for (const [source, message] of cases) {
+    const failed = renderPluginSource(playhouse, source, true)
+    expect(failed.errors.some(error => error.includes(message)), `${source} reports ${message}: ${JSON.stringify(failed.errors)}`).toBe(true)
+  }
 }

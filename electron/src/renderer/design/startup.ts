@@ -7,7 +7,7 @@ import { applyPlatform, applyTheme } from './theme'
 import { configureIcons } from './icons'
 import { setTypographyPlatform } from './typography'
 import { installSelection, selectAll } from './selection'
-import { atomState } from '../atoms/state.svelte'
+import { atomState, setContainers } from '../atoms/state.svelte'
 
 export function startDesign() {
   const bridge = window.playhouse
@@ -15,8 +15,15 @@ export function startDesign() {
   setTypographyPlatform(platform)
   configureIcons(platform, platform === 'darwin' ? name => bridge.symbol(name) : undefined)
   applyTheme('system')
+  let containersRequested = false
   const highlight = (enabled: boolean) => {
     atomState.highlight = enabled
+    // The outlines tell containers from leaves by the daemon's container atoms, which only the
+    // catalog's render reports: a window without the catalog asks for them once, when first needed.
+    if (enabled && !containersRequested && atomState.containers.size === 0) {
+      containersRequested = true
+      void bridge.renderCatalog('Stack', []).then(result => setContainers(result.containerAtoms), () => { containersRequested = false })
+    }
     if (enabled) document.documentElement.dataset.highlightAtoms = ''
     else delete document.documentElement.dataset.highlightAtoms
   }

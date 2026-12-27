@@ -10,6 +10,7 @@
  * (including the ones this composer sends); a send shows its prompt at once as a local message
  * and the send's own stream only reports when the turn starts, its questions and how it ended.
  */
+import { SvelteSet } from 'svelte/reactivity'
 import type {
   ConversationMode, ConversationOperation, Effort, Goal, MentionCatalog, MentionItem, ModelOption, Outcome, PromptSuggestion,
   Provider, ProviderCapabilities, ProviderInstall, QueuedMessage, SlashMenu, SlashOutcome, Task, TurnResult, UserInputRequest
@@ -136,6 +137,8 @@ export class ComposerState {
   focusRequest = $state(0)
   edit = $state<EditorEdit | undefined>()
   caret = $state<number | undefined>()
+  /** The editor's selection (its start and length in UTF-16 units, as NSRange counts them). */
+  selection = $state({ location: 0, length: 0 })
   focused = $state(false)
 
   mentions = $state.raw<MentionCatalog | undefined>()
@@ -145,7 +148,7 @@ export class ComposerState {
   slashSelection = $state(0)
   private slashRead = 0
   private dismissedSlash: number | undefined
-  private listCommands = new Set<string>()
+  private listCommands = new SvelteSet<string>()
   private sendPressedAt = 0
   private sendsInFlight = 0
   /** Stops the reader asked for, so a send can tell that it ended by the reader's interrupt. */
@@ -330,6 +333,9 @@ export class ComposerState {
 
   /** The reader edited the text: a save follows once they pause (scheduleDraftAutosave). */
   typed(text: string, readOnly: boolean) {
+    // Escape dismisses the current token. Deleting its slash frees that
+    // position for a new command, even at the start of an empty draft.
+    if (this.dismissedSlash !== undefined && text[this.dismissedSlash] !== '/') this.dismissedSlash = undefined
     this.draft = text
     clearTimeout(this.autosave)
     this.autosave = undefined
@@ -1102,7 +1108,18 @@ export class ComposerState {
       void call<MentionCatalog>({ op: 'mentions', taskID: this.taskID }).then(result => { if (result.ok) this.mentions = result.value })
     } else if (mention?.query !== undefined) this.mentionSelection = Math.min(this.mentionSelection, Math.max(0, this.mentionItems.length - 1))
     const slash = this.slashMatch
-    if (!slash) { this.slash = undefined; return }
+    if (!slash) {
+      this.slash = undefined
+      // A first edit can contain both the command and its filter before the
+      // catalog has answered (fast typing or paste). Ask about the full query,
+      // but only show a list after the daemon recognizes the command.
+      const candidate = this.focused && slashQuery(this.draft, offset, () => true)
+      if (candidate && candidate.from !== this.dismissedSlash) {
+        this.slashSelection = 0
+        void this.readSlash(candidate.query)
+      } else this.slashRead++
+      return
+    }
     if (slash.query === slashBefore && this.slash) return
     this.slashSelection = 0
     void this.readSlash(slash.query)
@@ -1113,7 +1130,15 @@ export class ComposerState {
     const result = await call<SlashMenu>({ op: 'slash.list', taskID: this.taskID, query, draft: this.draft })
     if (read !== this.slashRead || !result.ok) return
     for (const command of result.value.commands) if (command.list) this.listCommands.add(command.name)
+    if (result.value.command && result.value.list) this.listCommands.add(result.value.command.name)
+    if (this.slashMatch?.query !== query) return
     this.slash = result.value
+    // A list still checking something slower (the MCP servers' sign-ins) is asked again in full,
+    // and replaces the quick one when it answers for the same query.
+    if (!result.value.list?.pending) return
+    const complete = await call<SlashMenu>({ op: 'slash.list', taskID: this.taskID, query, draft: this.draft, complete: true })
+    if (read !== this.slashRead || !complete.ok) return
+    this.slash = complete.value
   }
 
   /**
@@ -1128,6 +1153,11 @@ export class ComposerState {
     return { ...menu, commands: menu.commands.filter(command => command.name.startsWith(name)) }
   }
 
+  /** A bare slash offers no menu when every command plugin is disabled. */
+  get emptySlashCatalog() {
+    return this.slashMatch?.query === '' && this.slash?.commands.length === 0 && !this.slash.list
+  }
+
   get slashRows(): number {
     const menu = this.slashMenu
     if (!menu || !this.slashMatch) return 0
@@ -1136,7 +1166,7 @@ export class ComposerState {
 
   /** The open menu takes the arrows, Return, Tab and Escape before the editor (ChatEditorKey). */
   key(key: EditorKey): boolean {
-    if (this.slashMatch && this.slash) {
+    if (this.slashMatch && this.slash && !this.emptySlashCatalog) {
       const count = this.slashRows
       if (key === 'dismiss') { this.dismissedSlash = this.slashMatch.from; this.slash = undefined; return true }
       if (count === 0) return false
@@ -1175,7 +1205,7 @@ export class ComposerState {
     let item: string | undefined
     if (menu.list && menu.command) {
       const row = menu.list.items[index]
-      if (!row || row.disabled) return
+      if (!row || (row.disabled && !button)) return
       command = menu.command.name
       item = row.id
     } else {
@@ -1187,7 +1217,9 @@ export class ComposerState {
     this.slash = undefined
     this.dismissedSlash = match.from
     const draft = this.draft
-    const result = await call<SlashOutcome>({ op: 'slash.run', taskID: this.taskID, command, item, button, draft })
+    const result = await window.playhouse.conversation({
+      op: 'slash.run', taskID: this.taskID, command, item, button, draft
+    }, this.confirm) as Outcome<SlashOutcome>
     this.dismissedSlash = undefined
     if (!result.ok) {
       this.replace(match.from, match.to, '')
@@ -1195,7 +1227,30 @@ export class ComposerState {
       return
     }
     this.replace(match.from, match.to, result.value.text ?? '')
-    for (const call of result.value.hostCalls) this.hostCall(call)
+    for (const call of result.value.hostCalls) if (call.name !== 'confirm') this.hostCall(call)
+  }
+
+  /** Asks the user a command's ui.confirm question (the window's plugin alert). */
+  confirm: ((question: { title: string; message: string; confirm: string; destructive: boolean }) => Promise<boolean>) | undefined
+
+  /** The draft and selection a composer placement's plugin reads (PluginComposerContext). */
+  pluginContext() {
+    const location = Math.min(Math.max(0, this.selection.location), this.draft.length)
+    const length = Math.min(Math.max(0, this.selection.length), this.draft.length - location)
+    return { draft: this.draft, selection: { location, length, text: this.draft.slice(location, location + length) } }
+  }
+
+  /** A plugin's `Playhouse.ui.composer` edit, applied to the draft and its selection (applyPluginComposerEdit). */
+  pluginEdit(edit: { kind: string; text?: string }) {
+    const { selection: { location, length } } = this.pluginContext()
+    const text = edit.text ?? ''
+    switch (edit.kind) {
+      case 'setDraft': this.edit = { id: ++this.editID, from: 0, to: this.draft.length, text }; break
+      case 'insertText': this.edit = { id: ++this.editID, from: location + length, to: location + length, text }; break
+      case 'replaceSelection': this.edit = { id: ++this.editID, from: location, to: location + length, text, select: true }; break
+      default: break
+    }
+    this.focusRequest++
   }
 
   /** Window actions a command asked for (the headless host records them). */

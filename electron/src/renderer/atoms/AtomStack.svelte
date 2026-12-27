@@ -14,6 +14,7 @@
   rounded, lightly filled group whose children are rows 10 points in from its sides, 8 above and
   below, with a hairline between them; a labelled Toggle or Segmented there puts its label at the
   row's leading edge and the control at its trailing one, as the grouped form style does.
+  With an onHover handler it raises onHover with true as the pointer enters it and false as it leaves.
 -->
 <script lang="ts">
   import AtomChildren from './AtomChildren.svelte'
@@ -21,7 +22,7 @@
   import AtomNode from './AtomNode.svelte'
   import ScrollKnob from './containers/ScrollKnob.svelte'
   import { color, paint } from './color'
-  import { accessibility, css, flexibility, frameAlignment, frameStyle, parentAxis, setParentAxis, type Axis } from './common'
+  import { accessibility, css, flexibility, frameAlignment, frameStyle, getDispatch, greedyWidth, parentAxis, setParentAxis, type Axis } from './common'
   import { fontStyle } from '../design/typography'
   import { atomChildren, type PluginNode } from './types'
 
@@ -59,7 +60,9 @@
     }
     if (axis === 'z') {
       const [justify, place] = frameAlignment(align, 'center')
-      return `display:grid;justify-items:${justify === 'flex-start' ? 'start' : justify === 'flex-end' ? 'end' : 'center'};` +
+      // One column as wide as the stack, so a layer wider than a narrow frame (a 9-point handle over a
+      // 1-point line) overflows both sides around its alignment, as SwiftUI's ZStack places it.
+      return `display:grid;grid-template-columns:minmax(0,1fr);justify-items:${justify === 'flex-start' ? 'start' : justify === 'flex-end' ? 'end' : 'unsafe center'};` +
         `align-items:${place === 'flex-start' ? 'start' : place === 'flex-end' ? 'end' : 'center'}`
     }
     const cross = align === 'leading' ? 'flex-start' : align === 'trailing' ? 'flex-end' : 'center'
@@ -101,6 +104,16 @@
   let formViewport: HTMLElement | undefined = $state()
   let formContent: HTMLElement | undefined = $state()
   let formHovering = $state(false)
+  /** A plain stack holding a width-greedy leaf (a Meter, a TextField) takes the width its parent offers. */
+  const greedy = $derived(greedyWidth(node) ? (parent === 'h' ? 'flex:1 1 0;min-width:0' : parent === 'v' ? 'align-self:stretch' : '') : '')
+  /** onHover: raised once as the pointer enters the stack (true) and once as it leaves (false), as SwiftUI's onHover. */
+  const dispatch = getDispatch()
+  let hovered = false
+  function hover(inside: boolean) {
+    if (inside === hovered || !node.events?.includes('onHover')) return
+    hovered = inside
+    dispatch(node, 'onHover', inside ? 'true' : 'false')
+  }
   const formLayout = $derived(prop.layout === 'form' || prop.layout === 'section' ? prop.layout as 'form' | 'section' : undefined)
 </script>
 
@@ -125,13 +138,15 @@
 {:else if wrapped}
   <!-- The frame is a box around the hugging stack, which it places at frameAlign. -->
   <div class="ph-atom frame" data-atom={atom} {...accessibility(prop)} {role} data-scroll-id={prop.scrollID}
+    onpointerenter={() => hover(true)} onpointerleave={() => hover(false)}
     style={css(surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: surface ? 'center' : undefined, minIncludesPadding: surface }), text, collapsed)}>
     <div class="stack" class:adaptive style={css(layout, grow)}><AtomChildren nodes={node.children} /></div>
     <AtomOutline {atom} />
   </div>
 {:else}
   <div class="ph-atom stack" class:adaptive data-atom={atom} {role} data-scroll-id={prop.scrollID} {...accessibility(prop)}
-    style={css(layout, placement, surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
+    onpointerenter={() => hover(true)} onpointerleave={() => hover(false)}
+    style={css(layout, placement, surfaceStyle, greedy, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
     <AtomChildren nodes={node.children} />
     <AtomOutline {atom} />
   </div>

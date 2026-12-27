@@ -181,6 +181,7 @@ package struct PluginRecord: Codable, Equatable, Sendable, Identifiable {
     package let height: Double?
     package let folder: String
     package let entryPath: String
+    package var sourceSignature: String? = nil
     /// Valid plugins are mounted; invalid ones are listed with their errors.
     package let valid: Bool
     package let errors: [String]
@@ -488,6 +489,24 @@ package struct PluginSchedulesContext: Sendable, Equatable {
 }
 
 package enum PluginContext {
+    /// The app events a change of the plugin's context amounts to: its task
+    /// moving to another column, and each of its saved values changing. The
+    /// window's surfaces and the daemon's live surfaces raise them alike.
+    package static func changeEvents(from old: [String: PluginValue], to new: [String: PluginValue]) -> [PluginEvent] {
+        var events: [PluginEvent] = []
+        if let task = new["task"]?.object, let id = task["id"]?.string, old["task"]?.object?["id"]?.string == id,
+           let from = old["task"]?.object?["status"]?.string, let to = task["status"]?.string, from != to {
+            events.append(.statusChanged(taskID: id, from: from, to: to))
+        }
+        let oldState = old["state"]?.object ?? [:], newState = new["state"]?.object ?? [:]
+        if let pluginID = new["plugin"]?.object?["id"]?.string {
+            for key in Set(oldState.keys).union(newState.keys).sorted() where oldState[key] != newState[key] {
+                events.append(.stateChanged(pluginID: pluginID, key: key, value: newState[key] ?? .null))
+            }
+        }
+        return events
+    }
+
     /// `Playhouse.props` for a plugin at its placement.
     package static func props(
         plugin: PluginRecord,
@@ -774,7 +793,11 @@ package struct PluginLibrary: Sendable {
             throw PluginTreeError(message: "\(folder.path) is not inside \(directory.path).")
         }
         let fm = FileManager.default
-        try fm.removeItem(at: folder)
+        // Moved aside first, so a folder that can't be removed (a read-only plugins folder) is
+        // left whole rather than emptied file by file before the removal fails.
+        let removed = directory.appendingPathComponent(".deleting-\(UUID().uuidString)", isDirectory: true)
+        try fm.moveItem(at: folder, to: removed)
+        try? fm.removeItem(at: removed)
         for auxiliary in [draftLibrary.directory.appendingPathComponent(id), directory.appendingPathComponent(".versions").appendingPathComponent(id)] {
             if fm.fileExists(atPath: auxiliary.path) { try fm.removeItem(at: auxiliary) }
         }
@@ -892,7 +915,7 @@ package enum PluginHostRules {
         case "bridge":
             // Every other bridge command is the plugin's to call; rendering plugins would recurse,
             // and the daemon alone delivers events to plugins' background halves.
-            if name == "plugin.render" { return PluginHostError(code: "invalid_argument", message: "A plugin can't render plugins.") }
+            if name == "plugin.render" || name.hasPrefix("plugin.surface.") { return PluginHostError(code: "invalid_argument", message: "A plugin can't render plugins.") }
             if name == "plugin.service" || name == "plugin.services" {
                 return PluginHostError(code: "invalid_argument", message: "A plugin can't run plugins' background halves; the daemon delivers their events.")
             }

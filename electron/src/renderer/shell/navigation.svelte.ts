@@ -36,8 +36,10 @@ export class Navigation {
   archiveShown = $state(false)
   /** The task sidebar's collapsed rail (Control-Command-S), kept from task to task. */
   taskSidebarHidden = $state(false)
-  /** The board is covered: by a task conversation or a page. */
-  readonly boardCovered = $derived(this.route.kind !== 'board' || this.page !== null)
+  /** A plugin's setup or editor shows in the board's place (plugins/authoring/editor.svelte.ts). */
+  pluginEditorShown = $state(false)
+  /** The board is covered: by a task conversation, a plugin editor or a page. */
+  readonly boardCovered = $derived(this.route.kind !== 'board' || this.page !== null || this.pluginEditorShown)
   private taskOpener: string | undefined
   private pageOpener: string | undefined
 

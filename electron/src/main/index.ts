@@ -11,6 +11,9 @@ import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
 import { Terminals } from './terminal'
 import { registerUsageHandlers } from './usage-ipc'
+import { registerSkillsHandlers } from './skills'
+import { registerPluginIPC } from './plugins-ipc'
+import { loadPictureURL } from './images'
 import { watchPaths, watchWorkspace } from './watch'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
 import type { ConversationRuntime, SymbolImage } from '../api'
@@ -499,6 +502,10 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renderCatalog(name, events)
   })
+  ipcMain.handle('load-image', (event, url) => {
+    authorize(event)
+    return loadPictureURL(url)
+  })
   ipcMain.handle('highlight', event => {
     authorize(event)
     return preferences.highlightNativeAtoms
@@ -596,9 +603,23 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.recordDiagnostic(diagnostic, actionID)
   })
-  ipcMain.handle('conversation', (event, operation) => {
+  ipcMain.handle('conversation', (event, operation, token) => {
     authorize(event)
-    return daemon.conversation(operation)
+    if (operation?.op !== 'slash.run' || typeof token !== 'string') return daemon.conversation(operation)
+    return daemon.conversation(operation, (id, question) => new Promise<boolean>(resolve => {
+      const finish = (answer: boolean) => {
+        clearTimeout(timer)
+        ipcMain.removeListener('slash-answer', receive)
+        resolve(answer)
+      }
+      const receive = (reply: Electron.IpcMainEvent, questionID: string, answer: boolean) => {
+        if (reply.sender === event.sender && id === questionID) finish(answer === true)
+      }
+      const timer = setTimeout(() => finish(false), 44_000)
+      ipcMain.on('slash-answer', receive)
+      if (event.sender.isDestroyed()) finish(false)
+      else event.sender.send('slash-confirm-' + token, id, question)
+    }))
   })
   const turns = new Map<Electron.WebContents, Map<string, () => void>>()
   ipcMain.handle('run-turn', (event, request, token) => {
@@ -661,7 +682,21 @@ if (primary) app.whenReady().then(() => {
   // and Debug menus. Linux has no menu bar: its title bar carries Debug, Plugins and Settings
   // (TitleBar.svelte), and these items keep their accelerators. Command-N is New Task, as natively,
   // so New Window has no shortcut.
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  // Rebuilt whenever the plugins list or Add Plugin mode changes (plugins-ipc.ts), as the native
+  // Plugins menu follows its registry.
+  const pluginHost = registerPluginIPC(daemon, authorize, {
+    rebuildMenu: () => buildMenu(),
+    boardWindow: () => {
+      const focused = BrowserWindow.getFocusedWindow()
+      return focused && boards.has(focused) ? focused : [...boards][0]
+    }
+  })
+  ipcMain.handle('open-plugins-menu', event => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window) Menu.buildFromTemplate(pluginHost.menu(openCatalog)).popup({ window })
+  })
+  function buildMenu() { Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
       { role: 'about' as const }, { type: 'separator' as const },
       { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: () => command('settings') },
@@ -682,15 +717,14 @@ if (primary) app.whenReady().then(() => {
       { id: 'select-all', label: 'Select All', accelerator: 'CmdOrCtrl+A',
         click: (_item, window) => { if (window instanceof BrowserWindow) window.webContents.send('select-all') } }
     ] },
-    { label: 'Plugins', submenu: [
-      { id: 'plugin-catalog', label: 'Plugin Catalog', click: openCatalog }
-    ] },
+    { label: 'Plugins', submenu: pluginHost.menu(openCatalog) },
     { label: 'Debug', submenu: [
       { id: 'highlight-native-atoms', label: 'Highlight Native Atoms', type: 'checkbox', checked: preferences.highlightNativeAtoms,
         click: item => setHighlight(item.checked) }
     ] },
     { role: 'windowMenu' }
-  ]))
+  ])) }
+  buildMenu()
   void daemon.watch(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('changed')
   })
@@ -741,6 +775,8 @@ if (primary) app.whenReady().then(() => {
   })
   // Token Stats, the raw input sheet and the cards' usage indicators (usage-ipc.ts).
   registerUsageHandlers(daemon, authorize)
+  // The Skills, Rules & MCP page's catalog commands (skills.ts).
+  registerSkillsHandlers(daemon.skills, authorize)
   // Monitor changes have their own feed (MonitorChanges), so a run or notification rereads only
   // the Monitors list, and the list is never polled.
   void daemon.watchMonitors(() => {
@@ -768,6 +804,8 @@ if (primary) app.whenReady().then(() => {
     if (focused) return
     focused = true
     void appEvent('app.focus')
+    // The windows' mounted plugin surfaces hear it too (PluginSurfaceView), as `.phOnAppActivation` raises it.
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('app-focus')
   })
   app.on('browser-window-blur', () => {
     // Moving between the app's own windows isn't coming back to the app.

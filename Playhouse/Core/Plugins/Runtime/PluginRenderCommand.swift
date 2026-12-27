@@ -201,6 +201,14 @@ package struct PluginRenderCommand: Sendable {
         return .object([
             "atoms": .array(AtomType.allCases.map { .string($0.rawValue) }),
             "containerAtoms": .array(AtomType.allCases.filter(\.isContainer).map { .string($0.rawValue) }),
+            // Each atom's own props and events and the props every atom takes, as the catalog lists them.
+            "atomSchema": .object(Dictionary(uniqueKeysWithValues: AtomType.allCases.map { atom in
+                (atom.rawValue, PluginValue.object([
+                    "props": .array(atom.propKeys.sorted().map(PluginValue.string)),
+                    "events": .array(atom.events.sorted().map(PluginValue.string))
+                ]))
+            })),
+            "commonProps": .array(AtomCommon.keys.sorted().map(PluginValue.string)),
             "commits": .array(commits),
             "tree": runtime.tree.snapshot(),
             "errors": .array(runtime.errors.map(PluginValue.string)),

@@ -1,17 +1,19 @@
 <!--
-  Plugins ▸ Plugin Catalog: every atom (plugin-catalog-atom-<Type>) in a sidebar, and the selected
-  atom's catalog page rendered by the daemon's plugin runtime and drawn with the Electron atoms,
-  as the native catalog's atom pages (AtomCatalogPage): its title (plugin-catalog-title), the page
-  on a faint surface (plugin-catalog-surface), the last render commit (plugin-last-commit) and the
-  errors the plugin reported (plugin-error). Up and Down move through the atoms.
+  Plugins ▸ Plugin Catalog (PluginCatalogView): every atom (plugin-catalog-atom-<Type>) and the
+  composite examples (plugin-catalog-task-item, …) in a sidebar, and the selected page in the
+  detail (plugin-catalog-scroll). An atom page runs its JavaScript page live in the daemon's
+  plugin runtime and lists the atom's props (AtomPage); an example page shows the composite
+  composed in JavaScript beside the Electron composite the app draws (ExamplePage). Up and Down
+  move through each list.
 -->
 <script lang="ts">
   import { QueryClient, createQuery } from '@tanstack/svelte-query'
-  import { onMount } from 'svelte'
-  import AtomChildren from '../atoms/AtomChildren.svelte'
-  import { setDispatch } from '../atoms/common'
+  import { onMount, type Component } from 'svelte'
+  import type { CatalogRender } from '../../api'
+  import { setContainers } from '../atoms/state.svelte'
   import { applyTheme } from '../design/theme'
-  import { CatalogPage } from './page.svelte'
+  import AtomPage from './AtomPage.svelte'
+  import { examples } from './examples'
 
   const client = new QueryClient()
   const settings = createQuery(() => ({
@@ -24,79 +26,93 @@
     return () => { unsubscribe(); client.unmount() }
   })
 
-  let atoms = $state<string[]>([])
-  let selected = $state('Stack')
-  let page = $state<CatalogPage>(new CatalogPage('Stack'))
-  // Every atom on the page raises its events into the selected page.
-  setDispatch((node, event, value) => page.dispatch(node, event, value))
+  // The atoms, their props and the container atoms, as the daemon's plugin runtime reports them.
+  let catalog = $state<CatalogRender | undefined>()
+  let failure = $state('')
+  onMount(() => {
+    void window.playhouse.renderCatalog('Stack', []).then(result => {
+      catalog = result
+      setContainers(result.containerAtoms)
+    }, error => { failure = String(error?.message ?? error) })
+  })
+  const atoms = $derived(catalog?.atoms ?? [])
 
-  async function select(atom: string) {
-    selected = atom
-    page = new CatalogPage(atom)
-    await page.render()
-    if (!atoms.length && page.result) atoms = page.result.atoms
+  type Selection = { kind: 'atom'; atom: string } | { kind: 'example'; id: string }
+  let selection = $state<Selection>({ kind: 'atom', atom: 'Stack' })
+  const key = $derived(selection.kind === 'atom' ? `atom:${selection.atom}` : `example:${selection.id}`)
+  const example = $derived.by(() => { const current = selection; return current.kind === 'example' ? examples.find(each => each.id === current.id) : undefined })
+  let detail: HTMLElement
+  function select(next: Selection) {
+    selection = next
+    detail?.scrollTo({ top: 0, left: 0 })
   }
-  onMount(() => { void select('Stack') })
 
-  let list: HTMLElement
-  function keydown(event: KeyboardEvent) {
-    const index = atoms.indexOf(selected)
+  /** Up, Down, Home and End move through one list, as the native sidebar's rows do. */
+  function keydown(event: KeyboardEvent, ids: string[], current: string | undefined, pick: (id: string) => void, list: HTMLElement) {
+    const index = current === undefined ? -1 : ids.indexOf(current)
     const next = event.key === 'ArrowDown' ? index + 1 : event.key === 'ArrowUp' ? index - 1 :
-      event.key === 'Home' ? 0 : event.key === 'End' ? atoms.length - 1 : -2
-    if (next === -2) return
+      event.key === 'Home' ? 0 : event.key === 'End' ? ids.length - 1 : -2
+    if (next === -2 || !ids.length) return
     event.preventDefault()
-    const atom = atoms[Math.max(0, Math.min(atoms.length - 1, next))]
-    void select(atom)
-    queueMicrotask(() => list.querySelector<HTMLElement>(`[data-testid="plugin-catalog-atom-${atom}"]`)?.focus())
+    const id = ids[Math.max(0, Math.min(ids.length - 1, next))]
+    pick(id)
+    queueMicrotask(() => list.querySelector<HTMLElement>(`[data-id="${id}"]`)?.focus())
   }
-  const commit = $derived(page.result?.commits.at(-1))
+  let atomList: HTMLElement
+  let exampleList: HTMLElement
+  const pickAtom = (atom: string) => select({ kind: 'atom', atom })
+  const pickExample = (id: string) => select({ kind: 'example', id })
+  const selectedAtom = $derived(selection.kind === 'atom' ? selection.atom : undefined)
+  const selectedExample = $derived(selection.kind === 'example' ? selection.id : undefined)
 </script>
 
 <svelte:head><title>Plugin Catalog</title></svelte:head>
 
+{#snippet row(id: string, title: string, testID: string, selected: boolean, pick: (id: string) => void)}
+  <div role="option" aria-selected={selected} tabindex={selected ? 0 : -1} data-id={id} data-testid={testID}
+    onclick={() => pick(id)}
+    onkeydown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(id) } }}>{title}</div>
+{/snippet}
+
 <div class="catalog">
-  <nav aria-label="Atoms">
-    <h1>Atoms</h1>
-    <div role="listbox" tabindex="-1" aria-label="Atoms" bind:this={list} onkeydown={keydown}>
-      {#each atoms as atom (atom)}
-        <div role="option" aria-selected={atom === selected} tabindex={atom === selected ? 0 : -1}
-          data-testid={'plugin-catalog-atom-' + atom} onclick={() => select(atom)}
-          onkeydown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); void select(atom) } }}>{atom}</div>
-      {/each}
+  <nav aria-label="Plugin Catalog">
+    <h1 id="catalog-atoms">Atoms</h1>
+    <div role="listbox" tabindex="-1" aria-labelledby="catalog-atoms" bind:this={atomList}
+      onkeydown={event => keydown(event, atoms, selectedAtom, pickAtom, atomList)}>
+      {#each atoms as atom (atom)}{@render row(atom, atom, 'plugin-catalog-atom-' + atom, atom === selectedAtom, pickAtom)}{/each}
+    </div>
+    <h1 id="catalog-examples" class="section">Examples</h1>
+    <div role="listbox" tabindex="-1" aria-labelledby="catalog-examples" bind:this={exampleList}
+      onkeydown={event => keydown(event, examples.map(each => each.id), selectedExample, pickExample, exampleList)}>
+      {#each examples as each (each.id)}{@render row(each.id, each.title, 'plugin-catalog-' + each.id, each.id === selectedExample, pickExample)}{/each}
     </div>
   </nav>
-  <main>
-    <h2 data-testid="plugin-catalog-title">{selected}</h2>
-    {#if page.failure}<p role="alert" class="error" data-testid="plugin-error">{page.failure}</p>{/if}
-    {#each page.result?.errors ?? [] as error}<p role="alert" class="error" data-testid="plugin-error">{error}</p>{/each}
-    {#if page.notice}<p role="status" class="notice">{page.notice}</p>{/if}
-    {#if page.result}
-      <section data-testid="plugin-catalog-surface" aria-label={selected + ' examples'}>
-        {#key page}<AtomChildren nodes={page.result.tree.children} />{/key}
-      </section>
-      {#if commit}
-        <p class="commit" data-testid="plugin-last-commit">Last commit #{commit.number} · {commit.ops.length} operations · {commit.touchedNodes.length} nodes</p>
+  <main bind:this={detail} data-testid="plugin-catalog-scroll">
+    {#if failure}<p role="alert" class="error" data-testid="plugin-error">{failure}</p>{/if}
+    {#key key}
+      {#if selection.kind === 'atom' && catalog}
+        <AtomPage atom={selection.atom} schema={catalog.atomSchema?.[selection.atom]} common={catalog.commonProps ?? []} />
+      {:else if example}
+        {@const Example = example.component as Component}
+        <Example />
       {/if}
-    {/if}
+    {/key}
   </main>
 </div>
 
 <style>
   /* The catalog paints its own window rather than styling body, which the board's stylesheet shares. */
   .catalog {
-    position: fixed; inset: 0; display: grid; grid-template-columns: 200px 1fr; background: var(--ph-color-window);
+    position: fixed; inset: 0; display: grid; grid-template-columns: 190px 1fr; background: var(--ph-color-window);
     color: var(--ph-color-primary); font: 13px / var(--ph-line-height) var(--ph-font-system);
   }
-  nav { border-right: 1px solid var(--ph-color-separator); overflow: auto; padding: var(--ph-space-3) var(--ph-space-2); background: var(--ph-color-panel); }
-  h1 { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); margin: 0 var(--ph-space-2) var(--ph-space-1); }
-  [role='option'] { padding: 4px var(--ph-space-2); border-radius: var(--ph-radius-control); cursor: default; user-select: none; }
-  [role='option'][aria-selected='true'] { background: var(--ph-color-accent); color: var(--ph-color-on-accent); }
-  main { overflow: auto; padding: var(--ph-space-6); display: flex; flex-direction: column; align-items: flex-start; gap: 18px; }
-  h2 { margin: 0; font-size: 17px; font-weight: 600; }
-  section {
-    align-self: stretch; padding: var(--ph-space-4); border-radius: var(--ph-radius-card); display: flex; flex-direction: column;
-    align-items: flex-start; background: color-mix(in srgb, var(--ph-color-primary) 4%, transparent);
+  nav { border-right: 1px solid var(--ph-color-separator); overflow: auto; padding: 10px; background: var(--ph-color-panel); }
+  h1 { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); margin: 4px 0 4px 8px; }
+  h1.section { margin-top: 12px; }
+  [role='option'] {
+    padding: 6px 8px; border-radius: 5px; cursor: default; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
-  .commit, .notice { margin: 0; font-size: 11px; color: var(--ph-color-secondary); }
-  .error { margin: 0; color: var(--ph-color-red); }
+  [role='option'][aria-selected='true'] { background: var(--ph-color-accent); color: var(--ph-color-on-accent); }
+  main { overflow: auto; display: flex; flex-direction: column; align-items: stretch; min-width: 0; }
+  .error { margin: 24px; color: var(--ph-color-red); }
 </style>

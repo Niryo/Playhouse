@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { acquireFocusLock } from './focusLock'
 
 /**
  * Moves the real macOS cursor into the menu bar, which no window covers. Playwright's pointer is
@@ -386,8 +387,14 @@ export async function openProfile(): Promise<Playhouse> {
     request.worktreeDirectory!)
 }
 
-export const test = base.extend<{ playhouse: Playhouse }>({
-  playhouse: async ({}, use) => {
+export const test = base.extend<{ playhouse: Playhouse; focusLock: void }>({
+  // A case annotated app-focus runs alone (support/focusLock.ts); waiting for the others has its own timeout.
+  focusLock: [async ({}, use, testInfo) => {
+    const release = await acquireFocusLock(testInfo.annotations.some(annotation => annotation.type === 'app-focus'))
+    try { await use() } finally { release() }
+  }, { timeout: 1_200_000 }],
+  playhouse: async ({ focusLock }, use) => {
+    void focusLock
     const playhouse = await openProfile()
     try {
       await use(playhouse)

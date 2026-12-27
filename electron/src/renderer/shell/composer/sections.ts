@@ -5,7 +5,7 @@
  * form, and the `@` and `/` menus that float over the transcript. Each takes the shared builder,
  * so one dispatcher routes every event of the column.
  */
-import type { Goal, MentionItem, QueuedMessage, SlashMenu, UserInputRequest } from '../../../api'
+import type { Goal, MentionItem, QueuedMessage, SlashItem, SlashMenu, UserInputRequest } from '../../../api'
 import type { PluginNode } from '../../atoms/types'
 import type { TreeBuilder } from '../board/model'
 import { goalDuration } from '../../conversation/goalAchievements'
@@ -208,7 +208,8 @@ const menuHeader = (b: TreeBuilder, text: string, testID: string) =>
   b.node('Stack', { axis: 'h', height: 30, paddingX: 12, fillWidth: true }, [b.node('Text', { text, size: 12, weight: 'medium', color: 'secondary', lineLimit: 1, testID })])
 
 function menuRow(b: TreeBuilder, props: Record<string, unknown>, icon: string, title: string, detail: string | undefined, highlighted: boolean, disabled: boolean, action: () => void): PluginNode {
-  return b.node('Button', { style: 'plain', fillWidth: true, ...props }, [
+  // `selected` names the highlighted row to accessibility (the native row's isSelected).
+  return b.node('Button', { style: 'plain', fillWidth: true, selected: highlighted, ...props }, [
     b.node('Stack', { axis: 'h', spacing: 10, minHeight: 32, paddingX: 12, cornerRadius: 9, fill: 'primary', fillOpacity: highlighted ? 0.09 : 0, fillWidth: true, opacity: disabled ? 0.6 : 1 }, [
       b.node('Icon', { name: icon, size: 13, color: 'secondary', width: 18 }),
       b.node('Text', { text: title, size: 13, lineLimit: 1 }),
@@ -237,8 +238,38 @@ export function mentionMenu(b: TreeBuilder, query: string, items: MentionItem[],
   return menuPanel(b, 'mention-menu', 'Mentions', title, rows)
 }
 
+/**
+ * A listed item with buttons (ComposerSlashMenu.itemRow): the row's surface holds the item's own
+ * button and, after it, each of its buttons (`slash-<button>-<item>`), a small bordered button with
+ * its text or a borderless icon, which press the item's button instead of choosing it.
+ */
+function itemRowWithButtons(b: TreeBuilder, item: SlashItem, icon: string, highlighted: boolean, choose: () => void, press: (button: string) => void): PluginNode {
+  const buttons = (item.buttons ?? []).map(button => {
+    const common = { testID: `slash-${button.id}-${item.id}`, label: button.label, help: button.help ?? button.label, disabled: button.disabled === true, destructive: button.destructive === true }
+    return button.style === 'bordered'
+      ? b.node('Button', { ...common, style: 'bordered', controlSize: 'small' }, [
+        b.node('Label', { text: button.text ?? button.label, icon: button.icon ?? 'circle', size: 11, weight: 'medium' })
+      ], event => { if (event === 'onPress') press(button.id) }, ['onPress'])
+      : b.node('Button', { ...common, style: 'borderless', emphasis: 4, width: 26, height: 26 }, [
+        b.node('Icon', { name: button.icon ?? 'ellipsis', size: 12, weight: 'medium', color: button.destructive ? 'red' : 'secondary' })
+      ], event => { if (event === 'onPress') press(button.id) }, ['onPress'])
+  })
+  return b.node('Stack', { axis: 'h', spacing: 4, minHeight: 32, paddingTrailing: 6, cornerRadius: 9, fill: 'primary', fillOpacity: highlighted ? 0.09 : 0, fillWidth: true }, [
+    b.node('Button', { style: 'plain', fillWidth: true, selected: highlighted, testID: `slash-item-${item.id}`, label: item.title, value: item.detail, help: item.help ?? item.title, disabled: item.disabled }, [
+      b.node('Stack', { axis: 'h', spacing: 10, minHeight: 32, paddingLeading: 12, fillWidth: true, opacity: item.disabled ? 0.6 : 1 }, [
+        b.node('Icon', { name: icon, size: 13, color: 'secondary', width: 18 }),
+        b.node('Text', { text: item.title, size: 13, lineLimit: 1 }),
+        ...(item.detail ? [b.node('Text', { text: item.detail, size: 13, color: 'secondary', lineLimit: 1 })] : []),
+        b.node('Spacer')
+      ])
+    ], event => { if (event === 'onPress') choose() }, ['onPress']),
+    ...buttons
+  ])
+}
+
 /** The `/` menu (ComposerSlashMenu): matching commands, or a listed command's items. */
-export function slashMenu(b: TreeBuilder, query: string, menu: SlashMenu | undefined, selection: number, choose: (index: number) => void): PluginNode {
+export function slashMenu(b: TreeBuilder, query: string, menu: SlashMenu | undefined, selection: number, choose: (index: number) => void,
+  press: (index: number, button: string) => void = () => {}): PluginNode {
   const rows: PluginNode[] = []
   let title: string
   if (menu?.list && menu.command) {
@@ -247,12 +278,14 @@ export function slashMenu(b: TreeBuilder, query: string, menu: SlashMenu | undef
     rows.push(menuHeader(b, title, 'slash-menu-title'))
     if (menu.list.pending) rows.push(b.node('Text', { text: menu.list.pending, size: 12, color: 'tertiary', paddingX: 12, testID: 'slash-menu-checking' }))
     if (!menu.list.items.length) {
-      const empty = menu.filter ? `No item matches “${menu.filter}”` : menu.list.empty ?? 'No items'
+      const empty = menu.filter ? `${menu.list.noMatch ?? 'No item matches'} “${menu.filter}”` : menu.list.empty ?? 'No items'
       rows.push(b.node('Text', { text: empty, size: 13, color: 'tertiary', paddingX: 12, paddingY: 8, testID: 'slash-menu-empty' }))
     }
-    menu.list.items.forEach((item, index) => rows.push(menuRow(b, {
-      testID: `slash-item-${item.id}`, label: item.title, value: item.detail, help: item.help ?? item.title, disabled: item.disabled
-    }, item.icon ?? command.icon ?? 'command', item.title, item.detail, index === selection, item.disabled === true, () => choose(index))))
+    menu.list.items.forEach((item, index) => rows.push(item.buttons?.length
+      ? itemRowWithButtons(b, item, item.icon ?? command.icon ?? 'command', index === selection, () => choose(index), button => press(index, button))
+      : menuRow(b, {
+        testID: `slash-item-${item.id}`, label: item.title, value: item.detail, help: item.help ?? item.title, disabled: item.disabled
+      }, item.icon ?? command.icon ?? 'command', item.title, item.detail, index === selection, item.disabled === true, () => choose(index))))
   } else {
     title = query ? `Commands matching “/${query}”` : 'Commands'
     rows.push(menuHeader(b, title, 'slash-menu-title'))
@@ -260,7 +293,7 @@ export function slashMenu(b: TreeBuilder, query: string, menu: SlashMenu | undef
       rows.push(b.node('Text', { text: menu ? `No command matches “/${query}”` : 'Loading…', size: 13, color: 'tertiary', paddingX: 12, paddingY: 8, testID: 'slash-menu-empty' }))
     }
     menu?.commands.forEach((entry, index) => rows.push(menuRow(b, {
-      testID: `slash-command-${entry.name}`, label: `/${entry.name}`, value: entry.disabledReason ?? entry.detail, help: entry.disabledReason ?? entry.detail
+      testID: `slash-command-${entry.name}`, label: `/${entry.name}`, value: entry.disabledReason ?? entry.detail, help: entry.disabledReason ?? entry.detail, disabled: !entry.enabled
     }, entry.icon ?? 'command', `/${entry.name}`, entry.disabledReason ?? entry.detail, index === selection, !entry.enabled, () => choose(index))))
   }
   return menuPanel(b, 'slash-menu', 'Commands', title, rows)

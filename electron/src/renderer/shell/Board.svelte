@@ -29,6 +29,16 @@
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
+  import { onMount } from 'svelte'
+  import type { PluginRecord } from '../../api'
+  import type { PluginConfirmation, PluginUIActions } from '../plugins/host'
+  import PluginPresentation from '../plugins/PluginPresentation.svelte'
+  import PluginSectionSlot from '../plugins/PluginSectionSlot.svelte'
+  import PluginSlot from '../plugins/PluginSlot.svelte'
+  import { confirmPlugin, confirmPluginDelete } from '../plugins/alerts.svelte'
+  import { pluginActive, pluginRegistry, startPlugins } from '../plugins/registry.svelte'
+  import { startPluginAuthoring } from '../plugins/authoring'
+  import { openPluginEditor } from '../plugins/authoring/editor.svelte'
 
   let { nav, tasks, epics, labels, connection, creating, newTask, refresh }: {
     nav: Navigation; tasks: Task[] | undefined
@@ -63,6 +73,40 @@
   let searchShown = $state(false)
   let searchText = $state('')
   let searchFocus = $state(0)
+
+  // Installed plugins on the board (KanbanBoardView): the sidebar's entries, the sections under
+  // Agents info, the plugin a sidebar entry presents (a page stays up behind a task it opens) and
+  // the Plugins menu's commands (an editor to open, a delete to confirm).
+  let openBoardPlugin: PluginRecord | undefined = $state()
+  let needsLoginItemsApproval = $state(false)
+  void startPlugins()
+  onMount(() => {
+    void window.playhouse.schedulerAgent().then(agent => { needsLoginItemsApproval = agent.needsLoginItemsApproval }, () => {})
+    return window.playhouse.onPluginCommand(command => {
+      if (command.name === 'edit') openPluginEditor(command.taskID)
+      else if (command.name === 'alert') fail(command.title, command.message, 'Dismiss')
+      else if (command.name === 'confirm-delete') confirmPluginDelete(command.pluginID, command.title, command.message)
+    })
+  })
+  const boardPluginActions: PluginUIActions = {
+    openTask: id => {
+      if (openBoardPlugin?.presentation !== 'page') openBoardPlugin = undefined
+      nav.openTask(id)
+    },
+    confirm: confirmPlugin,
+    newTask: schedule => void newTask(schedule === 'recurring' ? 'recurring' : undefined).then(result => { if (result && !result.ok) saveFailed(result.message) }),
+    openLoginItems: () => void window.playhouse.openLoginItems()
+  }
+  let pageChatID = $state<string>()
+  $effect(() => {
+    if (pageChatID !== openBoardPlugin?.id) pageChatID = undefined
+  })
+  const pageActions: PluginUIActions = { ...boardPluginActions, toggleChat: () => { pageChatID = pageChatID ? undefined : openBoardPlugin?.id } }
+  const mainSidebarProps = () => ({ schedules: { needsLoginItemsApproval } })
+  const startAuthoring = (placement: string) => startPluginAuthoring(placement, nav, saveFailed)
+  // A task card's modal, sidebar or page plugin, over the board with that card's task as its context.
+  let openTaskItemPlugin = $state<PluginRecord>()
+  let openTaskItemPluginTask = $state<string>()
 
   const visible = $derived((tasks ?? []).filter(task => !deleting.has(task.id)))
   const query = $derived(searchText.trim().toLocaleLowerCase())
@@ -231,6 +275,19 @@
     menu, start: (task: Task) => void start(task),
     dragStarted: (task: Task) => { dragged = task },
     alert: (title: string, message: string) => fail(title, message, 'Dismiss'),
+    plugins: {
+      actions: {
+        ...boardPluginActions,
+        close: () => { openTaskItemPlugin = undefined },
+        moveTask: (id: string, status: string) => {
+          const task = visible.find(item => item.id.toUpperCase() === id.toUpperCase())
+          if (task && (status === 'Review' || status === 'Done')) void move(task, status)
+        },
+        alert: (title: string, message: string) => fail(title, message, 'Dismiss')
+      } satisfies PluginUIActions,
+      open: (plugin: PluginRecord, task: Task) => { openTaskItemPluginTask = task.id; openTaskItemPlugin = plugin },
+      add: (placement: string) => void startAuthoring(placement)
+    },
     // The drop lands before dragend; let it read the dragged task first.
     dragEnded: () => { setTimeout(() => { dragged = undefined }, 0) }
   }
@@ -283,11 +340,16 @@
           onclick={() => { nav.chatShown = !nav.chatShown }}>
           <PHIcon name="bubble.left.and.bubble.right" size={12} />Chat
         </button>
+        {#if pluginActive('scheduled-tasks')}
         <ScheduledTasks {nav} shown={scheduledShown && !nav.boardCovered} toggle={shown => { scheduledShown = shown }}
           newTask={async () => { scheduledShown = false; const result = await newTask('recurring'); if (result && !result.ok) saveFailed(result.message) }} />
+        {/if}
+        <PluginSlot placement="mainSidebar" props={mainSidebarProps} actions={boardPluginActions} open={plugin => { openBoardPlugin = plugin }}
+          add={startAuthoring} openPluginID={openBoardPlugin?.id} />
         <Monitors covered={nav.boardCovered} />
       </div>
       <AgentsInfo {tasks} confirm={model => { alert = model }} />
+      <PluginSectionSlot actions={boardPluginActions} add={startAuthoring} />
     </nav>
     <!-- The chat's room: the columns start past it, as the native board reserves its width. -->
     {#if nav.chatShown}<span class="chat-room" style:width="{nav.chatWidth}px"></span>{/if}
@@ -315,7 +377,21 @@
       {/if}
       <DoneDrawer open={dragged != null && manualDoneSources.has(dragged.status)} drop={dropOn('Done')} />
     </div>
-    {#if nav.chatShown}<ChatPanel {nav} />{/if}
+    {#if nav.chatShown && !pageChatID}<ChatPanel {nav} />{/if}
+    <!-- A sidebar entry's modal, sidebar or page plugin, over the board (PluginPresentationModifier). -->
+    {#snippet pageChat()}
+      <div class="page-chat" data-testid="plugin-page-chat"><ChatPanel {nav} embedded /></div>
+    {/snippet}
+    <div class="plugin-layer" class:presenting={openBoardPlugin != null}>
+      <PluginPresentation bind:plugin={openBoardPlugin} props={mainSidebarProps} actions={pageActions} companion={pageChatID ? pageChat : undefined}>
+        <div class="plugin-base"></div>
+      </PluginPresentation>
+    </div>
+    <div class="plugin-layer" class:presenting={openTaskItemPlugin != null}>
+      <PluginPresentation bind:plugin={openTaskItemPlugin} taskID={openTaskItemPluginTask} actions={cards.plugins.actions}>
+        <div class="plugin-base"></div>
+      </PluginPresentation>
+    </div>
   </div>
   {#if searchShown && !nav.boardCovered}
     <div class="search">
@@ -356,6 +432,11 @@
 </div>
 
 <style>
+  .page-chat { position: relative; flex: 0 0 min(460px, 48vw); align-self: stretch; min-height: 0; min-width: 0; }
+  .plugin-layer { position: absolute; inset: 0; display: flex; pointer-events: none; z-index: 4; }
+  .plugin-layer.presenting { pointer-events: auto; }
+  .plugin-layer > :global(*) { flex: 1 1 auto; }
+  .plugin-base { width: 100%; height: 100%; }
   .board { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--ph-color-window); }
   .header-row { display: flex; align-items: center; gap: 24px; }
   .actions { display: flex; align-items: center; gap: 14px; }

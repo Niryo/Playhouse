@@ -10,6 +10,9 @@
   and the composer with Send in parallel. Beside it: the parallel pages' bubbles.
 -->
 <script lang="ts">
+  import SkillsPage from '../SkillsPage.svelte'
+  import { queueFixPrompt } from '../skills/fixPrompts'
+  let skillsShown = $state(false)
   import { onMount, tick } from 'svelte'
   import PHIcon from '../../design/PHIcon.svelte'
   import Transcript from '../../conversation/Transcript.svelte'
@@ -21,8 +24,14 @@
   import ParallelPlaceholder from './ParallelPlaceholder.svelte'
   import { ChatBubbles } from './bubbles.svelte'
   import { anchorsPushWidth, ChatPages, setChatPages } from './pages.svelte'
+  import PluginSlot from '../../plugins/PluginSlot.svelte'
+  import type { PluginRecord } from '../../../api'
+  import type { PluginUIActions, SkillsFocus } from '../../plugins/host'
+  import { alertPlugin, confirmPlugin } from '../../plugins/alerts.svelte'
+  import PluginPresentation from '../../plugins/PluginPresentation.svelte'
+  import { startPluginAuthoring } from '../../plugins/authoring'
 
-  let { nav, chatID }: { nav: Navigation; chatID: string } = $props()
+  let { nav, chatID, embedded = false }: { nav: Navigation; chatID: string; embedded?: boolean } = $props()
   const widthKey = 'chatSidebarWidth', defaultWidth = 460, minimumWidth = 320
   /** The board's 980-point minimum and the 217-point sidebar keep their room (ChatSidebarLayout.clampedWidth). */
   function clamped(value: number) {
@@ -54,16 +63,42 @@
 
   let anchorsShown = $state(false)
   let draft = $state('')
+  let presented = $state<PluginRecord>()
+  let focus = $state<SkillsFocus>(null)
+  let selection = $state({ location: 0, length: 0, text: '' })
+  function readSelection() {
+    if (!composer) return
+    const { selectionStart: start, selectionEnd: end, value } = composer
+    selection = { location: start, length: end - start, text: value.slice(start, end) }
+  }
+  const pluginProps = () => ({ composer: { draft, selection } })
+  const actions: PluginUIActions = {
+    alert: alertPlugin, confirm: confirmPlugin, openTask: id => void nav.openTask(id),
+    openSkills: target => { focus = target; skillsShown = true },
+    composer(edit) {
+      if (!composer) return
+      composer.focus()
+      if (edit.kind === 'focus') return
+      if (edit.kind === 'setDraft') composer.value = edit.text
+      else {
+        const end = selection.location + selection.length
+        if (edit.kind === 'insertText') composer.setRangeText(edit.text, end, end, 'end')
+        else composer.setRangeText(edit.text, selection.location, end, 'select')
+      }
+      draft = composer.value
+      readSelection()
+    }
+  }
   let composer: HTMLTextAreaElement | undefined = $state()
   const responding = $derived(transcript.watching || transcript.turnActive)
   const browsingEarlier = $derived(transcript.laterCount > 0)
   const offersNewPage = $derived(!pages.startsNewPage && transcript.messages.length > 0 && !responding)
 
-  $effect(() => { nav.chatWidth = width + (anchorsShown ? anchorsPushWidth : 0) })
+  $effect(() => { if (!embedded) nav.chatWidth = width + (anchorsShown ? anchorsPushWidth : 0) })
   // The window's minimum counts the chat's own width, not the labels' push (boardMinimumWidth), so
   // opening the labels pushes the columns without growing the window, and folding them puts the
   // columns back where they were.
-  $effect(() => { void window.playhouse.setMinimumWidth(980 + 217 + width) })
+  $effect(() => { if (!embedded) void window.playhouse.setMinimumWidth(980 + 217 + width) })
 
   // The pages and bubbles follow the history once it shows (a turn filed on a page, a page renamed
   // or a parallel page closed into it): each idle history read (one the daemon's revisions asked
@@ -97,6 +132,7 @@
       pages.dispose()
       bubbles.dispose()
       transcript.close()
+      if (embedded) return
       nav.chatWidth = defaultWidth
       void window.playhouse.setMinimumWidth(980)
     }
@@ -128,13 +164,25 @@
   }
 </script>
 
-<section class="chat" data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
+<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
+  {#if embedded}
+    <div class="page-tools">
+      <button type="button" data-testid="page-new-chat" onclick={startNewPage}>New chat</button>
+      <select aria-label="History" data-testid="page-chat-history" value={pages.startsNewPage ? '' : pages.currentPageID ?? ''}
+        onchange={event => { pages.startsNewPage = false; void pages.jump(event.currentTarget.value) }}>
+        <option value="" disabled>History</option>
+        {#each [...pages.labels].reverse() as item}
+          <option value={item.id}>{item.title}</option>
+        {/each}
+      </select>
+    </div>
+  {/if}
   <div class="history">
     <Transcript store={transcript} standalone empty={emptyChat} inset={anchorsShown ? anchorsPushWidth : 0} />
     <!-- The history is the chat's width plus the labels' push: the labels measure the chat's own width,
       which their push doesn't change, so opening them can't fold them again before the layout catches up. -->
-    <PageAnchors {pages} {width} jumpToBottom={() => void transcript.showLatest()}
-      shownChange={shown => { anchorsShown = shown }} />
+    {#if !embedded}<PageAnchors {pages} {width} jumpToBottom={() => void transcript.showLatest()}
+      shownChange={shown => { anchorsShown = shown }} />{/if}
     {#if browsingEarlier}
       <button type="button" class="latest" data-testid="chat-jump-to-latest" aria-label="Jump to latest messages"
         title="Return to the newest messages" style:bottom="{offersNewPage ? 22 : 10}px" onclick={() => void transcript.showLatest()}>
@@ -182,8 +230,23 @@
       </div>
     {/if}
     <div class="composer" data-testid="chat-composer">
-      <textarea bind:this={composer} bind:value={draft} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
+      <textarea onselect={readSelection} onkeyup={readSelection} onclick={readSelection} oninput={readSelection} onblur={readSelection} ondrop={event => {
+        if (!embedded) return
+        const text = event.dataTransfer?.getData('text/plain')
+        if (!text) return
+        event.preventDefault()
+        draft = draft ? draft + ' ' + text : text
+        void focusComposer()
+      }} bind:this={composer} bind:value={draft} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
       <div class="controls">
+        <!-- The composer placement's plugins (and Add Plugin mode's placeholder), as the native chat's composer shows them. -->
+        {#if !embedded}
+          <button class="parallel" type="button" data-testid="open-skills-button" aria-label="Skills"
+            onclick={() => { focus = null; skillsShown = true }}><PHIcon name="sparkles" size={13} />Skills</button>
+        {/if}
+        <PluginSlot placement="composerActions" taskID={chatID} axis="h" add={placement => void startPluginAuthoring(placement, nav, () => {})}
+          props={pluginProps} {actions} open={plugin => { presented = plugin }} openPluginID={presented?.id} />
+        <span class="grow"></span>
         <button type="button" class="parallel" data-testid="composer-send-in-parallel-button" aria-label="Send in parallel"
           title="Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
           disabled={!draft.trim()} onclick={sendInParallel}><PHIcon name="square.on.square" size={13} /></button>
@@ -192,10 +255,26 @@
   </div>
   <!-- The 1-point border with a 9-point grab strip that starts at it and reaches over the board,
        so the transcript's scroller along the border's inner side keeps its own pointer. -->
-  <div class="resize" data-testid="chat-sidebar-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize chat"
+  {#if !embedded && !skillsShown}<div class="resize" data-testid="chat-sidebar-resize-handle" role="separator" aria-orientation="vertical" aria-label="Resize chat"
     aria-valuenow={width} aria-valuetext={`${width} points`} data-accessibility-value={`${width} points`}
-    onpointerdown={resizeStart} onpointermove={resizeMove} onpointerup={resizeEnd} onpointercancel={resizeEnd} onlostpointercapture={resizeEnd}></div>
+    onpointerdown={resizeStart} onpointermove={resizeMove} onpointerup={resizeEnd} onpointercancel={resizeEnd} onlostpointercapture={resizeEnd}></div>{/if}
 </section>
+{#if presented}
+  <div class="chat-plugin">
+    <PluginPresentation bind:plugin={presented} taskID={chatID} props={pluginProps} {actions}><div></div></PluginPresentation>
+  </div>
+{/if}
+{#if skillsShown}
+  <div class="chat-skills">
+    <SkillsPage taskID={chatID} {focus} close={() => { skillsShown = false }}
+      use={token => {
+        skillsShown = false
+        if (draft.trim() !== token && !draft.trim().startsWith(token + ' ')) draft = token + ' ' + draft.trim()
+        void focusComposer()
+      }}
+      fixTask={(id, prompt) => { skillsShown = false; queueFixPrompt(id, prompt); void nav.openTask(id) }} />
+  </div>
+{/if}
 <ParallelBubbles {bubbles} left={217 + nav.chatWidth + 12} closed={() => { void transcript.showLatest(); void pages.refresh() }} />
 {#if bubbles.failure}
   <Alert alert={{ title: 'Parallel page', message: bubbles.failure, buttons: [{ title: 'OK', role: 'default' }] }} close={() => { bubbles.failure = undefined }} />
@@ -215,6 +294,11 @@
 {/snippet}
 
 <style>
+  .chat-plugin { position: absolute; inset: 0; display: flex; z-index: 5; }
+  .chat-skills { position: absolute; inset: 0 0 0 217px; z-index: 6; }
+  .chat.embedded { left: 0; max-width: 100%; }
+  .page-tools { display: flex; gap: 8px; justify-content: flex-end; padding: 8px; }
+  .page-tools select { max-width: 60%; }
   .chat {
     position: absolute; top: 0; bottom: 0; left: 217px; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column;
     background: var(--ph-color-window); box-shadow: 1px 0 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
@@ -256,7 +340,8 @@
     background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
   }
   textarea::placeholder { color: var(--ph-color-tertiary); }
-  .controls { display: flex; justify-content: flex-end; padding-top: 8px; }
+  .controls { display: flex; align-items: center; gap: 4px; padding-top: 8px; }
+  .grow { flex: 1 1 auto; }
   .parallel {
     all: unset; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 13px; cursor: default;
     color: var(--ph-color-accent); background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent);

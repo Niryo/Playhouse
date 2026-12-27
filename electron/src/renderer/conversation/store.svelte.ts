@@ -481,7 +481,7 @@ export class TranscriptStore {
     const index = this.messages.findIndex(message => recorded.has(message.id))
     const tail = this.messages.slice(index < 0 ? 0 : index)
     return tail.filter(message => !recorded.has(message.id) && this.streamed.has(message.id) && message.text &&
-      !page.some(recordedMessage => recordedMessage.role === message.role && recordedMessage.text === message.text))
+      !page.some(recordedMessage => recordedMessage.role === message.role && mentionDisplayText(recordedMessage.text) === mentionDisplayText(message.text)))
   }
 
   /**
@@ -590,8 +590,9 @@ export class TranscriptStore {
         this.streamID = undefined
         // A steer or queued follow-up this window showed already is matched by its text (a
         // local steer's echo, ConversationComposerFlow.applySteeredMessage).
-        const text = update.message ?? ''
-        const local = messages.findIndex(message => message.id.startsWith('local-') && message.role === 'user' && message.text.trim() === text.trim())
+        // The provider's echo carries the mention block Playhouse sent; the window shows the typed text.
+        const text = mentionDisplayText(update.message ?? '')
+        const local = messages.findIndex(message => message.id.startsWith('local-') && message.role === 'user' && mentionDisplayText(message.text) === text)
         if (local >= 0) {
           // A steer's echo leaves it where it was shown (it follows what streamed before it,
           // though the provider may take it later); a queued follow-up starts its turn here.
@@ -603,7 +604,7 @@ export class TranscriptStore {
         const id = `live-${crypto.randomUUID()}`
         this.streamed.add(id)
         if (update.type === 'steered_message') this.liveSteerIDs = new Set([...this.liveSteerIDs, id])
-        this.messages = [...messages, liveMessage(id, 'user', update.message ?? '', update.imageDataURLs)]
+        this.messages = [...messages, liveMessage(id, 'user', text, update.imageDataURLs)]
         break
       }
       case 'activity': {
@@ -856,6 +857,16 @@ function upsertCompaction(activity: ConversationActivity, activities: Conversati
  * The transcript's rows are keyed by message id, so a message listed twice would break its list:
  * the later copy wins, and the duplicate is reported with where it came from.
  */
+/**
+ * A user message without the <playhouse-mentions> block a send or steer appends (MentionText.displayText),
+ * trimmed, so a typed message and the copy sent with its block read the same.
+ */
+export function mentionDisplayText(text: string): string {
+  const start = text.indexOf('<playhouse-mentions>')
+  const end = start < 0 ? -1 : text.indexOf('</playhouse-mentions>', start)
+  return (start < 0 || end < 0 ? text : text.slice(0, start) + text.slice(end + '</playhouse-mentions>'.length)).trim()
+}
+
 function uniqueMessages(messages: ConversationMessage[], source: string): ConversationMessage[] {
   const last = new Map(messages.map((message, index) => [message.id, index]))
   if (last.size === messages.length) return messages
