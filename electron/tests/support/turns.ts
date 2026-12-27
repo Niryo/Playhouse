@@ -143,6 +143,8 @@ export async function answerFixtureQuestions(page: Page) {
   await token.click()
   await expect(token).toBeFocused({ timeout: 2_000 })
   await page.keyboard.type('fixture-secret')
+  const replies = page.locator('[data-testid^="assistant-message-"]').getByText('Answers received: Blue / fixture-secret.', { exact: true })
+  const previous = await replies.count()
   await page.getByTestId('submit-ai-answers-button').click()
-  await expect(page.getByText('Answers received: Blue / fixture-secret.'), 'The answered turn replies in the conversation.').toBeVisible({ timeout: 10_000 })
+  await expect(replies.nth(previous), 'The answered turn replies in the conversation.').toBeVisible({ timeout: 10_000 })
 }

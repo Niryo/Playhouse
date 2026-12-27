@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, session, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
@@ -10,15 +10,41 @@ import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
 import { Terminals } from './terminal'
+import { LinuxPackageDesktop } from './linux-package'
+import { updateActions, Updates } from './updates'
 import { watchPaths, watchWorkspace } from './watch'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
-import type { ConversationRuntime, SymbolImage } from '../api'
+import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
 
 /** The daemon's last turn state, for a window that opens after it changed. */
 let latestRuntime: ConversationRuntime | undefined
 
 const appData = app.getPath('appData')
-const directory = app.isPackaged ? join(appData, 'Playhouse Electron') :
+/**
+ * A packaged test build (electron-builder.cjs with PLAYHOUSE_ELECTRON_TEST_ID) carries its DEBUG
+ * test identity in its package.json. It runs in the temporary profile it is given, as development
+ * does, and keeps the bridge service it is given: the update installer reopens it with the data
+ * folder and service it ran on (UpdateManager.relaunchEnvironment), and the profile is that data
+ * folder's parent. A release has no test identity and ignores these overrides.
+ */
+function packagedTestIdentity(): string | undefined {
+  if (!app.isPackaged) return undefined
+  try {
+    const id = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))?.playhouse?.testIdentity
+    return typeof id === 'string' && id.includes('.e2e.') ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+const testIdentity = process.env.PLAYHOUSE_TEST_BUILD === '1' ? packagedTestIdentity() : undefined
+const packaged = app.isPackaged && !testIdentity
+function testProfileDirectory(): string {
+  const data = process.env.PLAYHOUSE_DATA_DIRECTORY
+  const directory = process.env.PLAYHOUSE_ELECTRON_PROFILE || (data && basename(data) === 'data' ? resolve(data, '..') : undefined)
+  if (!directory) throw Error('A Playhouse test build needs PLAYHOUSE_ELECTRON_PROFILE or a PLAYHOUSE_DATA_DIRECTORY named data')
+  return directory
+}
+const directory = packaged ? join(appData, 'Playhouse Electron') : testIdentity ? testProfileDirectory() :
   process.env.PLAYHOUSE_ELECTRON_PROFILE || join(tmpdir(), 'playhouse-electron-' + createHash('sha256').update(app.getAppPath()).digest('hex').slice(0, 16))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const root = realpathSync(directory)
@@ -26,7 +52,17 @@ app.setPath('userData', join(root, 'chromium'))
 const bin = app.isPackaged ? (process.platform === 'darwin' ?
   join(process.resourcesPath, '../MacOS') : join(process.resourcesPath, 'bin')) : process.env.PLAYHOUSE_BIN
 if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory containing the Swift CLI and daemon')
-const daemon = bridge(resolve(bin), profile(root, app.isPackaged, appData))
+const appProfile = profile(root, packaged, appData,
+  testIdentity ? { ...process.env, PLAYHOUSE_ELECTRON_ID: testIdentity } : process.env, { testBuild: testIdentity !== undefined })
+const daemon = bridge(resolve(bin), appProfile)
+// A test build opens a debugging port its test names, so a test can drive the copy the update
+// installer reopened, which no test launched.
+if (process.env.PLAYHOUSE_TEST_BUILD === '1') {
+  const debuggingPort = Number(process.env.PLAYHOUSE_E2E_REMOTE_DEBUGGING_PORT)
+  if (testIdentity && Number.isInteger(debuggingPort) && debuggingPort > 1024 && debuggingPort < 65536) {
+    app.commandLine.appendSwitch('remote-debugging-port', String(debuggingPort))
+  }
+}
 // PLAYHOUSE_ATOM_SNAPSHOTS=1 opens the atom snapshot canvas (capture-atoms.mjs) in place of the
 // board; a packaged app has no canvas and ignores it.
 const snapshots = !app.isPackaged && process.env.PLAYHOUSE_ATOM_SNAPSHOTS === '1'
@@ -64,7 +100,7 @@ function savePreferences(next: Preferences) {
   renameSync(preferencesFile + '.new', preferencesFile)
 }
 
-const title = windowTitle(process.env, app.isPackaged)
+const title = windowTitle(process.env, packaged)
 app.setName('Playhouse')
 
 /**
@@ -156,6 +192,43 @@ function setHighlight(enabled: boolean) {
 // display's profile (Display P3), which washes translucent colored fills out against the native ones.
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
 
+/**
+ * The app's update controller (UpdateController): one for every window, whose state each window's
+ * update button and Settings show, and which enables the app menu's Check for Updates….
+ */
+/**
+ * The installed Linux package (/usr/lib/playhouse-electron) updates through the package installer,
+ * which this app hands the authorization to from its session (linux-package.ts). Only that
+ * package's own application registers with it (LinuxPackageRelease.Package.electron); an AppImage
+ * or development build is never offered an update and doesn't report a desktop process.
+ */
+const linuxPackageApplication = '/usr/lib/playhouse-electron/playhouse-electron'
+const linuxPackage = process.platform === 'linux' && packaged && realpathSync(process.execPath) === linuxPackageApplication
+  ? new LinuxPackageDesktop(join(resolve(bin), 'playhouse-cli'), appProfile.env,
+    join(appProfile.request.dataDirectory, 'Updates'), () => void updates.refresh())
+  : undefined
+const updates = new Updates((command, args, progress) => daemon.update(command, args, progress), state => {
+  const item = Menu.getApplicationMenu()?.getMenuItemById('check-for-updates')
+  if (item) item.enabled = state.release && !state.working
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send('updates', state)
+}, linuxPackage)
+
+/**
+ * The installer asks the app running from the bundle it replaces to quit (PlayhouseRelease.
+ * quitNotification, posted with the bundle's real path), so it quits by itself rather than being
+ * stopped. On Linux the package installer sends SIGTERM, which quits the same way.
+ */
+function quitWhenTheInstallerAsks() {
+  if (process.platform === 'darwin') {
+    let bundle = resolve(process.execPath, '../../..')
+    try { bundle = realpathSync(bundle) } catch {}
+    systemPreferences.subscribeNotification('com.playhouse.app.update.quit', (_event, _info, object) => {
+      if (object === bundle) app.quit()
+    })
+  }
+  process.on('SIGTERM', () => app.quit())
+}
+
 /** Sends an app command (a menu item the renderer carries out) to the focused board window. */
 function command(name: 'settings') {
   const target = BrowserWindow.getFocusedWindow()
@@ -240,6 +313,17 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension')
   })
+  ipcMain.handle('updates', event => {
+    authorize(event)
+    return updates.state
+  })
+  // The update button's, its notice's and Settings' actions, which run on: their outcome reaches
+  // every window through 'updates', as the native pill's Task does.
+  ipcMain.handle('update-action', (event, action) => {
+    authorize(event)
+    if (!updateActions.includes(action)) throw Error('Invalid update action')
+    void updates.perform(action as UpdateAction)
+  })
   ipcMain.handle('home-directory', event => {
     authorize(event)
     return homedir()
@@ -319,8 +403,15 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.discardIfEmpty(taskID)
   })
-  ipcMain.handle('window-info', event => {
+  let updateStarted = false
+  ipcMain.handle('window-info', (event, boardMounted) => {
     authorize(event)
+    // App.svelte requests window info on mount. A failed preload must never confirm an upgrade.
+    if (boardMounted === true && !updateStarted && [...boards].some(board => board.webContents === event.sender)) {
+      updateStarted = true
+      void updates.start()
+      linuxPackage?.start()
+    }
     // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
     const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
     return { title, debug: !app.isPackaged, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20 }
@@ -604,7 +695,11 @@ if (primary) app.whenReady().then(() => {
   // so New Window has no shortcut.
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
-      { role: 'about' as const }, { type: 'separator' as const },
+      { role: 'about' as const },
+      // CheckForUpdatesMenuItem: enabled once the build updates itself and nothing is underway.
+      { id: 'check-for-updates', label: 'Check for Updates…', toolTip: 'Check GitHub for a newer Playhouse release',
+        enabled: updates.state.release && !updates.state.working, click: () => void updates.perform('check') },
+      { type: 'separator' as const },
       { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: () => command('settings') },
       { type: 'separator' as const }, { role: 'services' as const }, { type: 'separator' as const },
       { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
@@ -644,7 +739,9 @@ if (primary) app.whenReady().then(() => {
   void daemon.watchMonitors(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('monitors-changed')
   })
+  quitWhenTheInstallerAsks()
   openWindow()
+  app.on('will-quit', () => { updates.stop(); linuxPackage?.stop() })
   // The Dock icon reopens the board when no window is open, as the native app's does.
   app.on('activate', () => { if (!boards.size) openWindow() })
   // Opening the app again shows the board it already has: restored, in front and focused.

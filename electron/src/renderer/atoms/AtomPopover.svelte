@@ -8,7 +8,8 @@
   also opens while the pointer rests on the anchor for `delay` seconds (0.4 by default), closes
   when the pointer leaves, takes no keyboard focus and never raises onDismiss. The anchor and the
   content keep their own accessibility; its testID names the open popover, as the native
-  popover's identifier does.
+  popover's identifier does, and its label is the open popover's accessible name: the web shows
+  it as a dialog, which needs one, where AppKit names a popover itself.
 -->
 <script lang="ts">
   import { Popover } from 'bits-ui'
@@ -78,7 +79,8 @@
       trapFocus={!hover} onInteractOutside={outside} interactOutsideBehavior={hover ? 'ignore' : 'close'}
       escapeKeydownBehavior={hover ? 'ignore' : 'close'} onOpenAutoFocus={event => { if (hover) event.preventDefault() }}
       onCloseAutoFocus={event => event.preventDefault()} class="ph-popover" data-hint={hover ? '' : undefined}
-      data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}>
+      data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}
+      aria-label={typeof prop.label === 'string' ? prop.label : undefined}>
       <div class="ph-popover-column" style={css(`gap:${spacing}px`, `padding:${inset}px`, typeof prop.width === 'number' && `width:${prop.width}px`)}>
         {#each content as child (child.id)}<AtomNode node={child} />{/each}
       </div>

@@ -369,7 +369,14 @@ package final class PlayhouseBridgeRuntime {
                     #endif
                     result = .object(try updates.install(whenIdle: request.arguments["whenIdle"]?.bool == true))
                 case "update.launched":
+                    #if os(Linux)
+                    result = try Self.value(updates.markLaunched(
+                        desktopProcessID: try Self.desktopProcessID(request.arguments["desktopProcessID"]),
+                        healthMarker: request.arguments["healthMarker"]?.string
+                    ))
+                    #else
                     result = try Self.value(updates.markLaunched())
+                    #endif
                 case "update.dismiss-notice":
                     result = try Self.value(updates.dismissNotice())
                 default:
@@ -1605,3 +1612,17 @@ package final class PlayhouseBridgeRuntime {
         }
     }
 }
+
+#if os(Linux)
+extension PlayhouseBridgeRuntime {
+    /// update.launched's desktopProcessID: the desktop app's main process, kept out of the command
+    /// switch so its throwing check doesn't add to that switch's type checking.
+    static func desktopProcessID(_ value: BridgeValue?) throws -> Int32? {
+        guard let value else { return nil }
+        guard let id = value.int, id > 0, id <= Int(Int32.max) else {
+            throw BridgeCommandError(code: "invalid_argument", message: "desktopProcessID must be a process ID.")
+        }
+        return Int32(id)
+    }
+}
+#endif

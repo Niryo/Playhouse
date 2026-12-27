@@ -2,8 +2,10 @@
 # Builds, on this machine, everything the Linux runner needs to run the Electron
 # Playwright cases, so the runner downloads, installs and builds nothing:
 #   - a dependencies archive: node_modules installed from electron's lockfile (pure JavaScript at test time: the
-#     native packages are build tools, which only run here) and the Electron Linux x64
-#     runtime, checked against the electron package's pinned checksums. It changes only
+#     native packages are build tools, which only run here, except node-pty, whose Linux addon the
+#     runner compiles with its toolchain from the headers below), the Electron Linux x64 runtime,
+#     checked against the electron package's pinned checksums, and Electron's Node headers,
+#     checked against their SHASUMS256.txt. It changes only
 #     with the lockfile, is cached here by lockfile, and the runner keeps it by content
 #     digest, so a rerun uploads nothing for it.
 #   - an app archive: electron/out, built here from the working tree on every run and
@@ -31,7 +33,7 @@ pnpm=(corepack pnpm)
 cd electron
 
 # Bump when the archive layout changes.
-format=3
+format=4
 key="$( { echo "format $format"; cat pnpm-lock.yaml package.json; } | shasum -a 256 | cut -d' ' -f1)"
 deps="$cache/deps-$key.tar.gz"
 if [[ ! -s "$deps" || ! -s "$deps.sha256" ]]; then
@@ -53,6 +55,20 @@ if [[ ! -s "$deps" || ! -s "$deps.sha256" ]]; then
   fi
   mkdir "$staging/runtime"
   unzip -q "$cache/$archive" -d "$staging/runtime"
+  # node-pty 1.1.0 ships no Linux prebuild; test-in-container.sh builds its addon against these,
+  # as build-electron-deb.sh does (the same cache as electron-deb-inputs.sh).
+  headers="node-v$version-headers.tar.gz"
+  if [[ ! -s "$cache/$headers" ]]; then
+    base="https://artifacts.electronjs.org/headers/dist/v$version"
+    curl --retry 3 -fLsS --max-time 300 "$base/SHASUMS256.txt" -o "$cache/headers-$version.sha256"
+    curl --retry 3 -fLsS --max-time 300 "$base/$headers" -o "$cache/$headers.partial"
+    expected="$(awk -v name="$headers" '$2 == name { print $1 }' "$cache/headers-$version.sha256")"
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "No checksum for $headers" >&2; exit 1; }
+    echo "$expected  $cache/$headers.partial" | shasum -a 256 -c --quiet -
+    mv -f "$cache/$headers.partial" "$cache/$headers"
+  fi
+  mkdir "$staging/headers"
+  tar -xzf "$cache/$headers" -C "$staging/headers" --strip-components 1
   # Leave out Electron's macOS app and its path.txt (which names the macOS executable, so the
   # runtime override falls back to runtime/electron) and the macOS-only native build tools.
   # Compressed (about a third of the size), since the first upload of a lockfile goes over SSH.
@@ -61,7 +77,7 @@ if [[ ! -s "$deps" || ! -s "$deps.sha256" ]]; then
     --exclude 'node_modules/.pnpm/electron@*/node_modules/electron/path.txt' \
     --exclude 'node_modules/.pnpm/@esbuild+darwin-*' --exclude 'node_modules/.pnpm/@rollup+rollup-darwin-*' \
     --exclude 'node_modules/.pnpm/fsevents@*' \
-    -C "$staging" node_modules runtime
+    -C "$staging" node_modules runtime headers
   shasum -a 256 "$deps.partial" | cut -d' ' -f1 > "$deps.sha256"
   mv -f "$deps.partial" "$deps"
   # Keep the two newest dependency archives.
@@ -72,7 +88,7 @@ echo "Building the Electron app for the Linux runner." >&2
 # Build against the same lockfile the archive was installed from (close to free when current).
 "${pnpm[@]}" install --frozen-lockfile --prefer-offline >&2
 "${pnpm[@]}" check >&2
-"${pnpm[@]}" build >&2
+PLAYHOUSE_TEST_BUILD=1 "${pnpm[@]}" build >&2
 app="$output/electron-app.tar.gz"
 # Byte-stable for the same build (sorted entries, no times or owners, gzip without a timestamp),
 # so rsync sends nothing when an unchanged rerun produces the same out/.

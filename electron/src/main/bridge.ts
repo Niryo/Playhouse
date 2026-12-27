@@ -812,6 +812,8 @@ export function executableVersion(provider: string, fixture: Record<string, stri
   }
 }
 
+/** The update commands the window sends (UpdateController). */
+const updateCommands = ['update.status', 'update.check', 'update.download', 'update.cancel', 'update.install', 'update.launched', 'update.dismiss-notice']
 const statuses = ['Review', 'Done']
 /** The most Done tasks the archive reads at once. */
 export const archivePage = 40
@@ -823,6 +825,12 @@ const operationTimeout = 120_000
 
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
+  /**
+   * The launcher's first `status`, which replaces a daemon an older binary left running before
+   * anything reaches it (BridgeDaemonLauncher greets each socket once); unlike `startup`, a
+   * reconnect never resets it.
+   */
+  let launch: Promise<unknown> | undefined
   // DaemonClient.warmModelCatalogs: each provider's model list is refreshed once the daemon first
   // runs, so a composer opened afterwards names its model from the cache.
   /**
@@ -877,6 +885,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (variables[name]) fixture[argument] = variables[name]!
     }
     if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) fixture.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
+    // BridgeContract.updateOverrideArguments: a test's local release feed, listing, key and install
+    // location, which only a test build's daemon honors.
+    if (process.env.PLAYHOUSE_TEST_BUILD === '1') for (const [name, argument] of [['PLAYHOUSE_E2E_UPDATE_FEED_URL', '__updateFeedURL'], ['PLAYHOUSE_E2E_UPDATE_API_URL', '__updateReleaseAPIURL'],
+      ['PLAYHOUSE_E2E_UPDATE_PUBLIC_KEY', '__updatePublicKey'], ['PLAYHOUSE_E2E_UPDATE_TARGET_APP', '__updateTargetApp']]) {
+      if (variables[name]) fixture[argument] = variables[name]!
+    }
   }
   // DaemonClient.Configuration: the caller's Codex home, so the window, the CLI and the daemon
   // share one Codex app-server and read the same threads.
@@ -1267,6 +1281,42 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       // The card mounts each built-in plugin only while it is enabled, as PluginSlot does.
       return { modes, modeEnabled: mode?.enabled !== false, linksEnabled: links?.enabled !== false }
     },
+    /**
+     * An update command (UpdateController's), with update.download's progress. A daemon that is
+     * stopping (an installer stopped it, or `daemon shutdown`) refuses it as exiting without running
+     * it, so it is sent again, as BridgeDaemonLauncher.shouldRetry sends the CLI's, to the daemon
+     * that follows, which the Swift launcher starts.
+     */
+    async update(command: string, args: Record<string, unknown> = {}, progress?: (fraction: number) => void): Promise<unknown> {
+      if (!updateCommands.includes(command)) throw Error('Invalid update command')
+      const deadline = Date.now() + 20_000
+      for (let attempt = 0; ; attempt++) {
+        try {
+          // The first attempt goes to the daemon now rather than after a reconnect the window's
+          // watch has started, as the native window's request does: a daemon that is exiting
+          // refuses it, and it is sent again to the daemon that follows. It still waits for the
+          // launch's greeting, so an older binary's daemon never answers it. A download waits for
+          // the reconnect too: a stream that never connected ends without a refusal to retry on.
+          await (attempt > 0 || command === 'update.download' ? startup : launch)
+          if (command !== 'update.download') return await request(command, undefined, args, 60_000)
+          let failure: { message: string; code?: string } | undefined
+          const download = stream(command, args, (type, payload) => {
+            const fraction = (payload as { progress?: unknown } | undefined)?.progress
+            if (type === 'update_progress' && typeof fraction === 'number' && Number.isFinite(fraction)) progress?.(fraction)
+          }, error => { failure = error })
+          const result = await download.done
+          if (result !== null) return result
+          throw failure ? new BridgeError(failure.message, failure.code) : Error('Bridge closed')
+        } catch (error) {
+          const refused = error instanceof BridgeError && error.code === 'daemon_exiting'
+          // A refused request never ran; one whose daemon went away before answering may have.
+          const unreachable = !(error instanceof BridgeError) && /ECONNREFUSED|ENOENT/.test(String((error as { code?: string })?.code ?? error))
+          if (!(refused || unreachable) || Date.now() > deadline) throw error
+          await delay(100)
+          startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 }).catch(() => undefined)
+        }
+      }
+    },
     /** An app event for the daemon's plugin services: the pull request mode follows Green and Merge tasks on app.focus. */
     async appEvent(name: 'app.focus' | 'app.launched'): Promise<void> {
       await startup
@@ -1463,9 +1513,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       for (;;) {
         try {
           // Delegate startup locking and stale binary detection to the Swift launcher.
-          startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
-          await startup
-          startup = undefined
+          const own = startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
+          launch ??= own.catch(() => undefined)
+          await own
+          // A request's own retry may have started a newer one meanwhile.
+          if (startup === own) startup = undefined
           warmModelCatalogs()
           const start = Date.now()
           try {

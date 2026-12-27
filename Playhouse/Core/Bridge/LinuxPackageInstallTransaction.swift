@@ -28,7 +28,7 @@ package enum LinuxPackageInstallTransaction {
         guard POSIX.isEffectiveRoot else {
             throw ReleaseVerificationError.rejected("Installing an update requires package administrator authorization.")
         }
-        let parent = URL(fileURLWithPath: "/var/cache/playhouse", isDirectory: true)
+        let parent = LinuxPackageRelease.package.cacheDirectory
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         return try POSIX.withExclusiveFileLock(at: parent.appendingPathComponent("update.lock").path) {
             let scratch = parent.appendingPathComponent(UUID().uuidString, isDirectory: true)

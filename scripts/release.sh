@@ -2,7 +2,7 @@
 # Builds, signs and publishes a Playhouse release from this Mac to GitHub
 # (Niryo/Playhouse). See docs/release-system.md.
 #
-#   scripts/release.sh <version> [--notes-file <path>] [--skip-tests] [--dry-run]
+#   scripts/release.sh <version> [--notes-file <path>] [--skip-tests] [--electron] [--dry-run]
 #   scripts/release.sh --bump patch|minor|major [...]
 #
 # Run it from the primary checkout, on master, with a clean tree, after
@@ -10,6 +10,9 @@
 # into /tmp/playhouse-release/<version> without tagging or publishing.
 # Without --notes-file, the script drafts notes from the changes since the last
 # release using Claude Opus or GPT-6 Sol. You review them before anything is built.
+# --electron also packages the Electron app (Playhouse Electron.app) around the
+# same Release CLI and daemon and attaches it, with its own signed feed
+# (playhouse-electron-release.json), to the same release.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -30,13 +33,15 @@ bump=""
 notes_file=""
 skip_tests=false
 dry_run=false
+electron=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --bump) bump="${2:?--bump needs patch, minor or major}"; shift 2 ;;
     --notes-file) notes_file="${2:?--notes-file needs a path}"; shift 2 ;;
     --skip-tests) skip_tests=true; shift ;;
     --dry-run) dry_run=true; shift ;;
-    -h|--help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --electron) electron=true; shift ;;
+    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) [[ -z "${version}" ]] || die "only one version"; version="${1#v}"; shift ;;
   esac
@@ -81,6 +86,12 @@ elif newer 0.1.0 "${version}"; then
   die "the first release is 0.1.0 or later (got ${version})."
 fi
 tag="v${version}"
+# Installed Electron copies read the latest release's playhouse-electron-release.json, so once
+# a release carries it every later one must too.
+if ! ${electron} && [[ -n "${latest}" ]] && gh release view "v${latest}" --repo "${repository}" --json assets --jq '.assets[].name' \
+  | grep -qx 'playhouse-electron-release.json'; then
+  die "v${latest} ships the Electron app; pass --electron so installed Electron copies keep a feed."
+fi
 git -C "${repository_root}" rev-parse -q --verify "refs/tags/${tag}" >/dev/null && die "tag ${tag} already exists."
 
 public_key="$(sed -n 's/.*static let publicKey = "\([^"]*\)".*/\1/p' "${repository_root}/Playhouse/Core/Bridge/ReleaseSigningKey.swift")"
@@ -88,10 +99,10 @@ public_key="$(sed -n 's/.*static let publicKey = "\([^"]*\)".*/\1/p' "${reposito
 security find-identity -v -p codesigning | grep -q "\"${certificate_name}\"" \
   || die "no \"${certificate_name}\" certificate; run scripts/release-setup.sh."
 printf 'Reading the manifest signing key from the keychain (macOS may ask to allow it)...\n'
-PLAYHOUSE_RELEASE_PRIVATE_KEY="$(security find-generic-password -s "${manifest_key_service}" -a "${manifest_key_account}" -w)" \
+release_key="$(security find-generic-password -s "${manifest_key_service}" -a "${manifest_key_account}" -w)" \
   || die "no \"${manifest_key_service}\" keychain item; run scripts/release-setup.sh."
-export PLAYHOUSE_RELEASE_PRIVATE_KEY
-[[ "$("${repository_root}/scripts/release-tool.sh" public-key)" == "${public_key}" ]] \
+unset PLAYHOUSE_RELEASE_PRIVATE_KEY
+[[ "$(PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" public-key)" == "${public_key}" ]] \
   || die "the keychain's manifest key doesn't match ReleaseSigningKey.swift."
 
 draft_notes() {
@@ -220,9 +231,56 @@ info = {
 }
 Path(path).write_text(json.dumps(info, indent=2, sort_keys=True), encoding="utf-8")
 PY
-"${repository_root}/scripts/release-tool.sh" sign "${output}/release-info.json" > "${output}/playhouse-release.json"
-unset PLAYHOUSE_RELEASE_PRIVATE_KEY
-ls -lh "${archive}" "${output}/playhouse-release.json"
+PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" sign "${output}/release-info.json" > "${output}/playhouse-release.json"
+release_assets=("${archive}" "${output}/playhouse-release.json")
+
+if ${electron}; then
+  step "Packaging the Electron app"
+  electron_root="${repository_root}/electron"
+  # electron-builder signs every binary in the bundle, including the CLI and daemon it copies
+  # from the signed native build, with the release certificate (see electron/electron-builder.cjs).
+  (cd "${electron_root}" && corepack pnpm install --frozen-lockfile && node node_modules/electron/install.js && PLAYHOUSE_TEST_BUILD=0 corepack pnpm build)
+  (cd "${electron_root}" && PLAYHOUSE_BIN="${app}/Contents/MacOS" PLAYHOUSE_VERSION="${version}" \
+    PLAYHOUSE_BUILD_NUMBER="${build_number}" PLAYHOUSE_GIT_COMMIT="${commit}" PLAYHOUSE_RELEASE_CHANNEL=stable \
+    PLAYHOUSE_ELECTRON_SIGNING_IDENTITY="${certificate_name}" \
+    corepack pnpm exec electron-builder --config electron-builder.cjs --mac --arm64 --dir \
+      -c.directories.output="${output}/electron")
+  electron_app="${output}/Playhouse Electron.app"
+  ditto "${output}/electron/mac-arm64/Playhouse Electron.app" "${electron_app}"
+  codesign --verify --strict --deep --verbose=2 "${electron_app}"
+  reported="$("${electron_app}/Contents/MacOS/playhouse-cli" version)"
+  python3 - "${reported}" "${version}" "${build_number}" "${commit}" <<'PY'
+import json, sys
+result = json.loads(sys.argv[1])["result"]
+expected = {"version": sys.argv[2], "build": sys.argv[3], "commit": sys.argv[4], "channel": "stable", "bundleIdentifier": "com.playhouse.electron"}
+wrong = {key: (result.get(key), value) for key, value in expected.items() if result.get(key) != value}
+if wrong:
+    sys.exit(f"release: the Electron app's CLI reports {wrong}")
+PY
+  verification="$("${electron_app}/Contents/MacOS/playhouse-cli" update verify-bundle --bundle "${electron_app}" --version "${version}")" \
+    || die "the Electron app's own update check rejects the build: ${verification}"
+  electron_archive="${output}/Playhouse-Electron-${version}.zip"
+  ditto -c -k --keepParent "${electron_app}" "${electron_archive}"
+  # The same release information, pointing at the Electron archive.
+  python3 - "${output}/release-info.json" "${output}/electron-release-info.json" "${electron_archive}" "${repository}" "${tag}" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+source, path, archive, repository, tag = sys.argv[1:]
+info = json.loads(Path(source).read_text(encoding="utf-8"))
+data = Path(archive).read_bytes()
+info["asset"] = {
+    "name": Path(archive).name,
+    "url": f"https://github.com/{repository}/releases/download/{tag}/{Path(archive).name}",
+    "size": len(data),
+    "sha256": hashlib.sha256(data).hexdigest(),
+}
+Path(path).write_text(json.dumps(info, indent=2, sort_keys=True), encoding="utf-8")
+PY
+  PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" sign "${output}/electron-release-info.json" > "${output}/playhouse-electron-release.json"
+  release_assets+=("${electron_archive}" "${output}/playhouse-electron-release.json")
+fi
+unset release_key
+ls -lh "${release_assets[@]}"
 
 if ${dry_run}; then
   printf '\nDry run done; nothing was tagged or published. Artifacts are in %s\n' "${output}"
@@ -236,7 +294,7 @@ git -C "${repository_root}" push origin "${tag}"
 # files are still uploading.
 gh release create "${tag}" --repo "${repository}" --draft --verify-tag \
   --title "Playhouse ${version}" --notes-file "${notes_file}" \
-  "${archive}" "${output}/playhouse-release.json"
+  "${release_assets[@]}"
 gh release edit "${tag}" --repo "${repository}" --draft=false --latest
 
 step "Checking the public feed"

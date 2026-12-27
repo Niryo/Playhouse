@@ -12,6 +12,7 @@
   import SettingsPage from './shell/SettingsPage.svelte'
   import TaskView from './shell/TaskView.svelte'
   import TitleBar from './shell/TitleBar.svelte'
+  import UpdateStatusBar from './shell/updates/UpdateStatusBar.svelte'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -43,7 +44,7 @@
   let debug = $state(false)
   onMount(() => {
     client.mount()
-    void window.playhouse.windowInfo().then(info => { title = info.title; debug = info.debug })
+    void window.playhouse.windowInfo(true).then(info => { title = info.title; debug = info.debug })
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
     const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
     return () => { unsubscribe(); commands(); client.unmount() }
@@ -87,6 +88,7 @@
 
 <div class="window">
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
+  {#if linux}<UpdateStatusBar />{/if}
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
       <Board {nav} tasks={board.data} epics={epics.data} labels={labels.data} {connection} {creating} {newTask} {refresh} />

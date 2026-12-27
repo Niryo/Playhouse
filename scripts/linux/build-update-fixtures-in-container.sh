@@ -3,6 +3,15 @@
 set -euo pipefail
 
 scratch="$1"
+# playhouse (the GTK app) or playhouse-electron (the Electron app, from /electron-inputs).
+package="${2:-playhouse}"
+case "$package" in
+  playhouse) root=usr/lib/playhouse; application=usr/lib/playhouse/playhouse; manifest=playhouse-linux-release.json ;;
+  playhouse-electron)
+    root=usr/lib/playhouse-electron; application=usr/lib/playhouse-electron/playhouse-electron
+    manifest=playhouse-electron-linux-release.json ;;
+  *) exit 2 ;;
+esac
 mkdir -p /work /fixtures/public /fixture-keys
 chmod 700 /fixture-keys
 tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Playhouse Vendor |
@@ -42,7 +51,11 @@ PY
 
 printf 'Local Playhouse signed-update fixture.\n' >/fixture-keys/notes
 mkdir /fixture-build
-bash /src/scripts/linux/build-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture
+if [[ "$package" == playhouse ]]; then
+  bash /src/scripts/linux/build-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture
+else
+  bash /src/scripts/linux/build-electron-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture /electron-inputs
+fi
 
 sign_manifest() {
   openssl pkeyutl -sign -rawin -inkey /fixture-keys/signing.pem \
@@ -67,15 +80,20 @@ PY
 for version in 0.1.10 0.1.11 0.1.12 0.1.13; do
   destination="/fixtures/public/releases/download/v$version"
   mkdir -p "$destination"
-  archive="$destination/playhouse_${version}_arm64.deb"
+  archive="$destination/${package}_${version}_arm64.deb"
   if [[ "$version" == 0.1.10 ]]; then
-    mv /fixture-build/playhouse_0.1.10_arm64.deb "$archive"
+    mv "/fixture-build/${package}_0.1.10_arm64.deb" "$archive"
   else
     tree="$(mktemp -d /fixture-build/repack.XXXXXX)"
-    dpkg-deb --raw-extract /fixtures/public/releases/download/v0.1.10/playhouse_0.1.10_arm64.deb "$tree"
+    dpkg-deb --raw-extract "/fixtures/public/releases/download/v0.1.10/${package}_0.1.10_arm64.deb" "$tree"
     sed -i -E "s/^Version: .*/Version: $version/" "$tree/DEBIAN/control"
-    sed -i -E "s/0[.]1[.]10/$version/g" "$tree/usr/lib/playhouse/release.json"
-    if [[ "$version" == 0.1.12 ]]; then chmod 644 "$tree/usr/lib/playhouse/playhouse"; fi
+    sed -i -E "s/0[.]1[.]10/$version/g" "$tree/$root/release.json"
+    if [[ "$package" == playhouse-electron ]]; then
+      # Only disposable signed fixtures expose a port after the installer relaunches them.
+      sed -i '2i require("electron").app.commandLine.appendSwitch("remote-debugging-port", "9333");' "$tree/$root/resources/app/out/main/index.js"
+      sed -i -E "s/0[.]1[.]10/$version/g" "$tree/$root/resources/app/package.json"
+    fi
+    if [[ "$version" == 0.1.12 ]]; then chmod 644 "$tree/$application"; fi
     if [[ "$version" == 0.1.13 ]]; then
       printf '#!/bin/sh\necho "This fixture package cannot be installed." >&2\nexit 1\n' >"$tree/DEBIAN/preinst"
       chmod 755 "$tree/DEBIAN/preinst"
@@ -84,10 +102,10 @@ for version in 0.1.10 0.1.11 0.1.12 0.1.13; do
     rm -rf -- "$tree"
   fi
   python3 /src/scripts/linux/release-manifest.py "$archive" "$version" --build "$version" \
-    --commit local-update-fixture --notes /fixture-keys/notes \
+    --commit local-update-fixture --notes /fixture-keys/notes --package-name "$package" \
     --asset-url "https://127.0.0.1:18443/releases/download/v$version/$(basename "$archive")" \
     >/fixture-keys/payload.json
-  sign_manifest "$destination/playhouse-linux-release.json"
+  sign_manifest "$destination/$manifest"
 done
 
 python3 - <<'PY'

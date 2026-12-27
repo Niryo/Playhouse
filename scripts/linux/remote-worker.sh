@@ -266,7 +266,9 @@ if [[ "$action" == home-* ]]; then
   kill -0 "$IDLE_GUARD_PID"
   [[ "$(loginctl show-seat seat0 -p ActiveSession --value)" == "$session" ]]
 fi
-"${podman[@]}" run "${seat[@]}" --rm --memory=5g --memory-swap=5g --pull=never --init --timeout "$limit" --name "$container" \
+# A full PlayhouseCore compile peaks at about 6.1 GB, so 5 GB gets it killed; the
+# runner has 7.5 GB, which leaves room only while its desktop session stays light.
+"${podman[@]}" run "${seat[@]}" --rm --memory=7g --memory-swap=7g --pull=never --init --timeout "$limit" --name "$container" \
   -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" "${electron_mounts[@]}" \
   -v "$root/run/artifacts:$destination" \
   -e "PLAYHOUSE_PERF_REVISION=$revision" -e "PLAYHOUSE_PERF_SNAPSHOT=$snapshot_hash" \
