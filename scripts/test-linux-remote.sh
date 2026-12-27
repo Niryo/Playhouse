@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-  echo "Usage: $0 core | electron OUTPUT [--atoms] [--case ID ...] | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
+  echo "Usage: $0 core | (installed|electron-installed|update|electron-update) OUTPUT | electron OUTPUT [--atoms] [--case ID ...] | bridge (--case ID ... | --ported) | ui OUTPUT (--case ID ... | --all) | screens OUTPUT | atoms OUTPUT | desktop-ui OUTPUT --case ID ... | desktop-screens OUTPUT | home-perf OUTPUT [benchmark options] | desktop-perf OUTPUT [benchmark options] | perf OUTPUT [--sizes small,large] [--runs N] [--soak-minutes N] [--idle-seconds N] [--only LIST] | status | clean" >&2
   exit 2
 }
 mode="${1:-}"
@@ -17,18 +17,27 @@ output=
 case "$mode" in
   core|status|clean) (( $# == 0 )) || usage ;;
   bridge) (( $# )) || usage ;;
-  electron|ui|screens|atoms|desktop-ui|desktop-screens|home-perf|desktop-perf|perf)
+  installed|electron-installed|update|electron-update|electron|ui|screens|atoms|desktop-ui|desktop-screens|home-perf|desktop-perf|perf)
     output="${1:-}"
     [[ -n "$output" && ! -e "$output" && ! -L "$output" ]] || usage
     [[ "$output" == /* ]] || output="$PWD/$output"
     shift
     if [[ "$mode" == *ui ]]; then (( $# )) || usage
-    elif [[ "$mode" != *perf && "$mode" != electron ]]; then (( $# == 0 )) || usage; fi ;;
-  installed) echo 'Installed tests require ARM64. Remote desktop is x86_64. No local fallback.' >&2; exit 2 ;;
+    elif [[ "$mode" != *perf && "$mode" != electron && "$mode" != *installed ]]; then (( $# == 0 )) || usage; fi ;;
   *) usage ;;
 esac
 args=
-if [[ "$mode" == bridge && $# == 1 && "$1" == --ported ]]; then
+if [[ "$mode" == *installed ]]; then
+  registry="$(python3 "$(dirname "$0")/check-test-parity.py" --list-linux-installed)"
+  [[ -n "$registry" ]]
+  while (( $# )); do
+    [[ "$1" == --case && "${2:-}" =~ ^test_[a-zA-Z0-9_]+$ && " $args " != *" $2 "* ]] || usage
+    grep -Fxq "$2" <<< "$registry" || usage
+    args="$args $2"
+    shift 2
+  done
+  if [[ -n "$args" ]]; then registry="$(printf '%s\n' $args)"; fi
+elif [[ "$mode" == bridge && $# == 1 && "$1" == --ported ]]; then
   args=--ported
 elif [[ "$mode" == ui && $# == 1 && "$1" == --all ]]; then
   args=
@@ -102,7 +111,9 @@ bash scripts/linux/source-snapshot.sh "$temp/src.tar.gz"
 # The Electron cases run a bundle built here (scripts/linux/electron-bundle.sh); the runner
 # downloads, installs and builds nothing, and keeps the dependencies archive between runs.
 electron_bundle=""
-if [[ "$mode" == electron ]]; then
+if [[ "$mode" == electron-* ]]; then
+  electron_bundle="$(bash scripts/linux/electron-bundle.sh "$temp" amd64-test)"
+elif [[ "$mode" == electron ]]; then
   electron_bundle="$(bash scripts/linux/electron-bundle.sh "$temp")"
 fi
 result=0
@@ -178,5 +189,11 @@ if [[ -n "$output" && -s "$temp/results.tar" ]]; then
 elif [[ -n "$output" && $result == 0 ]]; then
   echo 'Missing remote artifacts' >&2
   exit 1
+fi
+if [[ "$result" == 0 ]]; then
+  case "$mode" in
+    installed|electron-installed|update|electron-update)
+      python3 scripts/linux/package-evidence.py --verify "$mode" "$output" <<< "${registry:-}" ;;
+  esac
 fi
 exit "$result"
