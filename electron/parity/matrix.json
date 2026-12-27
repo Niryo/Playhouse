@@ -68,7 +68,9 @@
     {"id": "updates", "name": "Updates", "owner": "15", "electron": "partial", "views": ["Playhouse/App/UpdateController.swift"], "states": ["Update button", "release notes", "download progress", "restart now"], "fixtures": []}
   ],
   "acceptedWeakening": [
-    {"kind": "assertions", "id": "test_codex_async_question_queued_answer_retries", "suite": "playwright", "from": 35, "to": 34, "reason": "The reopened card must still show Pending. The test now uses expect.poll to wait up to 10 seconds for the transcript to load. The static counter omits expect.poll, although the same cardShows check and toBe(true) assertion remain."}
+    {"kind": "assertions", "id": "test_codex_async_question_queued_answer_retries", "suite": "playwright", "from": 35, "to": 34, "reason": "The reopened card must still show Pending. The test now uses expect.poll to wait up to 10 seconds for the transcript to load. The static counter omits expect.poll, although the same cardShows check and toBe(true) assertion remain."},
+    {"kind": "assertions", "id": "test_prompt_suggestion_claude_native", "suite": "playwright", "from": 19, "to": 18, "reason": "Removed the CLI comment fixture and its answer existence check. The test requires a visible answer, selects its text, adds the comment in the UI and polls for the pending count and delivery with the typed prompt. The counter omits polling assertions."},
+    {"kind": "assertions", "id": "test_claude_pending_plan_mode_question_recovers_in_plan_mode", "suite": "playwright", "from": 15, "to": 14, "reason": "The same Waiting Response status assertion now uses expect.poll for up to 15 seconds while the recovery turn finishes. The counter omits polling assertions."}
   ],
   "cases": {
     "test_agents_info_usage_recovers_when_account_reads_fail": {"owner": "12", "status": "ported", "replacement": "playwright", "platforms": ["cli-macos", "ui-macos", "cli-linux", "ui-linux"], "playwright": "electron/tests/agents-info.spec.ts", "expectationHash": "22410d6c7be58566", "note": "Every native assertion is ported, with the same Codex app-server and Claude Code fixtures and their account-read error markers."},
