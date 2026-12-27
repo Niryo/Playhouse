@@ -5,8 +5,12 @@
 # installs with APT and reopens the new version on the same data; a release whose app cannot
 # start is rolled back to the version that was installed. The GTK app's installed cases
 # (installed-cases/, test-update-installation.sh) cover the same daemon paths with the native window.
+# With a case ID it runs that installed case instead (electron-installed-cases/<id>.sh), after
+# the baseline the GTK cases start from: 0.1.10 open on one task, its check finding only a
+# release for a newer Ubuntu.
 set -euo pipefail
 work="$1"
+test_case="${2:-}"
 [[ "$work" =~ ^/var/tmp/playhouse-electron-update\.[A-Za-z0-9]+$ ]]
 [[ "$(uname -m)" == aarch64 && -f /.dockerenv ]]
 app=/usr/bin/playhouse-electron
@@ -16,6 +20,10 @@ export HOME="$work/home" XDG_CONFIG_HOME="$work/config" TMPDIR="$work/temporary"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$TMPDIR"
 export XDG_RUNTIME_DIR="$work/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
+# The package's fixed bridge service (/usr/bin/playhouse-electron-cli) and the socket the window
+# and the CLI derive from it (electron/profile.mjs bridgeSocket); the daemon logs beside it.
+service=com.playhouse.app.worktree.we1ec700000000001.bridge
+socket="$XDG_RUNTIME_DIR/playhouse/$(printf '%s' "$service" | sha256sum | cut -c1-32).sock"
 # The packaged app's profile (electron/profile.mjs): its data folder, and the bridge service the CLI shares with it.
 profile="$XDG_CONFIG_HOME/Playhouse Electron"
 updates="$profile/playhouse/Updates"
@@ -58,12 +66,16 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
-  if (( status != 0 )); then window capture "$work/screenshots/failure.png" 2>>"$work/window.log"; fi
+  if (( status != 0 )); then
+    window capture "$work/screenshots/failure.png" 2>>"$work/window.log"
+    ps -eo pid,ppid,pgid,sid,stat,lstart,args >"$work/processes-failure.log" 2>&1
+  fi
   if [[ -s "$updates/desktop.json" ]]; then
     pid="$(desktop_pid)"
     if [[ "$(readlink -f "/proc/$pid/exe")" == /usr/lib/playhouse-electron/playhouse-electron ]]; then kill "$pid"; fi
   fi
   if [[ -n "${server:-}" ]]; then kill "$server" 2>/dev/null || true; fi
+  if [[ -n "$test_case" ]] && declare -F case_cleanup >/dev/null; then case_cleanup; fi
   "$cli" daemon shutdown >/dev/null 2>&1 || true
   sudo -n rm -f -- "$rule" "$ca"
   sudo -n update-ca-certificates >/dev/null 2>&1
@@ -72,27 +84,55 @@ cleanup() {
 trap cleanup EXIT
 # The disposable container's stand-in for the administrator's approval; pkexec and the complete
 # signed APT transaction still run.
-python3 - "$(id -un)" "$work/package-authorization.rules" <<'POLKIT'
+# The installed cases' approval takes four seconds, as the GTK cases' rule does.
+python3 - "$(id -un)" "$work/package-authorization.rules" "${test_case:+yes}" <<'POLKIT'
 import json
 from pathlib import Path
 import sys
 
+delay = "        polkit.spawn(['/usr/bin/sleep', '4']);\n" if sys.argv[3] else ""
 Path(sys.argv[2]).write_text("""
 polkit.addRule(function(action, subject) {
     if (action.id === 'com.playhouse.electron.update' && subject.user === %s &&
         action.lookup('program') === '/usr/lib/playhouse-electron/resources/bin/playhouse-package-installer') {
-        return polkit.Result.YES;
+%s        return polkit.Result.YES;
     }
 });
-""" % json.dumps(sys.argv[1]))
+""" % (json.dumps(sys.argv[1]), delay))
 POLKIT
 sudo -n install -m 644 "$work/package-authorization.rules" "$rule"
 sudo -n install -m 644 "$work/server-cert.pem" "$ca"
 sudo -n update-ca-certificates >/dev/null
-select_offer 0.1.10
+if [[ -n "$test_case" ]]; then cp "$work/public/incompatible-linux-release.json" "$latest"; else select_offer 0.1.10; fi
 python3 "$work/serve-packages.py" >"$work/server.log" 2>&1 &
 server=$!
 poll 15 python3 -c 'from urllib.request import urlopen; urlopen("https://127.0.0.1:18443/releases/latest/download/playhouse-electron-linux-release.json", timeout=3).close()'
+
+if [[ -n "$test_case" ]]; then
+  [[ "$test_case" =~ ^test_[a-zA-Z0-9_]+$ ]]
+  # A failed step names its line, as the case's output otherwise ends without saying which.
+  set -E
+  # The provider fixtures' Claude Code is on the PATH, as a person's is (test-electron-update-in-container.sh).
+  export PATH="$work:$PATH"
+  trap 'printf "Failed at %s:%s: %s\n" "${BASH_SOURCE[0]##*/}" "$LINENO" "$BASH_COMMAND" >&2' ERR
+  printf 'Electron Linux installed baseline: 0.1.10 open on one task, nothing compatible offered\n'
+  [[ "$(installed_version)" == 0.1.10 ]]
+  git init -q -b main "$work/repository"
+  git -C "$work/repository" -c user.name=Playhouse -c user.email=fixture@example.invalid commit --allow-empty -qm 'Update fixture baseline'
+  title='Electron updater task persists'
+  task="$("$cli" task create --title "$title" --prompt 'Electron update' --root "$work/repository" | result_field id)"
+  "$app" --remote-debugging-port="$port" >"$work/electron.log" 2>&1 &
+  first_app=$!
+  poll 30 new_desktop 0
+  [[ "$(desktop_pid)" == "$first_app" ]]
+  poll 30 card_shows "$task" "$title"
+  [[ "$("$cli" update check | result_field phase)" == upToDate ]]
+  poll 20 read_is update-check-now 'Check for Updates'
+  cases_directory="$(cd "$(dirname "${BASH_SOURCE[0]}")/electron-installed-cases" && pwd)"
+  printf 'Electron Linux installed 1/1: %s\n' "$test_case"
+  source "$cases_directory/$test_case.sh"
+  exit 0
+fi
 
 printf 'Electron Linux updater 1/4: the installed 0.1.10 package is a release that opens on its own data\n'
 [[ "$(installed_version)" == 0.1.10 ]]

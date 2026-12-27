@@ -37,6 +37,35 @@ owner from its ID. Without arguments it fails when the matrix and the repository
 when a native macOS CLI or UI case is missing, or when a port's annotation differs from the
 shared contract. `--summary FILE` writes the outstanding ports by owner as Markdown.
 
+## Reconciliation, completeness and the run ledger
+
+- `baseline.revision` is where Electron 02 took the native baseline. `--reconcile` lists everything
+  the native tree added since then (shared cases, test files and runners, visual fixtures, views)
+  and where each one maps now.
+- Every file that is, defines or runs a test (`TEST_ENTRY_POINTS` in the checker: runner scripts,
+  case modules, checks, unit and Core tests, native and Playwright UI tests, installed cases, perf
+  harnesses) must belong to a suite's `sources` or `entryPoints`. Without that the check fails, so a
+  suite or runner added later can't go unmapped. A native or Playwright test that is not a shared
+  case goes in `nonContractTests`, with its suite and a note.
+- A case whose Linux side runs outside Playwright names that suite in `linuxCounterpart`. The
+  update cases use `linux-update-electron`, which updates the installed .deb. Playwright leaves
+  those specs out of Linux runs instead of skipping them.
+- `--require-complete` fails while any shared case is `pending` or `partial`, and on any
+  `test.skip`, `test.fixme` or `test.only` in a spec. Benchmarks (`bench_*`) are left out of runs by
+  `playwright.config.ts` unless selected by name, so they never count as skipped.
+- `scripts/run-every-suite.py` runs every suite on every platform in its `requiredPlatforms`, using
+  the suite's real runner, and records the run in `suite-runs.json`. Each record holds the commands,
+  the revision and whether the tree had local changes, start and finish times, the expected,
+  executed, passed, failed, skipped and unavailable counts, per-case results, and log and artifact
+  paths. `--case` and `--batch K/N` runs merge into the suite's record per case. The remote Linux
+  runner stops each run after 45 minutes, so the GTK suite runs in batches. `--ledger` fails unless
+  every suite has passed on each required platform, with every case it defines, and with nothing
+  failed, skipped or unavailable. Linux suites record `unavailable` unless
+  `PLAYHOUSE_ALLOW_LINUX_TESTS=1`.
+- CI runs `--require-complete --ledger`. A new shared case therefore needs a passing run of its
+  Playwright, CLI and native UI cases (and its Linux registrations) merged into the ledger, for
+  example `scripts/run-every-suite.py --suite playwright --case test_x`.
+
 ## Weakened coverage
 
 CI runs `scripts/check-electron-parity.py --base <PR base or pushed parent>`. It reads every

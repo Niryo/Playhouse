@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, type MenuItemConstructorOptions, type WebContents } from 'electron'
+import { BrowserWindow, ipcMain, nativeImage, type MenuItemConstructorOptions, type NativeImage, type WebContents } from 'electron'
 import type { PluginAction, PluginList, PluginRecord, PluginSurfaceOperation, PluginSurfaceSpec } from '../api'
 import type { pluginOperations } from './plugins'
 
@@ -8,6 +8,21 @@ type Plugins = ReturnType<typeof pluginOperations>
 const placementTitles: Record<string, string> = {
   mainSidebar: 'Main sidebar', conversationSidebar: 'Conversation sidebar', conversationToolbar: 'Conversation sidebar toolbar',
   composerActions: 'Chat input actions', taskItem: 'Task card', mainSidebarBottom: 'Main sidebar bottom'
+}
+
+/**
+ * The SF Symbol a Plugins menu row leads with, as PluginsMenuContent's AtomMenu icon: a template
+ * image the menu draws in its text color (macOS only; the Linux title bar draws its own menu).
+ */
+const menuIcons = new Map<string, NativeImage | undefined>()
+function menuIcon(name: string): NativeImage | undefined {
+  if (process.platform !== 'darwin' || !/^[a-z0-9.]{1,120}$/.test(name)) return undefined
+  if (!menuIcons.has(name)) {
+    const image = nativeImage.createFromNamedImage(name)
+    if (!image.isEmpty()) image.setTemplateImage(true)
+    menuIcons.set(name, image.isEmpty() ? undefined : image)
+  }
+  return menuIcons.get(name)
 }
 
 /**
@@ -155,7 +170,9 @@ export function registerPluginIPC(plugins: Plugins, authorize: (event: Electron.
         { id: `plugin-${plugin.id}-settings`, label: 'Settings\u2026', toolTip: 'Plugin settings are not available yet', enabled: false }
       )
     }
-    return { id: `plugin-${plugin.id}`, label: `${plugin.name} \u2014 ${placement}${plugin.enabled ? '' : ' (Disabled)'}`, submenu: items }
+    // A row leads with its plugin's icon, or a warning for a plugin that doesn't load.
+    return { id: `plugin-${plugin.id}`, label: `${plugin.name} \u2014 ${placement}${plugin.enabled ? '' : ' (Disabled)'}`,
+      icon: menuIcon(plugin.valid ? plugin.icon : 'exclamationmark.triangle'), submenu: items }
   }
 
   return {
@@ -173,7 +190,7 @@ export function registerPluginIPC(plugins: Plugins, authorize: (event: Electron.
       if (installed.length) items.push({ type: 'separator' }, { label: 'Installed Plugins', enabled: false }, ...installed.map(plugin => pluginItem(plugin, true)))
       if (unsaved.length) {
         items.push({ type: 'separator' }, { label: 'Unsaved Plugins', enabled: false }, ...unsaved.map(session => ({
-          id: `plugin-${session.authoredPluginID}`,
+          id: `plugin-${session.authoredPluginID}`, icon: menuIcon('square.dashed'),
           label: `${session.title} \u2014 ${placementTitles[session.pluginPlacement ?? ''] ?? session.pluginPlacement ?? ''} (Unsaved)`,
           submenu: [
             { id: `plugin-${session.authoredPluginID}-edit`, label: 'Edit\u2026', toolTip: 'Open this plugin\u2019s editor', click: () => void edit(session.authoredPluginID) },

@@ -301,7 +301,11 @@ The panels beside and over a conversation run the daemon commands the CLI runs, 
   handle unless locked (kept in `localStorage`), read the newest ten and older ones ten at a time,
   search by title, and jump to a page by reading only its window (`conversation history --page`,
   then `--after` as the reader scrolls), with Latest and Jump to bottom returning. The New page
-  plus, the New page and Recalling chips sit above the composer.
+  plus, the New page and Recalling chips sit above the composer. The chat's composer sends, steers
+  and stops through the task composer's `ComposerState` (Return sends; a send carries the
+  Recalling chips as `contextPages` and New page as `newPage`), its Stop shows while a turn runs or
+  a question waits (Send takes its place once the draft has text, except while a question waits),
+  and the agent's question form is the transcript's last row, as in a task's conversation.
 - **Parallel pages** (`shell/chat/ParallelBubbles.svelte`, `bubbles.svelte.ts`): Send in parallel
   asks on a new page in a bubble beside the chat (`chat bubble send`), which answers, opens in a
   panel, and closes back into the chat at its placeholder (`chat bubble close`), which can't happen

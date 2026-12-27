@@ -8,11 +8,10 @@ import { fixtureTurnCount } from './support/transcript-live'
 
 /**
  * The "Recalling <page title>" line a standalone chat's turn shows for each earlier page its agent
- * loads with `chat page read` (ChatPageRecallRow). The chat composer's Send is Electron 09's, so
- * the two messages go through `conversation send <chat-id>`; the open chat follows each turn
- * through the daemon's conversation watch, and every line is checked in the window as the native
- * case checks it: live while the turn is held, after it settles, after a later turn and after a
- * relaunch.
+ * loads with `chat page read` (ChatPageRecallRow). Both messages are typed into the chat's
+ * composer and sent with its Send button, as the native case does, and every line is checked in
+ * the window as the native case checks it: live while the turn is held, after it settles, after a
+ * later turn and after a relaunch.
  */
 
 const CASE = 'test_standalone_chat_recalls_loaded_pages'
@@ -28,7 +27,7 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
   let page: Page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openChat(page)
-  const chatID: string = playhouse.cli('chat', 'open').id
+  playhouse.cli('chat', 'open')
   const titles = ['Volcano research', 'Saturn notes']
   const pageIDs = titles.map(title => String(playhouse.cli('chat', 'page', 'new', '--title', title).page.id))
   playhouse.cli('chat', 'page', 'new', '--title', 'Current topic')
@@ -36,13 +35,20 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
   const recallRow = (index: number) => page.getByTestId(`conversation-chat-page-recall-toolu_recall_${index}`)
   const waitForRecallLabel = (index: number, title: string) =>
     until(async () => await exists(recallRow(index)) && await labelOf(recallRow(index)) === `Recalling ${title}`, 10_000)
-  // Electron 09 composer: sent through the CLI.
-  const send = (prompt: string) => playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', prompt)
+  const send = async (prompt: string) => {
+    const composer = page.getByTestId('chat-sidebar').getByTestId('message-composer')
+    await expect(composer, 'The chat shows its composer.').toBeVisible({ timeout: 10_000 })
+    await composer.click()
+    await composer.fill(prompt)
+    const button = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
+    await expect(button, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
+    await button.click()
+  }
 
   const hold = executable + '.recall-hold', ready = executable + '.recall-ready', release = executable + '.recall-release'
   writeFileSync(hold, '')
   const prompt = 'recall-earlier-pages ' + pageIDs.map(id => `page-id:${id}`).join(' ')
-  const first = send(prompt)
+  await send(prompt)
   expect(await until(() => existsSync(ready), 30_000), 'The recalling turn should be held open after its reads.').toBe(true)
   expect(noTurnIsRunning(playhouse), 'The turn is still running while the lines are checked.').toBe(false)
   for (const [index, title] of titles.entries()) {
@@ -56,7 +62,6 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
   writeFileSync(release, '')
   expect(await until(() => fixtureTurnCount(executable, 'recall-earlier-pages') > 0 && noTurnIsRunning(playhouse), 30_000),
     'The recalling turn should finish.').toBe(true)
-  expect((await first.finish()).status, 'The recalling send succeeds.').toBe(0)
   for (const [index, title] of titles.entries()) {
     expect(await waitForRecallLabel(index, title), `The line for ${title} stays once the turn settles.`).toBe(true)
   }
@@ -67,10 +72,9 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
     .toHaveAttribute('data-accessibility-value', /^Collapsed/, { timeout: 10_000 })
   await attachScreenshot(page, CASE, 'standalone-chat-recalling-lines')
 
-  const later = send('recall-earlier-pages')
+  await send('recall-earlier-pages')
   expect(await until(() => fixtureTurnCount(executable, 'recall-earlier-pages') > 1 && noTurnIsRunning(playhouse), 30_000),
     'A later turn should finish.').toBe(true)
-  expect((await later.finish()).status).toBe(0)
   // The later turn is short: at the chat's end its question stays at the top of the transcript with
   // room held under it (TranscriptLayout's latest-turn filler), as in a task's conversation.
   let newest: Awaited<ReturnType<typeof newestTurnAtEnd>>

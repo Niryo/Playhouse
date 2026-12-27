@@ -18,6 +18,7 @@
   import BoardSearch from './board/BoardSearch.svelte'
   import DoneDrawer from './board/DoneDrawer.svelte'
   import KanbanColumn from './board/KanbanColumn.svelte'
+  import LifecycleResetNotice from './board/LifecycleResetNotice.svelte'
   import { manualDoneSources, manualReviewSources, type Status } from './board/model'
   import RenameSheet from './board/RenameSheet.svelte'
   import TreeSheet from './board/TreeSheet.svelte'
@@ -376,6 +377,7 @@
         <ScrollKnob {viewport} {content} orientation="h" shown={hovering || scrolling} />
       {/if}
       <DoneDrawer open={dragged != null && manualDoneSources.has(dragged.status)} drop={dropOn('Done')} />
+      <LifecycleResetNotice ready={tasks !== undefined} />
     </div>
     {#if nav.chatShown && !pageChatID}<ChatPanel {nav} />{/if}
     <!-- A sidebar entry's modal, sidebar or page plugin, over the board (PluginPresentationModifier). -->

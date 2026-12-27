@@ -249,8 +249,10 @@ export class Playhouse {
   }
 
   /** Links a pull request to a task's worktree, as GitHub would have (scripts/seed-task-pr-link.swift). */
-  seedTaskPullRequest(taskID: string, number: number, url: string) {
-    const result = spawnSync(seeder('seed-task-pr-link'), [this.dataDirectory, taskID, String(number), url], { encoding: 'utf8' })
+  seedTaskPullRequest(taskID: string, number: number, url: string, repositoryIndex?: number) {
+    // The repository index picks another of the task's worktrees (seedTaskPullRequest's repositoryIndex).
+    const args = [this.dataDirectory, taskID, String(number), url, ...(repositoryIndex === undefined ? [] : [String(repositoryIndex)])]
+    const result = spawnSync(seeder('seed-task-pr-link'), args, { encoding: 'utf8' })
     expect(result.status, `The task's pull request should be seeded: ${result.stdout}${result.stderr}`).toBe(0)
     expect(result.stdout + result.stderr).toContain(`Seeded linked PR #${number}`)
   }

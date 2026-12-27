@@ -727,6 +727,54 @@ export class TranscriptStore {
     this.revision++
   }
 
+  /** The agent whose read-only conversation covers this one (selectedSubagent), with what was read of it. */
+  subagent = $state.raw<ConversationActivity | undefined>()
+  subagentHistory = $state.raw<ConversationPage | undefined>()
+  subagentError = $state<string | undefined>()
+  subagentLoading = $state(false)
+  private subagentRun = 0
+
+  /**
+   * Opens an agent's conversation (openSubagent): a running agent is read again every two seconds
+   * until it finishes, then once more so its final work and report show. A failed refresh keeps
+   * the work already shown.
+   */
+  openSubagent(activity: ConversationActivity) {
+    const run = ++this.subagentRun
+    this.subagent = activity
+    this.subagentHistory = undefined
+    this.subagentError = undefined
+    this.subagentLoading = true
+    if (!activity.childThreadID) return
+    void (async () => {
+      let running = true
+      while (running && run === this.subagentRun && !this.disposed) {
+        const current = this.activities.find(item => item.id === activity.id) ?? activity
+        running = isActive(current)
+        try {
+          const history = await window.playhouse.subagentHistory(this.taskID, $state.snapshot(current) as ConversationActivity)
+          if (run !== this.subagentRun) return
+          this.subagentHistory = history
+          this.subagentError = undefined
+        } catch (error) {
+          if (run !== this.subagentRun) return
+          if (!this.subagentHistory) this.subagentError = `Couldn't load this agent conversation: ${String(error).replace(/^Error: /, '')}`
+        }
+        this.subagentLoading = false
+        if (running) await new Promise(resolve => setTimeout(resolve, 2_000))
+      }
+    })()
+  }
+
+  /** Back returns to the parent conversation. */
+  closeSubagent() {
+    this.subagentRun++
+    this.subagent = undefined
+    this.subagentHistory = undefined
+    this.subagentError = undefined
+    this.subagentLoading = false
+  }
+
   /** The view closed: stop following, keep what was read for the next open. */
   close() {
     // A reopened conversation starts with its rows folded, as the native view is rebuilt.
@@ -734,6 +782,7 @@ export class TranscriptStore {
     this.collapsed.clear()
     // The model lists may change while the view is closed (a picker refresh); read them again.
     this.requestedModels.clear()
+    this.closeSubagent()
     this.stopRuntime?.()
     this.stopRuntime = undefined
     this.turnActive = false

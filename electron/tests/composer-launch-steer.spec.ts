@@ -262,10 +262,8 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     playhouse.cli('conversation', 'context-mode', taskID, 'set', 'optimized')
     await returnToBoard(page)
     await openTask(page, title)
-    // OUTSTANDING (Electron 10, unsent review comments): the native case checks the composer's
-    // pending-comment-count chip shows the saved comment here, leaves as the send takes the comment
-    // and returns with it once the stopped send restores the draft. The Electron window has no
-    // comments yet, so only the store's pendingCommentCount is checked after the stop.
+    const commentChip = page.getByTestId('pending-comment-count')
+    await expect(commentChip, 'The composer shows the saved comment.').toBeVisible({ timeout: 10_000 })
     const followUp = 'Keep this stopped follow-up.'
     await typeInComposer(page, followUp)
     writeLaunchMarker(executable, 'thread-start-pause')
@@ -275,6 +273,7 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     const diagnosticCount = playhouse.diagnostics().length
     await page.keyboard.press('Enter')
     await expect(stop).toBeVisible({ timeout: 2_000 })
+    await expect(commentChip, 'The send takes the comment off the chip.').toHaveCount(0, { timeout: 2_000 })
     const historyRead = playhouse.startCLI({}, 'conversation', 'history', taskID)
     await expect.poll(() => playhouse.diagnostics().slice(diagnosticCount).some(row => row.event === 'bridge.request.started' &&
       row.command === 'conversation.history' && sameID(row['argument.taskID'], taskID)), { timeout: 3_000, message: 'History reaches the daemon during preflight.' }).toBe(true)
@@ -291,6 +290,7 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     rmSync(`${executable}.thread-start-pause`, { force: true })
     writeLaunchMarker(executable, 'thread-start-release')
     await expect.poll(() => composerValue(page), { timeout: 15_000 }).toBe(followUp)
+    await expect(commentChip, 'The stopped send returns the comment to the chip.').toBeVisible({ timeout: 5_000 })
     await expect.poll(() => taskRecord(playhouse, taskID).pendingCommentCount, { timeout: 5_000 }).toBe(1)
     expect(taskRecord(playhouse, taskID).statusMessage == null).toBe(true)
     expect(await error.count()).toBe(0)

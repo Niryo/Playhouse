@@ -3,6 +3,8 @@ import { join } from 'node:path'
 import { attachScreenshot, card, expectTaskIn } from './support/board'
 import { holdLock, type HeldLock } from './support/locks'
 import { expect, test } from './support/playhouse'
+import { transcriptMessage } from './support/transcript-live'
+import { assistantRows } from './support/transcript-resume'
 
 const CASE = 'test_task_store_serializes_cross_process_writes'
 
@@ -10,12 +12,14 @@ const CASE = 'test_task_store_serializes_cross_process_writes'
 test('test_task_store_serializes_cross_process_writes', async ({ playhouse }) => {
   test.setTimeout(180_000)
   const executable = playhouse.codexFixture('store-write-success-wait')
+  expect(existsSync(executable), 'The store-write Codex fixture is installed.').toBe(true)
   const ready = `${executable}.resolve-ready`, continuation = `${executable}.resolve-continue`
   rmSync(ready, { force: true })
   rmSync(continuation, { force: true })
 
   const title = 'Store write contention'
   const taskID = playhouse.cli('task', 'create', '--title', title, '--prompt', 'Fixture task description.', '--repo', playhouse.repository('primary')).id as string
+  expect(taskID, 'The task is created.').toBeTruthy()
   // As the native case sets codexFixtureExecutable before it relaunches the app.
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
   const prompt = 'Persist this completed turn.'
@@ -51,6 +55,7 @@ test('test_task_store_serializes_cross_process_writes', async ({ playhouse }) =>
     && Number(event.lockWaitMilliseconds ?? '0') > 0)
   expect(waitedWrite, 'The final task write should log its wait for the shared store lock.').toBeTruthy()
   expect(playhouse.stored(waitedWrite!.storePath), "The waited write names this profile's store.").toBe(storePath)
+  expect(waitedWrite!.writeID, 'The waited write has a write ID.').toBeTruthy()
   const matchingWrite = events.find(event => event.taskID === taskID && event.event === 'persistence.write.succeeded' && event.writeID === waitedWrite!.writeID)
   expect(matchingWrite).toBeTruthy()
   expect(matchingWrite!.attemptCount).toBe('1')
@@ -60,6 +65,7 @@ test('test_task_store_serializes_cross_process_writes', async ({ playhouse }) =>
     && ['persistence.read.started', 'persistence.read.succeeded'].includes(event.event))
   const successfulRead = reads.find(event => event.event === 'persistence.read.succeeded')
   expect(successfulRead).toBeTruthy()
+  expect(successfulRead!.readID, 'The successful read has a read ID.').toBeTruthy()
   const readStart = reads.find(event => event.event === 'persistence.read.started' && event.readID === successfulRead!.readID)
   expect(readStart).toBeTruthy()
   for (const read of [readStart!, successfulRead!]) {
@@ -80,6 +86,11 @@ test('test_task_store_serializes_cross_process_writes', async ({ playhouse }) =>
   await expect(page.getByTestId('task-view-title')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('task-view-title')).toHaveText(title)
   await expect(page.getByTestId('conversation-status'), 'The reopened conversation shows the persisted Review status.').toContainText('Review')
+  await expect(transcriptMessage(page, prompt), 'The saved user message should render after reopening the conversation.').toBeVisible({ timeout: 10_000 })
+  await expect(assistantRows(page, 'Answers received: Blue / fixture-secret.').first(),
+    'The saved assistant reply should render after reopening the conversation.').toBeVisible({ timeout: 10_000 })
+  await expect(page.locator(`[data-testid^="user-message-"][aria-label=${JSON.stringify(prompt)}]`), 'The saved user message renders once.').toHaveCount(1)
+  await expect(page.getByTestId('codex-chat-error'), 'A recovered store write must not leave a conversation error banner.').toHaveCount(0)
   await expect(page.getByRole('alert'), 'A recovered store write must not leave a conversation failure.').toHaveCount(0)
   await expect(page.getByRole('alertdialog'), 'A recovered store write must not raise an error alert.').toHaveCount(0)
   await attachScreenshot(page, CASE, 'conversation-status-persists-after-store-contention')

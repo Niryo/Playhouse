@@ -241,6 +241,8 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   // The case switches provider to reload history in place; the Claude fixture keeps that
   // switch from reaching an installed Claude CLI.
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui')
+  expect(existsSync(codex), 'The runner must prepare the long-history fixture before launch.').toBe(true)
+  expect(existsSync(playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE!), 'The runner must prepare the Claude fixture before launch.').toBe(true)
   let app = await playhouse.launch()
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))

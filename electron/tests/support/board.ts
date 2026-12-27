@@ -26,7 +26,9 @@ export const card = (scope: Page | Locator, title: string) => scope.getByRole('b
 export async function expectTaskIn(page: Page, title: string, status: string) {
   const back = page.getByTestId('back-to-board-button')
   if (await back.isVisible()) {
-    await back.click()
+    // A back press the caller just made disables the button while the task saves and closes, then
+    // removes it: press it only when no close is under way, and wait for the board either way.
+    if (await back.isEnabled().catch(() => false)) await back.click()
     await expect(page.getByTestId('board-title')).toBeVisible()
   }
   const column = page.getByTestId(`column-${columnKey(status)}`)

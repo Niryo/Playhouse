@@ -81,7 +81,16 @@ for version in 0.1.10 0.1.11 0.1.12 0.1.13; do
   destination="/fixtures/public/releases/download/v$version"
   mkdir -p "$destination"
   archive="$destination/${package}_${version}_arm64.deb"
-  if [[ "$version" == 0.1.10 ]]; then
+  if [[ "$version" == 0.1.10 && "$package" == playhouse-electron ]]; then
+    # Only disposable signed fixtures expose a port after the installer relaunches them; the
+    # baseline does too (and every version repacked from it), so a test can drive the 0.1.10
+    # window the installer reopens after a rollback or a failed install (electron-installed-cases/).
+    tree="$(mktemp -d /fixture-build/repack.XXXXXX)"
+    dpkg-deb --raw-extract "/fixture-build/${package}_0.1.10_arm64.deb" "$tree"
+    sed -i '2i require("electron").app.commandLine.appendSwitch("remote-debugging-port", "9333");' "$tree/$root/resources/app/out/main/index.js"
+    dpkg-deb --build --root-owner-group "$tree" "$archive"
+    rm -rf -- "$tree" "/fixture-build/${package}_0.1.10_arm64.deb"
+  elif [[ "$version" == 0.1.10 ]]; then
     mv "/fixture-build/${package}_0.1.10_arm64.deb" "$archive"
   else
     tree="$(mktemp -d /fixture-build/repack.XXXXXX)"
@@ -89,8 +98,6 @@ for version in 0.1.10 0.1.11 0.1.12 0.1.13; do
     sed -i -E "s/^Version: .*/Version: $version/" "$tree/DEBIAN/control"
     sed -i -E "s/0[.]1[.]10/$version/g" "$tree/$root/release.json"
     if [[ "$package" == playhouse-electron ]]; then
-      # Only disposable signed fixtures expose a port after the installer relaunches them.
-      sed -i '2i require("electron").app.commandLine.appendSwitch("remote-debugging-port", "9333");' "$tree/$root/resources/app/out/main/index.js"
       sed -i -E "s/0[.]1[.]10/$version/g" "$tree/$root/resources/app/package.json"
     fi
     if [[ "$version" == 0.1.12 ]]; then chmod 644 "$tree/$application"; fi

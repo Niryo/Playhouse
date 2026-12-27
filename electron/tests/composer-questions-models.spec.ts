@@ -1,13 +1,13 @@
 import type { Locator, Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './support/board'
+import { addCommentFromSelection, selectText } from './support/comments'
 import { conversationTurnLock, isLockHeld } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { expectInlineQuestionForm, openTask, ordinaryMessages, returnToBoard, revealWholeTranscript } from './support/transcript'
-import { scrollTranscriptUntilExists } from './support/transcript-history'
+import { revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, transcriptContains, transcriptMessage, waitForStableFrame } from './support/transcript-live'
 import { relaunch } from './support/transcript-resume'
 import { expandActivityDetails } from './support/transcript-tools'
@@ -283,7 +283,8 @@ test('test_claude_pending_plan_mode_question_recovers_in_plan_mode', async ({ pl
   await el(page, 'submit-ai-answers-button').click()
   await expect.poll(() => transcriptContains(page, 'Recovered answer: Green.'), { timeout: 15_000 }).toBe(true)
   await expect(questionForm(page)).toHaveCount(0)
-  expect(taskStatus(playhouse, taskID)).toBe('Waiting Response')
+  // The answer streams in before the recovery turn ends and settles the task.
+  await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 15_000 }).toBe('Waiting Response')
   await attachScreenshot(page, PLAN_QUESTION, 'Answer recovered in Plan mode')
 
   const recoveryArguments: string[] = (fixtureHistory(executable).turns ?? []).at(-1)?.arguments ?? []
@@ -928,20 +929,6 @@ test('test_conversation_models_cache_and_refresh', async ({ playhouse }) => {
 
 const CLAUDE_GOAL = 'test_claude_goal_runs_native_goal_command'
 
-/**
- * saveUnsentComment: an unsent review comment on `messageID`, saved with the draft.
- * OUTSTANDING (Electron 10, unsent review comments): the native case adds it through the selection
- * pill's Comment button (beside Side chat) and the comment popover (comment-popover,
- * comment-input-field "Add an optional comment…", add-comment-button "Add comment"), then checks
- * the composer's pending-comment-count chip and discards it with discard-pending-comments-button.
- * The Electron window has no comments yet, so the comment is saved and cleared through the CLI.
- */
-function saveUnsentComment(playhouse: Playhouse, taskID: string, messageID: string, text: string, comment: string) {
-  playhouse.cli('task', 'comments', taskID, '--json', JSON.stringify([{
-    id: randomUUID().toUpperCase(), messageID, blockID: 0, startOffset: 0, endBlockID: 0,
-    endOffset: Math.min(4, text.length), text: text.slice(0, 4), comment, pending: true
-  }]))
-}
 
 // case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends only the objective's /goal command again, leaving an unsent comment pending in the composer, and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt. The fresh optimized goal sends the bare command even when the task has a todo.
 test('test_claude_goal_runs_native_goal_command', async ({ playhouse }) => {
@@ -1089,19 +1076,32 @@ test('test_claude_goal_runs_native_goal_command', async ({ playhouse }) => {
     const goalAnswer = [...(playhouse.cli('conversation', 'history', goalTaskID)?.messages ?? [])].reverse()
       .find((message: any) => message.role === 'assistant' && typeof message.text === 'string' && message.text)
     expect(goalAnswer, "The goal's answer can be commented on.").toBeTruthy()
-    saveUnsentComment(playhouse, goalTaskID, goalAnswer.id, goalAnswer.text, 'Unsent note before resuming')
+    // The comment is added in the window: the answer's text selected, then the selection pill's
+    // Comment button and the comment popover (addCommentFromSelection).
+    const commented = () => page.getByTestId(`assistant-message-${goalAnswer.id}`)
+    expect(await scrollTranscriptUntilExists(page, commented()), "The goal's answer exposes its text.").toBe(true)
+    expect(await revealInConversation(page, commented())).toBe(true)
+    expect(await waitForStableFrame(commented())).toBe(true)
+    await selectText(page, commented())
+    await addCommentFromSelection(page, 'Unsent note before resuming')
     await expect.poll(() => taskRecord(playhouse, goalTaskID).pendingCommentCount, { timeout: 10_000 }).toBe(1)
+    await expect(el(page, 'pending-comment-count'), 'The composer shows the unsent comment.').toContainText('1 comment', { timeout: 5_000 })
     await el(page, 'goal-pause-resume-button').click()
     await expect.poll(async () => goalCommands().filter(command => command === second).length === 2 && await turnIdle(), {
       timeout: 30_000, message: "Resuming sends the goal's command again, without the unsent comment."
     }).toBe(true)
     expect(taskRecord(playhouse, goalTaskID).pendingCommentCount, 'The comment stays unsent after resuming.').toBe(1)
+    await expect(el(page, 'pending-comment-count'), 'The composer still shows the unsent comment.').toBeVisible()
     await attachScreenshot(page, CLAUDE_GOAL, 'Resumed Claude goal with the comment still unsent')
     await expect.poll(async () => (await row.count()) === 0 && (await el(page, 'prompt-suggestion-chip').count()) > 0, {
       timeout: 20_000, message: 'The resumed goal settles: its row closes and its suggestion shows.'
     }).toBe(true)
-    // The comment is discarded through the CLI (see saveUnsentComment).
-    playhouse.cli('task', 'comments', goalTaskID, '--json', '[]')
+    // The comment chip's Discard comments badge discards it.
+    const discardComments = el(page, 'discard-pending-comments-button')
+    await expect(discardComments).toBeVisible({ timeout: 5_000 })
+    expect(await waitForStableFrame(discardComments), 'The comment chip stops moving before it is discarded.').toBe(true)
+    await discardComments.click()
+    await expect(el(page, 'pending-comment-count'), 'Discarding removes the comment chip.').toHaveCount(0, { timeout: 5_000 })
     await expect.poll(() => taskRecord(playhouse, goalTaskID).pendingCommentCount, { timeout: 10_000 }).toBe(0)
     await expect.poll(() => roleMessages(page, 'assistant', `The goal is met: ${second}`).count(), {
       timeout: 15_000, message: "The resumed goal's answer is shown."

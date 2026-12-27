@@ -16,7 +16,8 @@
   import { onMount, tick, untrack, type Snippet } from 'svelte'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import ImageViewer from './ImageViewer.svelte'
-  import { Virtualizer, elementScroll, observeElementOffset, observeElementRect, type VirtualItem } from '@tanstack/virtual-core'
+  import { Virtualizer, defaultRangeExtractor, elementScroll, observeElementOffset, observeElementRect, type Range, type VirtualItem } from '@tanstack/virtual-core'
+  import { getComments } from './commentState.svelte'
   import Block from './Block.svelte'
   import type { TranscriptStore } from './store.svelte'
   import { isActive } from './timeline'
@@ -61,6 +62,16 @@
 
   // The trailing row (the question form) follows the blocks as one more virtual row.
   const trailing = $derived(store.trailing)
+  // A message holding an open side chat keeps rendering however far the reader scrolls, so its
+  // bubble, anchored in the message's text, keeps its unsent draft.
+  const comments = getComments()
+  function rangeExtractor(range: Range): number[] {
+    const indexes = defaultRangeExtractor(range)
+    const messageID = comments?.action === 'sideChat' ? comments.selection?.source.messageID : undefined
+    const index = messageID ? blocks.findIndex(block => block.key === messageID) : -1
+    if (index < 0 || indexes.includes(index)) return indexes
+    return [...indexes, index].sort((a, b) => a - b)
+  }
 
   function options() {
     const list = blocks
@@ -71,7 +82,7 @@
       estimateSize: () => 140,
       getItemKey: (index: number) => list[index]?.key ?? (extra && index === list.length ? `trailing-${extra.key}` : index),
       observeElementRect, observeElementOffset, scrollToFn: elementScroll,
-      overscan: 4, gap, paddingStart: end, paddingEnd: end + filler,
+      overscan: 4, gap, paddingStart: end, paddingEnd: end + filler, rangeExtractor,
       anchorTo: 'end' as const, followOnAppend: true, scrollEndThreshold: 16,
       onChange: (instance: Virtualizer<HTMLElement, HTMLElement>) => {
         items = instance.getVirtualItems()

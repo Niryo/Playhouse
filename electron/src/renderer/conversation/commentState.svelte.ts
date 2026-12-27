@@ -183,8 +183,9 @@ export class CommentState {
    * Sends one side chat message (SideChatStore.send): the first carries the selection and its
    * source, later ones continue the saved chat. The run lives here, so it keeps answering after
    * its bubble closes; a reply that arrives with no bubble showing it closes its live session.
+   * `choice` is the bubble's own model and effort, which never change the task's.
    */
-  async sendSideChat(selection: OpenSelection, key: string | undefined, text: string): Promise<string> {
+  async sendSideChat(selection: OpenSelection, key: string | undefined, text: string, choice: { model?: string; effort?: string } = {}): Promise<string> {
     const saved = selection.sideChatID ? this.sideChats.find(chat => chat.id === selection.sideChatID) : undefined
     const existing = this.run(key)
     const sideChatID = existing?.sideChatID ?? selection.sideChatID
@@ -201,9 +202,10 @@ export class CommentState {
         messages: [...history, { isUser: true, text }], responding: true, streaming: '', error: undefined
       }
     }
+    const model = choice.model ?? saved?.modelID, effort = choice.effort ?? saved?.effort
     const result = await window.playhouse.sideChat(sideChatID
-      ? { taskID: this.taskID, message: text, sideChatID, model: saved?.modelID, effort: saved?.effort }
-      : { taskID: this.taskID, message: text, selection: selection.text, source: selection.source },
+      ? { taskID: this.taskID, message: text, sideChatID, model, effort }
+      : { taskID: this.taskID, message: text, selection: selection.text, source: selection.source, model, effort },
     delta => update({ streaming: (this.runs[runKey]?.streaming ?? '') + delta }))
     if (this.disposed) return runKey
     if (!result.ok) {
@@ -234,5 +236,5 @@ export class CommentState {
   dispose() { this.disposed = true }
 }
 
-export function setComments(state: CommentState) { setContext(key, state) }
+export function setComments(state: CommentState | undefined) { setContext(key, state) }
 export function getComments(): CommentState | undefined { return getContext<CommentState | undefined>(key) }

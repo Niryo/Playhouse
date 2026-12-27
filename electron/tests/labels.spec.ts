@@ -50,7 +50,8 @@ test('test_task_labels_tag_cards_beside_their_epic', async ({ playhouse }) => {
   // The card's menu names its items without ellipses.
   await card.click({ button: 'right' })
   const menuTitles: Record<string, string> = {
-    'move-task-to-epic-menu-item': 'Add to Epic', 'edit-task-labels-menu-item': 'Labels', 'rename-task-menu-item': 'Rename', 'delete-task-menu-item': 'Delete'
+    'move-task-to-epic-menu-item': 'Add to Epic', 'edit-task-labels-menu-item': 'Labels', 'rename-task-menu-item': 'Rename',
+    'token-stats-task-menu-item': 'Token Stats', 'delete-task-menu-item': 'Delete'
   }
   for (const [id, title] of Object.entries(menuTitles)) {
     await expect(el(id), `The card's menu offers ${title}.`).toBeVisible({ timeout: 5_000 })

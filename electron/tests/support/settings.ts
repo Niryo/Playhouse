@@ -3,6 +3,7 @@ import { clickMenuItem } from './catalog'
 import { accentShare, decodePNG } from './pixels'
 import { expect, type Playhouse } from './playhouse'
 import { repositoryFixture } from './repositories'
+import { appPID, bringToFront, captureScreen, changedBox, contentBounds, pressEscape, sheetCount, type Rect } from './screen'
 
 /**
  * The Settings page's helpers: opening and closing it as the native cases open the Settings
@@ -53,10 +54,10 @@ export async function box(locator: Locator): Promise<Box> {
  * after saving the theme: Settings with its Theme row labelled from the row's leading edge and
  * the on Sounds switch in the accent color, its Theme menu open, and its folder chooser.
  * `capture` saves a window capture under the fixture's name on a reference display; the folder
- * sheet, which the system draws over the window, is captured from the screen.
+ * sheet, which the system draws over the window, is captured from the screen by `captureSheet`.
  */
 export async function showSettingsSurfaces(app: ElectronApplication, page: Page, playhouse: Playhouse, theme: 'dark' | 'light',
-  capture: (surface: string) => Promise<unknown>) {
+  capture: (surface: string) => Promise<unknown>, captureSheet: (surface: string) => Promise<unknown>) {
   // The native case launches with the fixture's suggestions folder, which Settings shows.
   const parent = repositoryFixture(playhouse).parent
   if (settingsValue(playhouse, 'defaultParentFolder') !== parent) playhouse.cli('settings', 'set-parent', parent)
@@ -80,10 +81,33 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitemcheckbox', { name: other, exact: true })).toHaveCount(0)
   await expect(settingsPage(page), 'Escape closes the menu, not Settings.').toBeVisible()
-  // The folder chooser (screen-settings-folder-sheet) is the system open panel, which neither a
-  // page capture shows nor Playwright can dismiss; it stays outstanding (see the matrix).
-  await expect(page.getByTestId('choose-default-parent-folder-button')).toHaveText('Change…')
+  // The folder chooser is the system's open panel, a sheet over the window, which a page capture
+  // doesn't show: it is read and dismissed through System Events and captured from the screen.
+  const choose = page.getByTestId('choose-default-parent-folder-button')
+  await expect(choose).toHaveText('Change…')
+  const pid = await appPID(app)
+  const folder = settingsValue(playhouse, 'defaultParentFolder')
+  await bringToFront(app)
+  await choose.click()
+  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Change… opens the folder chooser over the window.' }).toBeGreaterThan(0)
+  await waitForStableScreen(await contentBounds(app))
+  await captureSheet('settings-folder-sheet')
+  pressEscape()
+  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Escape cancels the folder chooser.' }).toBe(0)
+  expect(settingsValue(playhouse, 'defaultParentFolder'), 'Cancelling the folder chooser keeps the folder.').toBe(folder)
   await closeSettings(page)
+}
+
+/** Waits until two screen captures of `rect` a moment apart match (a sheet has finished sliding in). */
+async function waitForStableScreen(rect: Rect) {
+  let previous = captureScreen(rect)
+  for (let attempt = 0; attempt < 20; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const next = captureScreen(rect)
+    if (!changedBox(previous, next, 8)) return
+    previous = next
+  }
+  throw Error('The screen did not settle.')
 }
 
 /** Waits until nothing animates, so a capture shows the settled state. */

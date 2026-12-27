@@ -329,6 +329,7 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   await expect.poll(() => running([restartedPID, retriedPID]), { timeout: 10_000, message: 'Leaving the conversation ends its shells.' }).toEqual([])
   await el('chat-sidebar-button').click()
   await expect(el('chat-sidebar')).toBeVisible({ timeout: 10_000 })
+  await expect(el('message-composer'), 'The standalone chat opens with its composer.').toBeVisible({ timeout: 10_000 })
   await expect(toggle, 'The standalone chat has no task sidebar, so no terminal button.').toHaveCount(0)
   const chatID = playhouse.cli('chat', 'open').id as string
   expect(playhouse.cliFailure('task', 'terminal', chatID), "The standalone chat's ID is not a task with a terminal.").toMatchObject({ code: 'not_found' })

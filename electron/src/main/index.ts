@@ -3,7 +3,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, prot
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -302,9 +302,25 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renameTask(taskID, title)
   })
-  ipcMain.handle('delete-task', (event, taskID) => {
+  ipcMain.handle('delete-task', async (event, taskID) => {
     authorize(event)
-    return daemon.deleteTask(taskID)
+    const result = await daemon.deleteTask(taskID)
+    // As the native board's delete error, which names the diagnostic log that holds its details.
+    if (!result.ok) return { ...result, message: `${result.message}\n\nDiagnostic log: ${join(appProfile.request.dataDirectory, 'Diagnostics.jsonl')}` }
+    return result
+  })
+  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the daemon's one-time
+  // lifecycle rollout kept, which the board reports once; reading the notice removes it.
+  ipcMain.handle('take-lifecycle-reset-notice', event => {
+    authorize(event)
+    const notice = join(appProfile.request.dataDirectory, 'task-lifecycle-v2-notice.json')
+    try {
+      const paths = JSON.parse(readFileSync(notice, 'utf8'))
+      rmSync(notice, { force: true })
+      return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : []
+    } catch {
+      return []
+    }
   })
   ipcMain.handle('start-task', (event, taskID) => {
     authorize(event)
@@ -617,6 +633,10 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('tool-calls', (event, taskID, group, offset) => {
     authorize(event)
     return daemon.toolCalls(taskID, group, offset)
+  })
+  ipcMain.handle('subagent-history', (event, taskID, activity) => {
+    authorize(event)
+    return daemon.subagentHistory(taskID, activity)
   })
   // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
   ipcMain.handle('open-link', (event, url) => {

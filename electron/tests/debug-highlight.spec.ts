@@ -5,9 +5,6 @@ import { accessibilityViolations, clickMenuItem, highlightChecked, openCatalog, 
 
 const CASE = 'test_debug_highlight_native_atoms_outlines_atoms'
 
-// The board's task card is still the Electron 02 card, not yet built from atoms (Electron 05 owns
-// it), so outlining it is outstanding in the parity matrix; this port checks that the board carries
-// no outline with the item off, and every catalog, persistence and CLI assertion.
 // case-contract: test_debug_highlight_native_atoms_outlines_atoms | Debug ▸ Highlight Native Atoms outlines every atom view without moving it, so UI built from plugin atoms reads apart from plain SwiftUI. `plugin render` reports the container atoms (Stack, Panel, Card, Scroll, Disclosure, Overlay, Popover, Modal, Page, SidePanel), every one of them a known atom, and every other atom is a leaf. With the item off no atom carries an outline; turned on, the board's task card is outlined live, its Card as a container and its Text as a leaf, at the same frame as with it off, and the Plugin Catalog outlines each atom type it renders, including Spacer, Card and PillPicker, as a container or a leaf to match, the Card and the PillPicker keep the same frames as with it off, and hovering a Text atom shows a label naming its type that goes away when the pointer leaves. The setting persists: after a relaunch the reopened catalog is still outlined, and turning the item off removes every outline.
 test('test_debug_highlight_native_atoms_outlines_atoms', async ({ playhouse }) => {
   test.setTimeout(360_000) // It opens and checks every atom's catalog page.
@@ -26,6 +23,28 @@ test('test_debug_highlight_native_atoms_outlines_atoms', async ({ playhouse }) =
   await expect(outlines(board), 'With the item off no atom carries an outline.').toHaveCount(0)
   expect(await highlightChecked(app)).toBe(false)
   await captureElement(board.locator('body'), CASE, 'highlight-off-board')
+
+  // The board's task card is the task item built from atoms (model.ts cardTree): turned on, the
+  // highlight outlines it live, its Card as a container and its Text as a leaf, at the same frame.
+  const boardCard = board.getByTestId(`task-card-${taskID}`)
+  // The card's test ID names its pressable chrome; the Card atom's root holds it, the content and the outline.
+  const cardRoot = boardCard.locator('xpath=..')
+  const cardOutlines = (atom: string) => cardRoot.locator(
+    `[data-testid="atom-highlight-container"][aria-label="${atom}"], [data-testid="atom-highlight-leaf"][aria-label="${atom}"]`)
+  const boardCardFrame = await boardCard.boundingBox()
+  await clickMenuItem(app, 'highlight-native-atoms')
+  expect(await highlightChecked(app)).toBe(true)
+  await expect.poll(() => cardOutlines('Card').count(), { timeout: 5_000, message: "Turning the item on outlines the board's task card live." })
+    .toBeGreaterThan(0)
+  await expect(cardOutlines('Card').first(), "The task card's Card is outlined as a container.").toHaveAttribute('data-testid', 'atom-highlight-container')
+  expect(await cardOutlines('Text').count(), "The task card's Text atoms are outlined.").toBeGreaterThan(0)
+  await expect(cardOutlines('Text').first(), 'A Text atom is outlined as a leaf.').toHaveAttribute('data-testid', 'atom-highlight-leaf')
+  expect(await boardCard.boundingBox(), "The outline doesn't move or resize the task card.").toEqual(boardCardFrame)
+  await captureElement(board.locator('body'), CASE, 'highlight-on-board-task-card')
+  await captureElement(cardRoot, CASE, 'highlight-on-board-task-card-close-up')
+  await clickMenuItem(app, 'highlight-native-atoms')
+  expect(await highlightChecked(app)).toBe(false)
+  await expect(outlines(board), "Turning the item off removes the board's outlines.").toHaveCount(0, { timeout: 5_000 })
 
   const catalog = await openCatalog(app)
   expect(await catalog.title(), 'The catalog has its own window.').toBe('Plugin Catalog')

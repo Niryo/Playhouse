@@ -221,7 +221,11 @@ test('test_plugin_composite_props_and_new_atoms', async ({ playhouse }) => {
   expect((await box(focusNote)).y - (await box(note)).y, 'The following button moves down as the field grows.').toBeGreaterThan(singleLineSpacing)
   await attachScreenshot(catalog, PROPS_CASE, 'TextField atom: secure field and wrapped note')
   await secureInput.click()
+  await expect(secureInput).toBeFocused()
   await focusNote.click()
+  // The request goes through the plugin and back, so wait for the field to take the keyboard before
+  // selecting its text (XCUITest's typeKey waits for the app to go idle first).
+  await expect(noteInput, 'A second focus request moves the keyboard back from the secure field.').toBeFocused({ timeout: 5_000 })
   await catalog.keyboard.press('ControlOrMeta+a')
   await catalog.keyboard.type('focused again')
   await expect.poll(() => noteInput.inputValue(), { timeout: 5_000, message: 'A second focus request moves the keyboard back from the secure field.' }).toBe('focused again')

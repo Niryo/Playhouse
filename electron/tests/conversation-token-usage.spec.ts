@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { attachScreenshot } from './support/board'
@@ -14,9 +15,8 @@ import {
  * What each turn and each model call cost (PlayhouseUITests+Cases32): the turn's counter under its
  * last reply, with the native tooltip naming its parts and the slash, and each item's call line, beside a
  * reply's time, at the bottom of a Worked for row or progress message, and under an inline call.
- * A task's turns are sent from its composer, as the native cases type them. The standalone chat's
- * composer is still the parallel-chats port's (Electron 10), so a chat's turns are sent with the CLI
- * and the open chat follows the store. A turn's counter opens the window's Token Stats for that turn.
+ * A task's turns, and the standalone chat's in its turn-token case, are sent from their composer,
+ * as the native cases type them. A turn's counter opens the window's Token Stats for that turn.
  */
 
 type Marked = { id: string; turnID: string; usage: Record<string, number> }
@@ -466,10 +466,21 @@ test('test_standalone_chat_reply_shows_turn_token_usage', async ({ playhouse }) 
     else await expect(el(`conversation-item-token-usage-${replyID}`), 'A reply without call usage shows no call line.').toHaveCount(0)
     await expectUnder(page, counter, replyID)
   }
+  // send(_:): the chat's composer types the prompt and Send starts the turn, as natively.
+  const composer = el('message-composer')
+  await expect(composer).toBeVisible({ timeout: 10_000 })
+  const sendInChat = (prompt: string) => runTurn(playhouse, executable, prompt, async () => {
+    await composer.click()
+    await page.keyboard.type(prompt)
+    await expect(composer).toHaveValue(prompt, { timeout: 5_000 })
+    const send = el('send-message-button')
+    await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
+    await send.click()
+  })
 
   // The fixture's close-turn-first chat turn answers once; its Saturn turn answers, gets Claude
   // Code's no-visible-output notice, and replies again, so that turn has two replies.
-  await sendToChat(playhouse, executable, chatID, 'Name the largest moon of Jupiter.')
+  await sendInChat('Name the largest moon of Jupiter.')
   const first = markedReplies(playhouse, chatID)[0]
   expect(first, "History marks the turn's last reply.").toBeTruthy()
   expect(first.usage).toEqual({ inputTokens: 1_000, outputTokens: 200, cacheReadTokens: 300, cacheCreationTokens: 100 })
@@ -480,7 +491,7 @@ test('test_standalone_chat_reply_shows_turn_token_usage', async ({ playhouse }) 
   await expect(counters(page), "Only the turn's last reply shows tokens; the prompt shows none.").toHaveCount(1)
   await expectCounter(firstCounter, first.id)
 
-  await sendToChat(playhouse, executable, chatID, 'Name the largest moon of Saturn.')
+  await sendInChat('Name the largest moon of Saturn.')
   const marked = markedReplies(playhouse, chatID)
   expect(marked, 'Each turn marks its own last reply.').toHaveLength(2)
   expect(marked[0].turnID).not.toBe(marked[1].turnID)
@@ -500,6 +511,12 @@ test('test_standalone_chat_reply_shows_turn_token_usage', async ({ playhouse }) 
   expect(secondUsage).toContain(marked[1].turnID)
   expect(secondUsage, 'The second turn lists only its own row.').not.toContain(first.turnID)
   expect(playhouse.cliFailure('task', 'token-usage', chatID, '--turn', 'unknown-turn').code).toBe('not_found')
+
+  // A third turn (Saturn again) on a new page runs in a session of its own, which becomes the
+  // chat's current one. The fixture logs 2 requests for the Jupiter turn and 3 for each Saturn turn.
+  playhouse.cli('chat', 'page', 'new', '--title', 'Another topic')
+  await sendInChat('Name the largest moon of Saturn.')
+  await expect.poll(() => counters(page).count(), { timeout: 15_000, message: "The new page's turn shows its own counter." }).toBe(3)
 
   // Each counter opens the window's Token Stats for its turn alone: the Saturn turn's 3 model calls, the Jupiter turn's 2.
   await reveal(secondCounter)
@@ -533,4 +550,27 @@ test('test_standalone_chat_reply_shows_turn_token_usage', async ({ playhouse }) 
   await el('close-raw-input-button').click()
   await closeTokenStats(page)
   await expect(el('chat-sidebar'), 'The chat stays open after Token Stats closes.').toBeVisible()
+
+  // A fourth turn switches topic: its close-turn opens a new page the turn is filed on, but the
+  // turn ran in the third turn's page session, so its Token Stats read its requests there.
+  writeFileSync(`${executable}.close-first-new-page`, '')
+  await sendInChat('Name the largest moon of Jupiter.')
+  await expect.poll(() => markedReplies(playhouse, chatID).length, { timeout: 15_000, message: "History marks the topic-switching turn's reply." }).toBe(4)
+  const switched = markedReplies(playhouse, chatID).at(-1)!
+  const pages: any[] = playhouse.cli('chat', 'page', 'list').pages ?? []
+  const switchedPage = pages.find(entry => entry.title === 'Jupiter moons')
+  expect(switchedPage, 'The turn opened a new page.').toBeTruthy()
+  expect(switchedPage.providerSessionID, 'The new page has no session of its own until its next turn.').toBeUndefined()
+  const switchedCounter = el(`message-token-usage-${switched.id}`)
+  await expect(switchedCounter).toBeAttached({ timeout: 15_000 })
+  await reveal(switchedCounter)
+  await switchedCounter.click()
+  const calls = el('token-stats-total-calls')
+  await expect(calls, "The topic-switching turn's Token Stats open.").toBeVisible({ timeout: 10_000 })
+  await expect(calls, 'The turn\'s model calls are read from the session it ran in.').toHaveText('2 model calls · 2 main, 0 across 0 subagents', { timeout: 10_000 })
+  await el('token-stats-section-wasters').click()
+  await expect(el('token-stats-waster-0'), "Wasters lists the turn's items.").toBeVisible({ timeout: 10_000 })
+  await expect(el('token-stats-map-unavailable'), "The turn's map is not the empty request log.").toHaveCount(0)
+  await attachScreenshot(page, CHAT_TURN, 'a-topic-switching-turns-token-stats-list-its-wasters')
+  await closeTokenStats(page)
 })

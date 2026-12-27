@@ -18,6 +18,7 @@
   import PluginAlertHost from './plugins/PluginAlertHost.svelte'
   import PluginEditorHost from './plugins/authoring/PluginEditorHost.svelte'
   import PluginModeBanner from './plugins/PluginModeBanner.svelte'
+  import SuggestionsFolderPrompt from './shell/SuggestionsFolderPrompt.svelte'
   import { pluginRegistry } from './plugins/registry.svelte'
 
   const client = new QueryClient()
@@ -121,6 +122,7 @@
     {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
     <TokenStatsHost />
     <PluginAlertHost />
+    <SuggestionsFolderPrompt />
   </div>
 </div>
 

@@ -80,6 +80,20 @@ export function mentionSuggestions(catalog: MentionCatalog | undefined, query: s
 
 type Answer = { choice?: string; other: string; text: string }
 
+/**
+ * How a send that carried extras ended: `sent` (the turn ran, or the reader stopped it), `recorded`
+ * (the prompt reached the conversation, then the turn failed) or `failed` (it never got there).
+ */
+export type SendOutcome = 'sent' | 'recorded' | 'failed'
+/** What one send carries beside its typed text: the message to deliver, the chat's page context, and how it settles. */
+export type SendExtras = { message: string; contextPages?: string[]; newPage?: boolean; settle(outcome: SendOutcome): void }
+/**
+ * The send's extras the composer's host supplies (sendMessage's annotationPrompt, contextPageIDs and
+ * startsNewChatPage): the unsent review comments, which make a send possible on their own, and in
+ * the standalone chat the pages the message carries and whether it starts a new page.
+ */
+export type SendContext = { hasComments(): boolean; take(text: string): SendExtras }
+
 /** Foundation's reference date (2001-01-01 UTC) in Unix milliseconds: the store's draft revisions count seconds from it. */
 const referenceDate = 978_307_200_000
 
@@ -88,6 +102,13 @@ async function call<T>(operation: ConversationOperation): Promise<Outcome<T>> {
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** The chat's page choices with the pages a send's comments quote first (contextPageIDs), each once. */
+function withExtras(pages: { contextPages?: string[]; newPage?: boolean } | undefined, extras: SendExtras | undefined) {
+  const contextPages = [...new Set([...(extras?.contextPages ?? []), ...(pages?.contextPages ?? [])])]
+  const newPage = pages?.newPage === true || extras?.newPage === true
+  return { ...(contextPages.length ? { contextPages } : {}), ...(newPage ? { newPage: true } : {}) }
+}
 
 export class ComposerState {
   /** The editor's text and the images attached with it. */
@@ -191,6 +212,10 @@ export class ComposerState {
   }
   get historyLoading(): boolean { return !!this.transcript && !this.transcript.loaded }
   get hasContent(): boolean { return this.draft.trim() !== '' || this.images.length > 0 }
+  /** The send's comments and page context, which the host wires (Composer). */
+  sendContext?: SendContext
+  /** A comment alone is sendable (hasSubmittableDraft counts pending annotations). */
+  get hasComments(): boolean { return this.sendContext?.hasComments() === true }
   get hasMessages(): boolean { return (this.transcript?.messages.length ?? 0) > 0 }
   /** ConversationProvider.assistantLabel(modelName:) for the selected model, as the empty conversation names it. */
   get assistantLabel(): string {
@@ -611,6 +636,10 @@ export class ComposerState {
     return actionID
   }
 
+  /** Whether a send has to ask for the Suggestions from folder first, and how it asks (the task view sets them). */
+  needsFolder?: () => Promise<boolean>
+  requestFolder?: () => void
+
   /** Return (or Send): a schedule, a steer while a turn runs, else a new turn (submitDraft). */
   submit(readOnly: boolean, schedule?: () => void, actionID?: string) {
     if (readOnly || this.preparing) return
@@ -634,6 +663,12 @@ export class ComposerState {
   async send(options: { override?: string; startsImplementation?: boolean } = {}) {
     const transcript = this.transcript
     if (this.responding || this.preparing || this.historyLoading || this.userInputRequest) return
+    // isRepositoryRootConfigured: a send that needs the Suggestions from folder asks for it instead,
+    // keeping the draft (SuggestionsFolderPrompt.request).
+    if (this.needsFolder && await this.needsFolder()) { this.requestFolder?.(); return }
+    // Pending comments take precedence over Goal entry: they go to the conversation as a message.
+    const commented = this.hasComments && options.override === undefined
+    if (commented && this.enteringGoal && !options.startsImplementation) this.enteringGoal = false
     if (this.enteringGoal && !options.override && !options.startsImplementation) {
       const objective = this.draft.trim()
       if (!objective || objective.length > 4000) { this.error = 'Goal text must contain 1 to 4,000 characters.'; return }
@@ -648,7 +683,7 @@ export class ComposerState {
       this.setMode('default')
       return this.run(planHandoff(this.draft), this.draft, this.images, 'default', transcript)
     }
-    if (!this.hasContent) return
+    if (!this.hasContent && !commented) return
     return this.run(this.draft, this.draft, this.images, this.mode, transcript)
   }
 
@@ -684,6 +719,9 @@ export class ComposerState {
     transcript: TranscriptStore | undefined, goalSet = false) {
     clearTimeout(this.autosave)
     this.autosave = undefined
+    // A send from the typed draft takes the unsent comments (and the pages they quote) with it.
+    const extras = restorable !== undefined && !goalSet ? this.sendContext?.take(message) : undefined
+    if (extras) message = extras.message
     const anchor = transcript?.lastRecordedID
     const local = transcript?.showLocalMessage(message, images)
     if (transcript) transcript.localSends++
@@ -719,7 +757,8 @@ export class ComposerState {
     const result = await new Promise<TurnResult>(resolve => {
       window.playhouse.runTurn({
         op: 'send', taskID: this.taskID, message, images, mode, model: this.modelID,
-        submission: restorable !== undefined ? { text: restorable, draftRevision: revision } : undefined, actionID
+        submission: restorable !== undefined ? { text: restorable, draftRevision: revision } : undefined, actionID,
+        ...withExtras(this.chatPages?.(), extras)
       }, update => {
         if (update.type === 'turn_starting' || update.type === 'started') this.preparing = false
         if (update.type === 'user_input' && update.userInputRequest && transcript) transcript.userInputRequest = update.userInputRequest
@@ -733,6 +772,7 @@ export class ComposerState {
     if (transcript) transcript.localSends = Math.max(0, transcript.localSends - 1)
     this.focusRequest++
     if (result.ok) {
+      extras?.settle('sent')
       this.settled = this.draft
       this.revision = undefined
       void transcript?.refresh()
@@ -744,6 +784,7 @@ export class ComposerState {
     const stopped = result.code === 'turn_stopped'
     // A user interrupt ends the turn without a send error.
     if (!stopped && (this.pausing || this.stopsRequested > stopsAtStart)) {
+      extras?.settle('sent')
       void transcript?.refresh()
       return
     }
@@ -751,11 +792,13 @@ export class ComposerState {
     if (!stopped) {
       const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor })
       if (check.ok && check.value.submissionIsRecorded) {
+        extras?.settle('recorded')
         void transcript?.refresh()
         this.error = result.message
         return
       }
     }
+    extras?.settle('failed')
     if (local) transcript?.removeLocalMessage(local)
     if (goalSet) { this.enteringGoal = true; this.goal = undefined }
     if (restorable !== undefined) {
@@ -1078,6 +1121,31 @@ export class ComposerState {
     }
   }
 
+  /** The suggestion the reader asked to edit over typed text, until Keep Draft or Replace (suggestionAwaitingReplaceConfirmation). */
+  suggestionAwaitingReplace = $state.raw<PromptSuggestion | undefined>()
+
+  /**
+   * editPromptSuggestion: puts the suggestion in the composer for the reader to change and send
+   * themselves. Text they typed is replaced only after they confirm (PromptSuggestions.editReplacesDraft).
+   */
+  editSuggestion() {
+    const suggestion = this.suggestion
+    if (!suggestion) return
+    const typed = this.draft.trim()
+    if (typed && typed !== suggestion.text.trim()) {
+      this.suggestionAwaitingReplace = suggestion
+      return
+    }
+    this.putSuggestionInComposer(suggestion)
+  }
+
+  /** putPromptSuggestionInComposer: the composer's own edit path, autosaved as the task's draft like typing. */
+  putSuggestionInComposer(suggestion: PromptSuggestion) {
+    this.suggestionAwaitingReplace = undefined
+    this.typed(suggestion.text, false)
+    this.focusRequest++
+  }
+
   // MARK: Menus
 
   /** The `@` mention the caret is in, unless Escape dismissed the one at its location. */
@@ -1229,6 +1297,12 @@ export class ComposerState {
     this.replace(match.from, match.to, result.value.text ?? '')
     for (const call of result.value.hostCalls) if (call.name !== 'confirm') this.hostCall(call)
   }
+
+  /**
+   * The standalone chat's page choices a send carries (its Recalling chips and New page), read and
+   * cleared as the send starts; a task's composer has none.
+   */
+  chatPages: (() => { contextPages?: string[]; newPage?: boolean }) | undefined
 
   /** Asks the user a command's ui.confirm question (the window's plugin alert). */
   confirm: ((question: { title: string; message: string; confirm: string; destructive: boolean }) => Promise<boolean>) | undefined

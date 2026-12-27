@@ -247,11 +247,13 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   expect(cleared.response.result === null || cleared.response.result === undefined, 'Clearing returns no Goal.').toBe(true)
   await expect(row, "The CLI's clear should reach the open window.").toHaveCount(0, { timeout: 10_000 })
 
-  // OUTSTANDING (the board sidebar's Agents info section is Electron 12's): the native case reads
-  // the Codex account in agents-info-codex-account; the CLI's usage read above checks it here.
+  // The board's Agents info block shows the Codex account read through the shared server.
   await returnToBoard(page)
+  const account = page.getByTestId('agents-info-codex-account')
+  await expect(account).toBeVisible({ timeout: 15_000 })
+  await expect(account, 'Agents info shows the Codex account read through the shared app-server.').toContainText('codex-fixture@example.com', { timeout: 15_000 })
   assertOneLiveServer('With the window and the CLI both done', pid)
-  await attachScreenshot(page, SHARED, 'shared-codex-server-5-board')
+  await attachScreenshot(page, SHARED, 'shared-codex-server-5-board-agents-info')
 })
 
 const LEGACY = 'test_codex_legacy_keyed_server_retires_after_restart'

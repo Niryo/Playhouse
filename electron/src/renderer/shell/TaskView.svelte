@@ -20,6 +20,7 @@
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
   import Transcript from '../conversation/Transcript.svelte'
+  import SubagentPanel from '../conversation/SubagentPanel.svelte'
   import { transcriptFor } from '../conversation/store.svelte'
   import TodosOverlay from '../conversation/TodosOverlay.svelte'
   import CommentLayer from '../conversation/CommentLayer.svelte'
@@ -366,6 +367,10 @@
           entryChanged={entry => { if (entry) selectedChange = entry }} />
       </div>
     {/if}
+    {#if transcript?.subagent}
+      <!-- An agent's read-only conversation covers this one, header included (subagentConversation). -->
+      <div class="subagent-layer" transition:phFly={{ x: 60, speed: 'base' }}><SubagentPanel store={transcript} agent={transcript.subagent} /></div>
+    {/if}
   </div>
   {#if terminalShown && terminal}
     <!-- The terminal floats over the conversation's right edge, so opening it never reflows the transcript or the composer. -->
@@ -405,7 +410,7 @@
   {#if task}
     <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
       removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
-      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} />
+      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} folderPrompt />
   {/if}
 {/snippet}
 
@@ -475,6 +480,7 @@
   .tool:disabled { opacity: 0.35; }
   .tool:disabled:hover { background: none; }
   .diff-layer { position: absolute; inset: 0; z-index: 3; display: flex; }
+  .subagent-layer { position: absolute; inset: 0; z-index: 4; display: flex; }
   .terminal-layer {
     position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; display: flex;
     box-shadow: -4px 0 12px rgb(0 0 0 / 0.22);

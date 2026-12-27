@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { openMcpPage } from './support/mcp'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { transcriptContains, transcriptMessage, until } from './support/transcript-live'
 import { expandActivityDetails, frame, labelOf, openToolCallGroup, scrollTranscriptUntilExists } from './support/transcript-tools'
@@ -238,17 +239,28 @@ async function assertOpenCodeServerFeatures(playhouse: Playhouse, page: Page, ex
   const before = statuses()
   expect(before['oc-local']?.status).toBe('connected')
   expect(before['oc-remote']?.needsSignIn, JSON.stringify(before)).toBe(true)
-  // OUTSTANDING (the MCP page is Electron 13's): the native case opens the task's MCP page and
-  // checks the mcp-signin-…oc-remote…-opencode badge shows and oc-local has none, capturing
-  // opencode-10-mcp-signin-badge and opencode-10-mcp-page.
+  // The MCP page marks the server OpenCode can't start without a sign-in with an OpenCode badge.
+  const openCodeBadge = (server: string) => page.locator(`[data-testid^="mcp-signin-"][data-testid$="-opencode"][data-testid*="${server}"]`).first()
+  await openTaskFromAnywhere(page, 'OpenCode MCP')
+  await openMcpPage(page)
+  await expect(openCodeBadge('oc-remote'), 'The server that needs a sign-in has an OpenCode badge.').toBeVisible({ timeout: 30_000 })
+  await expect(openCodeBadge('oc-local'), 'A connected server has no sign-in badge.').toHaveCount(0)
+  await attachElementScreenshot(openCodeBadge('oc-remote'), RECOVERY, 'opencode-10-mcp-signin-badge')
+  await attachElementScreenshot(page.getByTestId('skills-page'), RECOVERY, 'opencode-10-mcp-page')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page'), 'Escape closes the page.').toHaveCount(0, { timeout: 5_000 })
   const started = playhouse.cli('mcp', 'authenticate', '--provider', 'opencode', '--name', 'oc-remote', '--task', mcpTask)
   expect(String(started.authorizationUrl ?? ''), JSON.stringify(started)).toMatch(/^https:\/\/example\.test\/oauth\/mcp-oc-remote\?attempt=/)
   writeFileSync(executable + '.oauth-complete', '')
   const finished = playhouse.cli('mcp', 'authenticate-wait', '--provider', 'opencode', '--name', 'oc-remote', '--task', mcpTask)
   expect(finished.signedIn).toBe(true)
   expect(statuses()['oc-remote']?.needsSignIn, 'The finished sign-in no longer needs one.').toBe(false)
-  // OUTSTANDING with the MCP page above: the native case reopens it, waits for mcp-checking-status
-  // to go, checks the oc-remote badge is gone and captures opencode-10-mcp-signed-in.
+  await openMcpPage(page)
+  await expect(page.getByTestId('mcp-checking-status'), 'The page finishes checking.').toHaveCount(0, { timeout: 30_000 })
+  await expect(openCodeBadge('oc-remote'), 'The signed-in server no longer has a sign-in badge.').toHaveCount(0)
+  await attachElementScreenshot(page.getByTestId('skills-page'), RECOVERY, 'opencode-10-mcp-signed-in')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   await openTaskFromAnywhere(page, 'OpenCode recovery')
   const call = rawCLIWith(playhouse, {}, 'mcp', 'call', '--tool', 'mcp__docs__search', '--provider', 'opencode')
   expect(call.status, call.text).toBe(1)

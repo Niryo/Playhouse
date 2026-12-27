@@ -9,8 +9,8 @@ import { waitForStableFrame } from './support/transcript-live'
 /**
  * A side chat on a Claude task's reply (SideChatBubble over CommentLayer). As the native case, the
  * task's first turn runs through the CLI; the selection, the pill, the bubble and every side chat
- * message are driven in the window. The bubble's own model picker isn't ported yet, so its steps
- * are skipped (marked below); the task's model is still checked to be unchanged by the side chat.
+ * message are driven in the window, as is the bubble's own model picker, whose model applies to the
+ * side chat's next message and never to the task.
  */
 
 const CASE = 'test_side_chat_forks_claude_conversation_read_only'
@@ -77,9 +77,27 @@ test('test_side_chat_forks_claude_conversation_read_only', async ({ playhouse })
   await attachScreenshot(page, CASE, "Side chat answer with the task's context")
   // The bubble's own model picker: another model for the side chat, not for the task.
   const taskModelBefore = JSON.stringify(playhouse.cli('conversation', 'model', opened.taskID))
-  // Not ported: side chat model picker. (side-chat-model-picker-menu, its side-chat-model-option-<id>
-  // rows, the task's model selected first, choosing another, and the follow-up's --model.)
+  const modelMenu = page.getByTestId('side-chat-model-picker-menu')
+  await expect(modelMenu, 'The side chat composer should have a model picker.').toBeVisible({ timeout: 5_000 })
+  await expect(bubble.getByTestId('side-chat-model-picker-menu')).toHaveCount(1)
+  await modelMenu.click()
+  const taskModelOption = page.getByTestId(`side-chat-model-option-${taskModelID}`)
+  await expect(taskModelOption, 'The side chat model picker should open.').toBeVisible({ timeout: 5_000 })
+  await expect(taskModelOption, "The side chat should start on the task's own model.").toHaveAttribute('data-accessibility-value', 'Selected')
+  const otherModel = page.locator('[data-testid^="side-chat-model-option-"][data-accessibility-value="Not selected"]').first()
+  await expect(otherModel, "The side chat model picker should list the provider's other models.").toBeVisible({ timeout: 5_000 })
+  const chosenModelID = String(await otherModel.getAttribute('data-testid')).slice('side-chat-model-option-'.length)
+  await otherModel.click()
+  await expect(page.getByTestId(`side-chat-model-option-${chosenModelID}`)).toHaveAttribute('data-accessibility-value', 'Selected', { timeout: 5_000 })
+  await attachScreenshot(page, CASE, 'Side chat model picker with another model chosen')
+  await modelMenu.click()
+  await expect(page.getByTestId(`side-chat-model-option-${chosenModelID}`), 'The side chat model picker should close.').toHaveCount(0, { timeout: 5_000 })
   const markdownAnswer = await sendSideChatMessage(page, 'And the second point, as a Markdown list?', 3, 'Side chat follow-up 2 on')
+  const followUpArguments: string[] = claudeHistoryTurns(executable).at(-1)?.arguments ?? []
+  const modelFlag = followUpArguments.indexOf('--model')
+  expect(modelFlag, `The side chat should send its chosen model: ${JSON.stringify(followUpArguments)}`).toBeGreaterThanOrEqual(0)
+  expect(followUpArguments[modelFlag + 1], 'The side chat should run its next message on the chosen model.').toBe(chosenModelID)
+  expect(JSON.stringify(playhouse.cli('conversation', 'model', opened.taskID)), "Choosing a model in the side chat must not change the task's model.").toBe(taskModelBefore)
   // A Markdown answer renders formatted: its heading and list items without their marks.
   const heading = markdownAnswer.locator('h1, h2, h3, h4, h5, h6').filter({ hasText: 'Points' })
   await expect(heading, 'The answer\'s heading renders without its ## marks.').toHaveText('Points', { timeout: 5_000 })

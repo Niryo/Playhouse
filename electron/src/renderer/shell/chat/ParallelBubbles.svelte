@@ -4,7 +4,9 @@
   Answered (a check) once done, and Close, which returns the page into the chat at its
   placeholder once it has answered. A question just sent shows as an answering card until its
   bubble exists. Clicking an answered card opens its page in a panel beside the stack (or over
-  it when both don't fit), with the conversation and Back to the bubble.
+  it when both don't fit), with the conversation, its own composer (a follow-up continues the page
+  in its provider session; the chat's comments and Send in parallel stay the chat's) and Back to
+  the bubble.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -12,6 +14,11 @@
   import Transcript from '../../conversation/Transcript.svelte'
   import { transcriptFor, type TranscriptStore } from '../../conversation/store.svelte'
   import type { ChatBubbles } from './bubbles.svelte'
+  import Composer from '../composer/Composer.svelte'
+  import { setComments } from '../../conversation/commentState.svelte'
+
+  // The chat's unsent comments belong to the chat's own sends, not a parallel page's.
+  setComments(undefined)
 
   let { bubbles, left, closed }: { bubbles: ChatBubbles; left: number; closed: () => void } = $props()
 
@@ -80,6 +87,12 @@
     <div class="body">
       {#key open.id}<Transcript store={panelStore} standalone testID="conversation-scroll-view" />{/key}
     </div>
+    {#if panelStore.task}
+      {#key open.id}
+        <Composer task={panelStore.task} isNew={false} transcript={panelStore} scheduled={() => {}} removed={() => {}}
+          fail={() => {}} showRepositoryPicker={() => {}} openSkills={() => {}} />
+      {/key}
+    {/if}
   </section>
 {/if}
 

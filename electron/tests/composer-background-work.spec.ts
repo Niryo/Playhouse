@@ -262,10 +262,8 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     expect(untracked.todos).toHaveLength(0)
     playhouse.cli('task', 'todo', 'add', taskID, '--title', 'Write the fix', '--title', 'Run the checks', '--title', 'Update the docs')
     await openTask(page, 'Recovers once')
-    // OUTSTANDING (Electron 10, the conversation's todos panel): the native case checks that the
-    // task's open todos float beside the conversation (conversation-todos labelled
-    // "Todos, 0 of 3 done", then "2 of 3" and "3 of 3" below) and attaches element captures of the
-    // list ("Three open todos", "Every todo done"). The todos are still read through the CLI here.
+    const todoList = el(page, 'conversation-todos')
+    await expect(todoList, "The task's open todos float beside the conversation.").toHaveAttribute('aria-label', 'Todos, 0 of 3 done', { timeout: 15_000 })
     const staged = playhouse.cli('task', 'outcome', taskID, 'waiting-response')
     expect(staged.recorded, "Open todos don't hold back a waiting-response outcome.").toBe(true)
     expect((staged.todos as any[]).map(todo => todo.status), "A report returns the task's todos.").toEqual(['pending', 'pending', 'pending'])
@@ -275,6 +273,7 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     expect(unfinished.message).toContain('3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.')
     expect(unfinished.message).toContain('Complete each one that is done, cancel each one that no longer applies')
     await attachScreenshot(page, CASE, 'Open todos beside the conversation hold back a completed outcome')
+    await attachElementScreenshot(todoList, CASE, 'Three open todos')
     const legacy = playhouse.cli('task', 'outcome', taskID, 'in-progress')
     expect(legacy.recorded, 'in-progress is no longer an outcome, so nothing is staged for it.').toBe(false)
     expect(legacy.taskStatus).toBe('In Progress')
@@ -302,12 +301,15 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     const inProgress = playhouse.cliFailure('task', 'outcome', taskID, 'completed')
     expect(inProgress.status).toBe(2)
     expect(inProgress.message, 'An in-progress todo is still open; completed and cancelled ones are not.').toContain('1 todo is still open: #2 Run the checks.')
+    await expect(todoList, 'The in-progress todo is the one left open.').toHaveAttribute('aria-label', 'Todos, 2 of 3 done', { timeout: 15_000 })
     playhouse.cli('task', 'todo', 'complete', taskID, '2')
+    await expect(todoList, 'Every todo shows as done.').toHaveAttribute('aria-label', 'Todos, 3 of 3 done', { timeout: 15_000 })
     const completed = playhouse.cli('task', 'outcome', taskID, 'completed')
     expect(completed.outcome).toBe('completed')
     expect(completed.recorded, 'Completed succeeds once every todo is completed or cancelled.').toBe(true)
     expect((completed.todos as any[]).map(todo => todo.status)).toEqual(['completed', 'completed', 'cancelled'])
     await attachScreenshot(page, CASE, 'Completed outcome accepted once every todo is done')
+    await attachElementScreenshot(todoList, CASE, 'Every todo done')
     expect(completed.taskStatus, 'The outcome is staged until the turn completes.').toBe('In Progress')
     releaseMarker(turn.release, 'Release the recovery turn.')
     const recovered = await turn.cli.finish()

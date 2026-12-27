@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { decodePNG, pixelAt } from './support/pixels'
 import { expect, test, type Playhouse } from './support/playhouse'
@@ -23,6 +23,37 @@ const staticText = (page: Page, text: string) => settingsPage(page).getByText(te
 
 /** The path the Suggestions from row shows (its accessibility label, as the native assertText reads it). */
 const shownFolder = async (page: Page) => (await page.getByTestId('default-parent-folder-path').getAttribute('aria-label')) ?? ''
+
+type FolderPanel = { title?: string; buttonLabel?: string; message?: string; properties?: string[] }
+
+/**
+ * The Suggestions from folder panel (SuggestionsFolderPrompt.chooseFolder) is the OS open panel,
+ * which Playwright can't click through and the VM grants no automation to drive. As the composer's
+ * attach panel is answered (composer-images-modes.spec.ts), the main process's dialog.showOpenDialog
+ * answers with `folder` (or is cancelled for null) and records the options the panel opened with,
+ * so the product's own choose-folder path, its /private standardizing and its set-parent run.
+ */
+async function answerFolderPanel(app: ElectronApplication, folder: string | null) {
+  await app.evaluate(({ dialog }, chosen) => {
+    const state = globalThis as unknown as { __folderPanels?: FolderPanel[] }
+    state.__folderPanels = []
+    dialog.showOpenDialog = (async (...args: unknown[]) => {
+      state.__folderPanels!.push(args[args.length - 1] as FolderPanel)
+      return chosen ? { canceled: false, filePaths: [chosen] } : { canceled: true, filePaths: [] }
+    }) as typeof dialog.showOpenDialog
+  }, folder)
+}
+const folderPanels = (app: ElectronApplication) =>
+  app.evaluate(() => (globalThis as unknown as { __folderPanels?: FolderPanel[] }).__folderPanels ?? [])
+
+/** chooseFolder(in: openFolderPanel, …, confirmationButton: "Use This Folder"): the panel opened once, as the native one. */
+async function expectFolderPanelOpened(app: ElectronApplication, opener: string) {
+  await expect.poll(async () => (await folderPanels(app)).length, { timeout: 10_000, message: `${opener} should open the folder panel.` }).toBe(1)
+  const [panel] = await folderPanels(app)
+  expect(panel.title, 'The panel is titled Suggestions from.').toBe('Suggestions from')
+  expect(panel.buttonLabel, 'The panel confirms with Use This Folder.').toBe('Use This Folder')
+  expect(panel.properties, 'The panel picks a folder.').toContain('openDirectory')
+}
 
 /**
  * assertOrderedRoots (PlayhouseUITestSupport03): the open task's roots that aren't its repository
@@ -51,8 +82,8 @@ test('test_default_parent_settings_read_write_clear_and_validation', async ({ pl
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   await expect(page.getByTestId('board-title')).toBeVisible()
-  // The Suggestions from prompt (at launch, and for a send or a schedule without a folder) and the
-  // folder panel behind Choose… and Change… are outstanding: see the matrix.
+  // The Suggestions from prompt (at launch, and for a send or a schedule without a folder) is
+  // outstanding: see the matrix.
 
   await openSettings(app, page)
   const picker = page.getByTestId('appearance-picker')
@@ -81,17 +112,17 @@ test('test_default_parent_settings_read_write_clear_and_validation', async ({ pl
   const chooseParent = page.getByTestId('choose-default-parent-folder-button')
   await expect(chooseParent).toBeVisible({ timeout: 10_000 })
   await expect(chooseParent).toHaveText('Choose…')
-  // Natively Choose… opens the system folder panel and the case picks the folder there. The VM
-  // gives Playwright no way to drive that panel (System Events automation is not granted), so the
-  // folder is saved through the same settings command and the open page shows it (outstanding).
-  playhouse.cli('settings', 'set-parent', fixture.parent)
-  await expect.poll(() => shownFolder(page), { timeout: 10_000 }).toBe(fixture.parent)
-  expect(settingsValue(playhouse, 'defaultParentFolder')).toBe(fixture.parent)
+  // Choose… opens the folder panel; the folder picked there is saved and shown.
+  await answerFolderPanel(app, fixture.parent)
+  await chooseParent.click()
+  await expectFolderPanelOpened(app, 'Choose…')
+  await expect.poll(() => shownFolder(page), { timeout: 10_000 }).toBe(playhouse.stored(fixture.parent))
+  expect(settingsValue(playhouse, 'defaultParentFolder')).toBe(playhouse.stored(fixture.parent))
   await expect(chooseParent, 'With a folder chosen the button offers Change….').toHaveText('Change…')
 
   const missing = join(fixture.root, 'missing-parent')
   expect(playhouse.cliFailure('settings', 'set-parent', missing).code).toBe('invalid_argument')
-  expect(await shownFolder(page)).toBe(fixture.parent)
+  expect(await shownFolder(page)).toBe(playhouse.stored(fixture.parent))
   playhouse.createTaskFixture('Roots survive settings', { roots: [fixture.primary, fixture.secondary] })
   await page.getByTestId('clear-default-parent-folder-button').click()
   await expect.poll(() => settingsValue(playhouse, 'defaultParentFolder') ?? null).toBeNull()
@@ -143,6 +174,29 @@ test('test_default_parent_settings_read_write_clear_and_validation', async ({ pl
   await expect(changeSuggestionParent).toContainText(/change/i)
   await expect(page.getByTestId('conversation-repository-suggestion-parent'), 'The picker names the folder its suggestions come from.').toContainText(fixture.parent)
   await attachScreenshot(page, PARENT, 'the-conversation-picker-suggests-repositories-from-the-saved-folder')
+  // Change… closes the picker for the folder panel and reopens it on the new folder. The alternate
+  // parent sits inside the first parent, so `alternate` is listed for both; the reopened list must
+  // never show the first parent's `primary`, not even while it loads.
+  const suggestionParent = page.getByTestId('conversation-repository-suggestion-parent')
+  const primarySuggestion = page.getByTestId('conversation-repository-suggestion-primary')
+  const alternateSuggestion = page.getByTestId('conversation-repository-suggestion-alternate')
+  await answerFolderPanel(app, fixture.alternateParent)
+  await changeSuggestionParent.click()
+  await expectFolderPanelOpened(app, 'Change…')
+  const alternateName = fixture.alternateParent.split('/').pop()!
+  await expect.poll(async () => await suggestionParent.count() > 0 && ((await suggestionParent.textContent()) ?? '').includes(alternateName),
+    { timeout: 10_000, message: 'The picker should reopen on the new suggestion folder.' }).toBe(true)
+  // Watch the whole reload, until the new folder's list arrives, not just one moment of it.
+  let stalePrimaryShown = false
+  await expect.poll(async () => {
+    if (await primarySuggestion.count() > 0) stalePrimaryShown = true
+    return alternateSuggestion.count()
+  }, { timeout: 5_000, intervals: [50], message: 'Changing the parent should refresh the repository suggestions.' }).toBeGreaterThan(0)
+  expect(stalePrimaryShown, 'Suggestions from the previous parent should be replaced, never listed under the new folder while it loads.').toBe(false)
+  await expect(primarySuggestion, "The previous parent's suggestions stay gone once the list reloads.").toHaveCount(0)
+  await expect.poll(() => settingsValue(playhouse, 'defaultParentFolder'), { timeout: 5_000, message: 'The changed parent folder should be visible through a fresh CLI/XPC read.' })
+    .toBe(playhouse.stored(fixture.alternateParent))
+  await attachScreenshot(page, PARENT, 'the-picker-reopens-on-the-changed-suggestion-folder')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('conversation-repository-search'), 'Escape closes the picker.').toHaveCount(0, { timeout: 5_000 })
   await page.getByTestId('back-to-board-button').click()

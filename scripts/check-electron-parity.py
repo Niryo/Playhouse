@@ -46,6 +46,22 @@ SUITE_SOURCES = {
     "playwright": ["electron/tests/**/*.spec.ts"],
 }
 PLATFORMS = ["cli-macos", "ui-macos", "cli-linux", "ui-linux", "installed-linux"]
+LEDGER = "electron/parity/suite-runs.json"
+# Every file that is, defines or runs a test. Each must belong to a suite in the matrix inventory
+# (its sources or entryPoints), so a suite or test runner added to the native tree after the
+# baseline cannot go unmapped.
+TEST_ENTRY_POINTS = [
+    "scripts/test-*.sh", "scripts/test-*.py", "scripts/test_*.py", "scripts/bridge_test_cases/*.py",
+    "scripts/check-*.py", "scripts/unit/*.swift", "scripts/perf/*", "scripts/benchmark-*.sh",
+    "scripts/linux/test-*.sh", "scripts/linux/installed-cases/*.sh", "scripts/linux/perf/*",
+    "Playhouse/CoreTests/*.swift", "Playhouse/BridgeTests/*", "Playhouse/PlayhouseUITests/*.swift",
+    "Playhouse/LinuxUITests/*.swift", "electron/*.test.mjs", "electron/tests/**/*.spec.ts",
+    "electron/parity/compare.py", "electron/capture-atoms.mjs",
+]
+# Native XCTest functions that are not shared contract cases live in these suites.
+NATIVE_TEST_FUNCTION = re.compile(r"\bfunc\s+(test\w*)\s*\(")
+# Playwright calls that would skip, defer or isolate a case.
+PLAYWRIGHT_SKIP = re.compile(r"\btest(?:\.describe)?\.(?:skip|fixme|only)\s*\(")
 STATUSES = ["pending", "partial", "ported"]
 VISUAL_MODES = ["pending", "advisory", "tolerance", "exact"]
 SCREEN_STATUSES = ["pending", "partial", "ported"]
@@ -415,6 +431,8 @@ def check(data):
             problems.append(f"{case_id}: replacement must be playwright or native-only.")
         if entry.get("replacement") == "native-only" and not str(entry.get("note", "")).strip():
             problems.append(f"{case_id}: a native-only case needs a note saying why Electron has no counterpart.")
+        if entry.get("linuxCounterpart") and entry["linuxCounterpart"] not in {suite["id"] for suite in matrix.get("suites", [])}:
+            problems.append(f"{case_id}: linuxCounterpart names no suite of the inventory.")
         if entry.get("platforms") != derived_platforms(case_id, data):
             problems.append(f"{case_id}: platforms {entry.get('platforms')} should be {derived_platforms(case_id, data)}; run --write.")
         if entry.get("visual", []) != derived_visual(case_id, data):
@@ -484,6 +502,143 @@ def check(data):
     for suite in SUITE_SOURCES:
         if suite not in known_suites:
             problems.append(f"Suite {suite} is missing from the suite inventory.")
+    problems += unmapped_entry_points(matrix)
+    problems += unmapped_native_tests(matrix)
+    return problems
+
+
+def suite_globs(suite):
+    return [glob_regex(pattern) for pattern in suite.get("sources", []) + suite.get("entryPoints", [])]
+
+
+def unmapped_entry_points(matrix):
+    """Every test file and runner must belong to a suite of the inventory."""
+    regexes = [regex for suite in matrix.get("suites", []) for regex in suite_globs(suite)]
+    problems = []
+    for pattern in TEST_ENTRY_POINTS:
+        for path in sorted(ROOT.glob(pattern)):
+            if not path.is_file() or "node_modules" in path.parts or "__pycache__" in path.parts:
+                continue
+            name = str(path.relative_to(ROOT))
+            if not any(regex.fullmatch(name) for regex in regexes):
+                problems.append(f"Test entry point {name} belongs to no suite; add it to a suite's sources or "
+                                "entryPoints in the matrix inventory.")
+    return problems
+
+
+def unmapped_native_tests(matrix):
+    """A native UI test that is not a shared case must be listed in nonContractTests with its fate."""
+    contract = {case["id"] for case in json.loads((ROOT / CONTRACT).read_text(encoding="utf-8"))}
+    listed = {entry.get("id"): entry for entry in matrix.get("nonContractTests", [])}
+    suites = {suite["id"]: suite for suite in matrix.get("suites", [])}
+    found = {}
+    for pattern in ("Playhouse/PlayhouseUITests/*.swift", "Playhouse/LinuxUITests/*.swift"):
+        if True:
+            for path in ROOT.glob(pattern):
+                for match in NATIVE_TEST_FUNCTION.finditer(path.read_text(encoding="utf-8")):
+                    if match.group(1) not in contract:
+                        found[match.group(1)] = str(path.relative_to(ROOT))
+    for path in ROOT.glob("electron/tests/**/*.spec.ts"):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(r"^\s*test\(\s*['\"]?([A-Za-z0-9_]+)", line)
+            name = match and match.group(1)
+            if name and name not in contract and not name.startswith("test_"):
+                # A constant-named test (test(BENCH, ...)) is listed under its constant's value.
+                constant = re.search(rf"const {re.escape(name)} = '([^']+)'", path.read_text(encoding="utf-8"))
+                found[constant.group(1) if constant else name] = str(path.relative_to(ROOT))
+    problems = []
+    for name, path in sorted(found.items()):
+        entry = listed.get(name)
+        if not entry:
+            problems.append(f"{path}: test {name} is not a shared case; list it in nonContractTests with its suite.")
+            continue
+        if entry.get("file") != path:
+            problems.append(f"nonContractTests {name}: file should be {path}.")
+        if entry.get("suite") not in suites or not str(entry.get("note", "")).strip():
+            problems.append(f"nonContractTests {name}: needs a known suite and a note.")
+    for name in sorted(set(listed) - set(found)):
+        problems.append(f"nonContractTests lists {name}, which no suite defines any more.")
+    return problems
+
+
+def check_complete(data):
+    """The migration is complete: every shared case ported (or native-only with a reason) and
+    no Playwright case can skip, defer or isolate itself."""
+    problems = []
+    for case_id, entry in data["matrix"]["cases"].items():
+        if entry.get("replacement") == "native-only":
+            continue
+        if entry.get("status") != "ported":
+            problems.append(f"{case_id}: Electron port is {entry.get('status')} (owner {entry.get('owner')}); "
+                            "the migration needs every case ported.")
+    for path in data["files"]["playwright"]:
+        for number, line in enumerate((ROOT / path).read_text(encoding="utf-8").splitlines(), 1):
+            if PLAYWRIGHT_SKIP.search(line):
+                problems.append(f"{path}:{number}: Playwright cases may not skip, defer or isolate themselves.")
+    return problems
+
+
+LEDGER_STATUSES = ("passed", "failed", "unavailable")
+
+
+def ledger_expectations(data):
+    """The case set each case-based suite must have run on each platform."""
+    contract = set(data["expectations"])
+    linux = json.loads((ROOT / LINUX_PORT).read_text(encoding="utf-8"))
+    counterparts = {case for case, entry in data["matrix"]["cases"].items() if entry.get("linuxCounterpart")}
+    return {
+        ("cli-macos", "macOS"): contract,
+        ("ui-macos", "macOS"): contract,
+        ("playwright", "macOS"): contract,
+        ("playwright", "Linux"): contract - counterparts,
+        ("cli-linux", "Linux"): set(linux.get("cli", [])),
+        ("ui-linux", "Linux"): set(linux.get("ui", [])),
+        ("installed-linux", "Linux"): set(data["suites"]["installed-linux"]),
+        ("linux-update-electron", "Linux"): counterparts,
+    }
+
+
+def check_ledger(data, path):
+    """The suite run ledger records a passing run of every suite on every platform it covers:
+    each ran everything it should, with nothing failed, skipped or unavailable, and every
+    case-based suite ran every case it defines."""
+    if not (ROOT / path).is_file():
+        return [f"{path} is missing; run scripts/run-every-suite.py."]
+    ledger = json.loads((ROOT / path).read_text(encoding="utf-8"))
+    problems = []
+    expectations = ledger_expectations(data)
+    for suite in data["matrix"]["suites"]:
+        record = ledger.get("suites", {}).get(suite["id"])
+        label = f"Ledger suite {suite['id']}"
+        if not record:
+            problems.append(f"Ledger has no run of suite {suite['id']}.")
+            continue
+        for key in ("command", "revision", "startedAt", "finishedAt", "status", "counts", "artifacts", "platforms"):
+            if key not in record:
+                problems.append(f"{label}: missing {key}.")
+        for platform in suite.get("requiredPlatforms", []):
+            run = record.get("platforms", {}).get(platform)
+            where = f"{label} on {platform}"
+            if not run:
+                problems.append(f"{where}: never ran.")
+                continue
+            if run.get("status") != "passed":
+                problems.append(f"{where}: {run.get('status')}" + (f" ({run['reason']})" if run.get("reason") else "") + ".")
+            counts = run.get("counts", {})
+            for key in ("failed", "skipped", "unavailable"):
+                if counts.get(key, 0):
+                    problems.append(f"{where}: {counts[key]} {key}.")
+            if counts.get("executed", 0) <= 0 or counts.get("executed") != counts.get("expected"):
+                problems.append(f"{where}: executed {counts.get('executed')} of {counts.get('expected')} expected.")
+            expected = expectations.get((suite["id"], platform))
+            if expected is not None:
+                cases = run.get("cases", {})
+                missing = sorted(expected - set(cases))
+                if missing:
+                    problems.append(f"{where}: no run of {len(missing)} case(s), e.g. {', '.join(missing[:5])}.")
+                bad = sorted(case for case in expected & set(cases) if cases[case].get("status") != "passed")
+                if bad:
+                    problems.append(f"{where}: {len(bad)} case(s) did not pass, e.g. {', '.join(bad[:5])}.")
     return problems
 
 
@@ -587,6 +742,57 @@ def compare_base(base, head):
     return problems
 
 
+def entry_point_files(source):
+    names = set()
+    for pattern in TEST_ENTRY_POINTS:
+        names.update(name for name in source.glob(pattern) if "__pycache__/" not in name)
+    return names
+
+
+def reconcile(head):
+    """What the native tree gained since the matrix's baseline (the revision Electron 02 took its
+    native baseline at) and where each addition is now mapped. check() already fails on anything
+    unmapped; this lists the additions so a run's record can show the reconciliation."""
+    matrix = head["matrix"]
+    baseline = (matrix.get("baseline") or {}).get("revision")
+    if not baseline:
+        raise SystemExit("The matrix has no baseline revision to reconcile against.")
+    base = gather(Source(baseline))
+    lines = [f"# Reconciliation against the native baseline {baseline[:12]}", ""]
+    added_cases = sorted(set(head["expectations"]) - set(base["expectations"]))
+    removed_cases = sorted(set(base["expectations"]) - set(head["expectations"]))
+    lines.append(f"Shared cases: {len(base['expectations'])} at the baseline, {len(head['expectations'])} now; "
+                 f"{len(added_cases)} added, {len(removed_cases)} removed.")
+    for case_id in added_cases:
+        entry = matrix["cases"][case_id]
+        lines.append(f"- added `{case_id}`: owner {entry['owner']}, {entry['status']}, platforms {', '.join(entry['platforms'])}")
+    for case_id in removed_cases:
+        lines.append(f"- removed `{case_id}`")
+    regexes = {suite["id"]: suite_globs(suite) for suite in matrix.get("suites", [])}
+    current, previous = entry_point_files(Source()), entry_point_files(Source(baseline))
+    added_files = sorted(current - previous)
+    lines += ["", f"Test files and runners: {len(previous)} at the baseline, {len(current)} now; {len(added_files)} added."]
+    for name in added_files:
+        owners = [suite for suite, patterns in regexes.items() if any(regex.fullmatch(name) for regex in patterns)]
+        lines.append(f"- `{name}` → {', '.join(owners) or 'UNMAPPED'}")
+    for suite in sorted(head["suites"]):
+        before, after = set(base["suites"].get(suite, {})), set(head["suites"][suite])
+        lines.append(f"- suite {suite}: {len(before)} cases at the baseline, {len(after)} now "
+                     f"(+{len(after - before)}, -{len(before - after)})")
+    added_visual = sorted(set(head["visual"]) - set(base["visual"]))
+    lines += ["", f"Visual fixtures: {len(base['visual'])} at the baseline, {len(head['visual'])} now; {len(added_visual)} added."]
+    for name in added_visual:
+        lines.append(f"- `{name}`: Electron gate {matrix['visual'][name]['electron']}")
+    views = {str(path.relative_to(ROOT)) for path in (ROOT / "Playhouse/Views").rglob("*.swift")}
+    old_views = set(Source(baseline).glob("Playhouse/Views/**/*.swift")) | set(Source(baseline).glob("Playhouse/Views/*.swift"))
+    screens = {view: screen["id"] for screen in matrix.get("screens", []) for view in screen.get("views", [])}
+    added_views = sorted(views - old_views)
+    lines += ["", f"Native views: {len(old_views)} at the baseline, {len(views)} now; {len(added_views)} added."]
+    for view in added_views:
+        lines.append(f"- `{view}` → screen {screens.get(view, 'UNMAPPED')}")
+    return "\n".join(lines) + "\n"
+
+
 def visual_policy(entry):
     mode = entry.get("electron", "pending")
     return f"tolerance:{entry.get('maxChannelDelta')}:{entry.get('maxChangedFraction')}" if mode == "tolerance" else mode
@@ -631,12 +837,24 @@ def main():
     parser.add_argument("--base", help="Fail on coverage weakened since this Git ref.")
     parser.add_argument("--summary", type=Path, help="Write the outstanding ports as Markdown.")
     parser.add_argument("--list-ported", action="store_true", help="Print the case IDs Playwright runs.")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="Fail unless every shared case is ported and no Playwright case can skip.")
+    parser.add_argument("--ledger", nargs="?", const=LEDGER, metavar="FILE",
+                        help=f"Fail unless the suite run ledger (default {LEDGER}) records a passing run of every suite.")
+    parser.add_argument("--reconcile", action="store_true",
+                        help="Print what the native tree added since the matrix's baseline revision and where each maps.")
     args = parser.parse_args()
     head = gather(Source())
     if args.write:
         write(head)
         head = gather(Source())
     problems = check(head)
+    if args.require_complete:
+        problems += check_complete(head)
+    if args.ledger:
+        problems += check_ledger(head, args.ledger)
+    if args.reconcile:
+        print(reconcile(head))
     if args.base:
         try:
             base = gather(Source(args.base))

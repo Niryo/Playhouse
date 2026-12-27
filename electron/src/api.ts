@@ -316,7 +316,7 @@ export type ConversationOperation =
 /** A window event the daemon records (PlayhouseDiagnostics.windowEvents). */
 export type WindowDiagnostic = { event: 'ui.interaction.started' | 'composer.draft'; fields: Record<string, string> }
 export type TurnRequest =
-  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string }
+  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string; contextPages?: string[]; newPage?: boolean }
   | { op: 'answer-user-input'; taskID: string; requestID: string; answers: Record<string, string[]>; model?: string }
   | { op: 'queue.retry'; taskID: string; messageID: string }
   | { op: 'suggestion.send'; taskID: string; expectedWaitTurnID?: string }
@@ -529,6 +529,8 @@ export interface Bridge {
   renameTask(taskID: string, title: string): Promise<Outcome<Task>>
   /** Deletes a task, stopping its turn and removing its worktrees (task.delete). */
   deleteTask(taskID: string): Promise<Outcome<boolean>>
+  /** The dirty managed worktrees the one-time task lifecycle rollout kept (takeLifecycleResetNotice), read once. */
+  takeLifecycleResetNotice(): Promise<string[]>
   /** A Backlog card's Send arrow: starts the task with its saved description (task.start). */
   startTask(taskID: string): Promise<Outcome<Task>>
   /** The Backlog's epics, oldest first, each with its members (epic list). */
@@ -606,6 +608,8 @@ export interface Bridge {
   /** A page of the calls a deferred tool group stands for (conversation tool-calls). */
   toolCalls(taskID: string, group: { turnID: string; firstID: string; lastID: string; usesTimelineOrder: boolean }, offset: number):
     Promise<{ calls: ConversationActivity[]; nextOffset?: number }>
+  /** A subagent's own conversation, read only (conversation subagent-history). */
+  subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage>
   /**
    * Follows the task's running turn (conversation watch, waiting for a turn held at a restart).
    * `event` receives its updates; `ended` reports whether a turn was followed. Returns a stop function.

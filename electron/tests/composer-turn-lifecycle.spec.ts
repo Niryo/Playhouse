@@ -575,10 +575,17 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   expect(cacheMisses[0]?.cacheWriteTokens).toBe(250000)
   await openTask(page, 'Resume cache miss')
   await returnToBoard(page)
-  // OUTSTANDING (Electron 12, Token Stats): the native case opens Token Stats from the card's
-  // token counter (task-token-usage-counter-<id>) and checks token-stats-resume-cache-miss-0
-  // reads "resume cache miss", "cache read 0 tokens" and "250,000", with its screenshots; the
-  // cache miss is checked through `task token-usage` above.
+  await page.getByTestId(`task-token-usage-counter-${cacheTask}`).click()
+  const cacheMissStat = page.getByTestId('token-stats-resume-cache-miss-0')
+  await expect(cacheMissStat, 'Token Stats should expose the cold-resume cache miss.').toBeVisible({ timeout: 10_000 })
+  const cacheMissStatText = (await cacheMissStat.innerText()).toLowerCase()
+  expect(cacheMissStatText).toContain('resume cache miss')
+  expect(cacheMissStatText).toContain('cache read 0 tokens')
+  expect(cacheMissStatText, 'The full rewritten-token count should remain accessible.').toContain('250,000')
+  await attachScreenshot(page, CLAUDE_COMPACTION, 'Token Stats records a resume cache miss')
+  await attachElementScreenshot(cacheMissStat, CLAUDE_COMPACTION, 'Token Stats shows a resumed cache miss')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(cacheMissStat).toHaveCount(0, { timeout: 5_000 })
 
   playhouse.cli('settings', 'set-auto-compaction', '--enabled', 'true')
   const failureMarker = executable + '.compact-fail-without-result'
@@ -603,9 +610,13 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   await attachScreenshot(page, CLAUDE_COMPACTION, 'Failed Claude compaction row in conversation')
   await attachElementScreenshot(failedCompactionRow, CLAUDE_COMPACTION, 'Failed automatic compaction timeline row')
   await returnToBoard(page)
-  // OUTSTANDING (Electron 12, Token Stats): the native case opens Token Stats for the failed
-  // task and checks token-stats-compaction-0 reads "Compaction failed", with its screenshot; the
-  // failed event is checked through `task token-usage` above.
+  await page.getByTestId(`task-token-usage-counter-${failureTask}`).click()
+  const failedStat = page.getByTestId('token-stats-compaction-0')
+  await expect(failedStat).toBeVisible({ timeout: 10_000 })
+  await expect(failedStat).toContainText('Compaction failed')
+  await attachElementScreenshot(failedStat, CLAUDE_COMPACTION, 'Token Stats identifies a failed compaction')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(failedStat).toHaveCount(0, { timeout: 5_000 })
 
   cli(environment, 'conversation', 'send', failureTask, '--message', 'fill context to 180000 tokens 61 minutes ago')
   const hold = executable + '.compact-hold', ready = executable + '.compact-ready'

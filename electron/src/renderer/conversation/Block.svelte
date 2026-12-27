@@ -89,12 +89,12 @@
   {#each block.groups as group (group.id)}<ToolGroup {store} {group} />{/each}
   {#each placeholdersAfter as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
   {#each block.compactions as compaction (compaction.id)}{@render compactionRow(compaction)}{/each}
-  {#each block.subagents as agent (agent.id)}<SubagentRow {agent} />{/each}
+  {#each block.subagents as agent (agent.id)}<SubagentRow {agent} {store} />{/each}
   {#if block.end}
     {#each block.end.recalls as recall (recall.id)}<ChatPageRecallRow activity={recall} />{/each}
     {#if block.end.disclosure}<Disclosure {store} {now} />{/if}
     {#if block.end.running}<ActivityRow {store} activity={block.end.running} compact {now} />{/if}
-    {#each block.end.subagents as agent (agent.id)}<SubagentRow {agent} />{/each}
+    {#each block.end.subagents as agent (agent.id)}<SubagentRow {agent} {store} />{/each}
     {#each block.end.compactions as compaction (compaction.id)}{@render compactionRow(compaction)}{/each}
     {#if block.end.thinking}
       <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><span class="spinner"></span>Thinking…</span>

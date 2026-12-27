@@ -419,7 +419,13 @@ export function turnRequest(request: TurnRequest): [string, Record<string, unkno
       return ['conversation.send', {
         taskID, message: messageText(value.message), images: imageList(value.images), mode: value.mode, reportTurnStarting: true,
         ...(value.model === undefined ? {} : { model: modelID(value.model) }),
-        ...(submission ? { composerSubmission: submission } : {}), ...page
+        ...(submission ? { composerSubmission: submission } : {}), ...page,
+        // The standalone chat's Recalling chips and New page (ConversationManager.send's page bookkeeping).
+        ...(value.contextPages === undefined ? {} : (() => {
+          if (!Array.isArray(value.contextPages) || value.contextPages.length > 50) throw Error('Invalid pages')
+          return { contextPages: value.contextPages.map((id: unknown) => itemID(id, 'page')) }
+        })()),
+        ...(value.newPage === true ? { newPage: true } : {})
       }]
     }
     case 'answer-user-input': {
@@ -1497,6 +1503,23 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       }, 60_000) as { calls?: unknown; nextOffset?: unknown }
       if (!Array.isArray(result?.calls)) throw Error('Invalid tool calls')
       return { calls: result.calls.map(conversationActivity), nextOffset: number(result.nextOffset) }
+    },
+    /**
+     * A subagent's own conversation, read only (conversation subagent-history): Codex's child
+     * thread, OpenCode's child session or Claude Code's sidechain file, as the agent's window reads it.
+     */
+    async subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage> {
+      requireID(taskID)
+      const record = (activity ?? {}) as Record<string, unknown>
+      const field = (key: string) => typeof record[key] === 'string' && (record[key] as string).length <= 1_000_000 ? record[key] as string : undefined
+      if (!field('id') || !field('title') || field('detail') === undefined || !field('status') || !field('childThreadID')) throw Error('Invalid subagent')
+      const sent: Record<string, unknown> = {}
+      for (const key of ['id', 'title', 'detail', 'status', 'childThreadID', 'agentPath', 'model', 'reasoningEffort', 'toolKind', 'server', 'tool', 'turnID']) {
+        if (field(key) !== undefined) sent[key] = field(key)
+      }
+      if (number(record.durationMs) !== undefined) sent.durationMs = Math.round(number(record.durationMs)!)
+      await startup
+      return conversationPage(await request('conversation.subagent_history', undefined, { taskID, activity: sent }, 60_000))
     },
     /**
      * Follows the task's running turn, as a window that didn't send it does (conversation watch):

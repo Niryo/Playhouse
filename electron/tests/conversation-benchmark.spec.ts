@@ -12,7 +12,7 @@ import { conversationExecute, conversationRows, openTask, returnToBoard, scrollV
  * the bottom to the top) and 120 endpoint jumps with frame cadence, missing-row samples at 2%, 50%
  * and 98% of the viewport in every frame, peak mounted rows, and the app's working sets.
  *
- * It is not a parity case and runs only when selected:
+ * It is not a parity case; playwright.config.ts leaves it out of a run unless it is selected:
  *   scripts/test-ui-tart.sh --electron --case bench_conversation_long_history
  */
 const BENCH = 'bench_conversation_long_history'
@@ -33,7 +33,6 @@ function reply(index: number): string {
 }
 
 test(BENCH, async ({ playhouse }) => {
-  test.skip(!(process.env.PLAYHOUSE_ELECTRON_SELECTED_CASES ?? '').split('|').includes(BENCH), 'The benchmark runs only when selected by name.')
   test.setTimeout(900_000)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui')
   const app = await playhouse.launch()

@@ -17,10 +17,11 @@ import { historyMessages, taskStatus, userMessageContaining } from './support/tr
  * streamed Markdown plan and the Start Implementing handoff (with and without a draft); and the
  * model and effort picker with an unknown mode refused before any turn.
  *
- * The attach button opens Electron's OS file dialog, which Playwright cannot drive, so images
- * reach the editor as a synthetic paste (a ClipboardEvent whose DataTransfer holds image Files)
- * or drop on the `message-composer` element, the paths ChatEditor routes to the same encoding
- * the attach panel uses. Pending thumbnails are named by index (pending-chat-image-<index>), not
+ * The attach button opens Electron's OS file dialog, which Playwright cannot click through, so the
+ * harness answers dialog.showOpenDialog in the main process with a real file and checks the options
+ * the panel opened with. Other images reach the editor as a synthetic paste (a ClipboardEvent whose
+ * DataTransfer holds image Files) or drop on the `message-composer` element, the paths ChatEditor
+ * routes to the same encoding the attach panel uses. Pending thumbnails are named by index (pending-chat-image-<index>), not
  * by the native per-image UUID, so they are matched by prefix and position.
  */
 
@@ -249,18 +250,48 @@ test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
   const attachBox = (await attachButton.boundingBox())!
   const planBox = (await el(page, 'conversation-plan-button').boundingBox())!
   expect(attachBox.x + attachBox.width, 'The attach button sits left of the Plan button.').toBeLessThanOrEqual(planBox.x + 0.5)
-  // A harness limit, not a gap: the attach button opens Electron's OS file dialog, which Playwright
-  // cannot drive, so the native file panel steps (a panel limited to images, Go to Folder picking
-  // notes.txt, Attach closing the panel) are not exercised. The same refusal is checked by dropping
-  // notes.txt on the editor, which goes through the same attachment path as the panel's choice.
+  // The attach button opens the OS file panel, which Playwright can't click through. The harness
+  // answers it instead: the main process's dialog.showOpenDialog returns the file the native case
+  // picks (Go to Folder) and records the options the panel opened with, so the product's own
+  // choose-images path reads, filters and encodes the real file.
   expect(draftImages(playhouse, imageTaskID), 'The task starts with no draft image.').toEqual([])
-  await dropFiles(page, [{ name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('not an image') }])
-  await expect(el(page, 'codex-chat-error'), 'A non-image file is refused with a visible error.')
-    .toContainText('Only images can be attached for now; notes.txt is not an image.', { timeout: 5_000 })
+  const notesPath = join(playhouse.root, 'notes.txt')
+  writeFileSync(notesPath, 'not an image')
+  const attachPath = join(playhouse.root, 'attach-image.png')
+  writeFileSync(attachPath, attachPNG)
+  const answerFilePanel = (path: string) => app.evaluate(({ dialog }, chosen) => {
+    const state = globalThis as unknown as { __attachPanels?: Electron.OpenDialogOptions[] }
+    state.__attachPanels = []
+    dialog.showOpenDialog = (async (...args: unknown[]) => {
+      state.__attachPanels!.push(args[args.length - 1] as Electron.OpenDialogOptions)
+      return { canceled: false, filePaths: [chosen] }
+    }) as typeof dialog.showOpenDialog
+  }, path)
+  const filePanels = () => app.evaluate(() => (globalThis as unknown as { __attachPanels?: Electron.OpenDialogOptions[] }).__attachPanels ?? [])
+  await answerFilePanel(notesPath)
+  await attachButton.click()
+  await expect.poll(async () => (await filePanels()).length, { timeout: 10_000, message: 'The attach button opens a file panel.' }).toBe(1)
+  const [panel] = await filePanels()
+  expect(panel.buttonLabel, 'The panel confirms with Attach.').toBe('Attach')
+  expect(panel.properties, 'The panel picks files.').toContain('openFile')
+  const extensions = (panel.filters ?? []).flatMap(filter => filter.extensions)
+  expect(extensions, 'The panel lists images.').toEqual(expect.arrayContaining(['png', 'jpg', 'jpeg']))
+  expect(extensions, 'The panel is limited to images.').not.toContain('txt')
+  expect(extensions, 'The panel is limited to images.').not.toContain('*')
+  await expect(el(page, 'codex-chat-error'), 'Attaching a non-image file shows an error.')
+    .toContainText('Only images can be attached', { timeout: 5_000 })
+  await expect(el(page, 'codex-chat-error'), 'The error names the refused file.').toContainText('notes.txt is not an image.')
   await expect(el(page, 'pending-chat-images'), 'The refused file adds no preview.').toHaveCount(0)
   expect(draftImages(playhouse, imageTaskID), 'The refused file adds no draft image.').toEqual([])
-  // The chosen image joins the draft: dropped on the editor in place of the panel's choice.
-  await dropFiles(page, [{ name: 'attach-image.png', type: 'image/png', bytes: attachPNG }])
+  // Dropping a non-image on the editor is refused the same way.
+  await dropFiles(page, [{ name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('not an image') }])
+  await expect(el(page, 'codex-chat-error'), 'A dropped non-image file is refused with a visible error.')
+    .toContainText('Only images can be attached for now; notes.txt is not an image.', { timeout: 5_000 })
+  expect(draftImages(playhouse, imageTaskID), 'The dropped file adds no draft image.').toEqual([])
+  // The attach button reopens the panel; the chosen image joins the draft.
+  await answerFilePanel(attachPath)
+  await attachButton.click()
+  await expect.poll(async () => (await filePanels()).length, { timeout: 10_000, message: 'The attach button reopens the file panel.' }).toBe(1)
   await expect(el(page, 'pending-chat-images'), 'The chosen image appears in the composer preview.').toBeVisible({ timeout: 5_000 })
   await expect.poll(() => draftImages(playhouse, imageTaskID)[0]?.startsWith('data:image/png;base64,') ?? false, {
     timeout: 5_000, message: 'The attached image persists as a draft image.'

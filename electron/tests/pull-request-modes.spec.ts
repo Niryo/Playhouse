@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, expectTaskIn } from './support/board'
 import { git } from './support/git'
+import { closeMonitors, openMonitors } from './support/monitorsPage'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { pluginText } from './support/plugins'
 import { completeTaskWithFixtureAnswers } from './support/turns'
 
 /** Where to hover a card: over its title, clear of the mode pill and the controls on its rows. */
@@ -725,6 +727,10 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   await expect(el(`task-complete-merged-pr-${taskID}`), 'Once green, merge mode should merge the PR and the card should offer completion.').toBeVisible({ timeout: 20_000 })
   expect(merges(playhouse).filter(line => line.includes('\t811\t')), 'The PR is merged once with the first allowed method.').toEqual(['merged\t811\t--squash'])
   expect(record(playhouse, taskID).status, 'Merging leaves the task in Review for the user to complete.').toBe('Review')
+  // The mounted task card plugin hears only its own task's merge.
+  await expect.poll(() => pluginText(el(`merge-count-${taskID}`)).catch(() => ''), { timeout: 10_000, message: "The merged task's card plugin heard its merge." })
+    .toBe('Merge events: 1')
+  expect(await pluginText(el(`merge-count-${refusedID}`)), "Another task's card plugin hears nothing of it.").toBe('Merge events: 0')
   await attachScreenshot(page, MERGE, 'merge-mode-merged-the-green-pr-and-the-card-offers-completion')
 
   // Long past the grace with still no checks (a repository without CI): merge mode still attempts
@@ -754,17 +760,23 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   expect(pluginState(playhouse, 'merge-observer')[refusedID]).toBeUndefined()
   editState(playhouse, '812=unmerged', '812=merged')
   for (let index = 0; index < 2; index++) playhouse.cli('task', 'pr', 'status', refusedID)
+  await expect.poll(() => pluginText(el(`merge-count-${refusedID}`)).catch(() => ''), { timeout: 10_000, message: "The externally merged task's card plugin heard its merge once." })
+    .toBe('Merge events: 1')
   await expect.poll(() => {
     const state = pluginState(playhouse, 'merge-observer')
     return [taskID, refusedID].every(id => state[id]?.targetBranch === 'main')
   }, { timeout: 10_000, message: 'The plugin service receives the merge payload of each task.' }).toBe(true)
+  await openMonitors(page)
   for (const monitor of [direct, external]) {
+    await expect(el(`monitor-unread-${monitor}`), "The Monitors page shows the merge monitor's unread run.").toBeVisible({ timeout: 10_000 })
     await expect.poll(() => (playhouse.cli<{ message?: string }[]>('monitor', 'history', monitor) ?? []).map(entry => entry.message), {
       timeout: 10_000, message: 'Direct and externally confirmed merges each reach their monitor once.'
     }).toEqual(['Poll action ran'])
   }
+  await expect(el(`monitor-status-${unrelated}`), 'A monitor on another target branch never runs.').toContainText('Never run', { timeout: 5_000 })
   expect(playhouse.cli('monitor', 'get', unrelated).lastRun ?? null, 'A monitor on another target branch never runs.').toBeNull()
   await attachScreenshot(page, MERGE, 'direct-and-externally-confirmed-merges-reached-their-monitors')
+  await closeMonitors(page)
 
   // The merged checkmark completes the task: it moves it to Done as the card menu's Move to Done
   // does, asking nothing about its merged pull request (only uncommitted changes would ask).
@@ -922,6 +934,9 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
   await attachScreenshot(page, RENEW, 'done-archive-lists-the-merged-pr-beside-the-new-one')
   await el(`done-archive-task-${taskID}`).click()
   await expect(page.getByTestId('task-view-title')).toHaveText('Renew merged work UI', { timeout: 10_000 })
+  const archivedHint = el('archived-conversation-follow-up-hint')
+  await expect(archivedHint, "The Done task's conversation says a follow-up reopens it.").toBeVisible({ timeout: 10_000 })
+  await attachScreenshot(page, RENEW, 'the-done-tasks-conversation-shows-the-follow-up-hint')
   let reopenedRecord: TaskRecord | undefined
   await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     prompt: 'Please make one more change.',
@@ -931,6 +946,9 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
       expect(reopenedRecord.status, 'A follow-up moves the Done task back to In Progress.').toBe('In Progress')
     }
   })
+  await openTask(page, 'Renew merged work UI')
+  await expect(page.getByTestId('message-composer'), 'The reopened task shows its composer.').toBeVisible({ timeout: 10_000 })
+  await expect(archivedHint, 'The reopened task is no longer archived.').toHaveCount(0)
   await backToBoard(page)
   expect(pastNumbers(reopenedRecord!)).toEqual([123, 501])
   await expectTaskIn(page, 'Renew merged work UI', 'Review')

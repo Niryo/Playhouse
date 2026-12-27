@@ -133,6 +133,29 @@ export async function sendChat(playhouse: Playhouse, executable: string, chat: s
   return response
 }
 
+/**
+ * sendFromSidebar: types `text` into the chat's composer, presses its Send and waits until the
+ * provider fixture received the turn (`received` counts the fixture's turns holding it; without
+ * it, the chat's history holding it) and no turn runs.
+ */
+export async function sendChatFromComposer(page: Page, playhouse: Playhouse, text: string, received?: () => number) {
+  const chat = chatSidebar(page)
+  const composer = chat.getByTestId('message-composer')
+  await expect(composer, 'The chat shows its composer.').toBeVisible({ timeout: 15_000 })
+  const before = received?.() ?? 0
+  await composer.fill(text)
+  const send = chat.getByTestId('send-message-button')
+  await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
+  await send.click()
+  const id: string = playhouse.cli('chat', 'open').id
+  const arrived = () => received ? received() > before
+    : (playhouse.cli('conversation', 'history', id).messages ?? []).some((message: any) => message.role === 'user' && String(message.text ?? '').includes(text))
+  await expect.poll(() => arrived() && noTurnIsRunning(playhouse), { timeout: 45_000, message: `The chat turn ${text} should finish.` }).toBe(true)
+}
+
+/** The turns the fixture received whose prompt holds `text`. */
+export const turnsHolding = (executable: string, text: string) => answerTurns(executable).filter(turn => promptOf(turn).includes(text)).length
+
 /** The separators titling a page in the chat's transcript. */
 export const separators = (page: Page, title: string) =>
   chatScroll(page).locator(`[data-testid="chat-page-separator"][aria-label=${JSON.stringify(title)}]`)

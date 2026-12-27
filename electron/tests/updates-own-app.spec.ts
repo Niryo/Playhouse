@@ -25,9 +25,9 @@ const test = base.extend<{ updates: UpdateFixtures }>({
   }
 })
 
-// These cases install macOS .app bundles. On Linux the installed .deb's update through APT is
-// tested by scripts/test-linux-electron-update-docker.sh (scripts/linux/test-electron-update-installation.sh).
-test.skip(process.platform !== 'darwin', 'Linux updates are tested on the installed .deb (test-linux-electron-update-docker.sh).')
+// These cases install macOS .app bundles, so playwright.config.ts runs them only on macOS. On Linux
+// each has an installed-package port on the .deb: scripts/test-linux-electron-update-docker.sh
+// (scripts/linux/electron-installed-cases/).
 
 const pill = (page: Page) => page.getByTestId('update-pill')
 /** A path as the installer logs it: macOS's /tmp and /var are /private's, and the app reports either. */
