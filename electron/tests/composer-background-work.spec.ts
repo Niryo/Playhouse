@@ -549,7 +549,6 @@ test('test_codex_background_command_holds_task_in_progress_until_its_result', as
     await sleep(1_500)
     expect(codexTurns(stoppedExecutable), 'Nothing restarts the work after a Stop.').toHaveLength(1)
     expect(status(stoppedID)).toBe('Waiting Response')
-    await el(page, 'back-to-board-button').click()
     await expectTaskIn(page, 'Stopped while waiting', 'Waiting Response')
 
     const serverID = playhouse.createTaskFixture('Leaves a dev server running', { roots: [fixture.primary] })

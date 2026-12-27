@@ -119,7 +119,19 @@ if [[ "$mode" == electron ]]; then
   # The host sends the built app and its dependencies (scripts/linux/electron-bundle.sh): nothing
   # is downloaded, installed or built here. Node and Electron's libraries are in the image.
   cp -R /src/electron /tmp/electron
-  ln -sfn /electron-deps/node_modules /tmp/electron/node_modules
+  # The dependencies stay read-only; node-pty alone is copied, since it ships no Linux prebuild and
+  # its addon is built here against Electron's Node-API headers, as build-electron-deb.sh does.
+  mkdir /tmp/electron/node_modules
+  for entry in /electron-deps/node_modules/* /electron-deps/node_modules/.[!.]*; do
+    [[ "$(basename "$entry")" == node-pty ]] || ln -s "$entry" /tmp/electron/node_modules/
+  done
+  pty_source="$(realpath /electron-deps/node_modules/node-pty)"
+  pty=/tmp/electron/node_modules/node-pty
+  mkdir -p "$pty/build/Release"
+  cp -R "$pty_source/lib" "$pty_source/package.json" "$pty/"
+  clang++ -shared -fPIC -O2 -D_FORTIFY_SOURCE=2 -fexceptions -DNAPI_CPP_EXCEPTIONS -DBUILDING_NODE_EXTENSION \
+    -I/electron-deps/headers/include/node -I"$(dirname "$pty_source")/node-addon-api" \
+    "$pty_source/src/unix/pty.cc" -lutil -o "$pty/build/Release/pty.node"
   rm -rf /tmp/electron/out
   cp -R /electron-app/out /tmp/electron/out
   # The renderer bundles the app's icons, fonts and assets and the capture reads the atom

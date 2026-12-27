@@ -57,7 +57,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   openExternal: url => ipcRenderer.invoke('open-external', url),
   saveDraft: (taskID, prompt) => ipcRenderer.invoke('save-draft', taskID, prompt),
   discardIfEmpty: taskID => ipcRenderer.invoke('discard-if-empty', taskID),
-  windowInfo: () => ipcRenderer.invoke('window-info'),
+  windowInfo: (boardMounted) => ipcRenderer.invoke('window-info', boardMounted),
   windowControl: action => ipcRenderer.invoke('window-control', action),
   setMinimumWidth: width => ipcRenderer.invoke('minimum-width', width),
   openCatalog: () => ipcRenderer.invoke('open-catalog'),
@@ -187,6 +187,13 @@ contextBridge.exposeInMainWorld('playhouse', {
   schedulerAgent: () => ipcRenderer.invoke('scheduler-agent'),
   openLoginItems: () => ipcRenderer.invoke('open-login-items'),
   homeDirectory: () => ipcRenderer.invoke('home-directory'),
+  updates: () => ipcRenderer.invoke('updates'),
+  onUpdates(callback) {
+    const listener = (_event: unknown, state: any) => callback(state)
+    ipcRenderer.on('updates', listener)
+    return () => { ipcRenderer.off('updates', listener) }
+  },
+  updateAction: action => ipcRenderer.invoke('update-action', action),
   onHighlight(callback) {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)
     ipcRenderer.on('highlight', listener)

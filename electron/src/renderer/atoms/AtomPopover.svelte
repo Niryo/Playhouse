@@ -8,7 +8,9 @@
   also opens while the pointer rests on the anchor for `delay` seconds (0.4 by default), closes
   when the pointer leaves, takes no keyboard focus and never raises onDismiss. The anchor and the
   content keep their own accessibility; its testID names the open popover, as the native
-  popover's identifier does. Its body and arrow are one outline (popoverShape.ts), drawn as the
+  popover's identifier does, and its label is the open popover's accessible name: the web shows
+  it as a dialog, which needs one, where AppKit names a popover itself.
+  Its body and arrow are one outline (popoverShape.ts), drawn as the
   native popover draws it: blurred glass, a hairline edge with a lighter line inside it, and a
   shadow, all running unbroken around the arrow.
 -->
@@ -127,7 +129,8 @@
       trapFocus={!hover} onInteractOutside={outside} interactOutsideBehavior={hover ? 'ignore' : 'close'}
       escapeKeydownBehavior={hover ? 'ignore' : 'close'} onOpenAutoFocus={event => { if (hover) event.preventDefault() }}
       onCloseAutoFocus={event => event.preventDefault()} class="ph-popover" data-hint={hover ? '' : undefined}
-      data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}>
+      data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}
+      aria-label={typeof prop.label === 'string' ? prop.label : undefined}>
       {#if path && box}
         <svg class="ph-popover-layer" aria-hidden="true" width={box.width} height={box.height} style={css(`left:${-MARGIN}px`, `top:${-MARGIN}px`)}>
           <defs>

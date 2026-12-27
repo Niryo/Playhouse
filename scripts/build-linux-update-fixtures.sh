@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # Build signed update fixtures without changing the checkout or its trust key.
+# --electron builds the playhouse-electron package's fixtures instead (scripts/linux/build-electron-deb.sh),
+# from the inputs scripts/linux/electron-deb-inputs.sh prepares here.
 set -euo pipefail
 
+package=playhouse
+if [[ "${1:-}" == --electron ]]; then
+  package=playhouse-electron
+  shift
+fi
 if (( $# != 1 )); then
-  printf 'Usage: %s <empty-output-directory>\n' "$0" >&2
+  printf 'Usage: %s [--electron] <empty-output-directory>\n' "$0" >&2
   exit 2
 fi
 repository="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,6 +28,11 @@ if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then
 fi
 scratch=/tmp/playhouse-swift-build
 cache=()
+if [[ "$package" == playhouse-electron ]]; then
+  staged="$(mktemp -d "${TMPDIR:-/tmp}/playhouse-electron-inputs.XXXXXX")"
+  trap 'rm -rf -- "$staged"' EXIT
+  bash "$repository/scripts/linux/electron-deb-inputs.sh" "$staged/inputs" >/dev/null
+fi
 if [[ -n "${PLAYHOUSE_LINUX_PACKAGE_CACHE:-}" ]]; then
   cache=(-v "$PLAYHOUSE_LINUX_PACKAGE_CACHE:/build")
   scratch=/build
@@ -28,7 +40,9 @@ fi
 container="$(docker create --init --label com.playhouse=1 --platform linux/arm64 \
   -v "$repository/Playhouse:/src/Playhouse:ro" -v "$repository/Vendor:/src/Vendor:ro" \
   -v "$repository/scripts:/src/scripts:ro" -v "$repository/LICENSE:/src/LICENSE:ro" \
-  ${cache[@]+"${cache[@]}"} "$image" bash /src/scripts/linux/build-update-fixtures-in-container.sh "$scratch")"
-trap 'docker rm -f -v "$container" >/dev/null' EXIT
+  ${cache[@]+"${cache[@]}"} "$image" bash /src/scripts/linux/build-update-fixtures-in-container.sh "$scratch" "$package")"
+trap 'docker rm -f -v "$container" >/dev/null; rm -rf -- "${staged:-}"' EXIT
+# Copied rather than mounted: Docker Desktop doesn't share every temporary folder.
+if [[ -n "${staged:-}" ]]; then docker cp "$staged/inputs" "$container:/electron-inputs"; fi
 docker start --attach "$container"
 docker cp "$container:/fixtures/." "$output/"

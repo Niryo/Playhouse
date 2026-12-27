@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# Package Playhouse for Ubuntu Desktop arm64.
+# Package Playhouse for Ubuntu Desktop arm64. --electron packages the Electron app
+# (playhouse-electron, scripts/linux/build-electron-deb.sh) instead of the GTK app.
 set -euo pipefail
 
+package=playhouse
+if [[ "${1:-}" == --electron ]]; then
+  package=playhouse-electron
+  shift
+fi
 if (( $# != 2 )); then
-  printf 'Usage: %s <version> <output-directory>\n' "$0" >&2
+  printf 'Usage: %s [--electron] <version> <output-directory>\n' "$0" >&2
   exit 2
 fi
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,9 +39,19 @@ container="$(docker create --init --label com.playhouse=1 --platform linux/arm64
       tar -C /work -xf -
     cd /work/Playhouse
     cp /src/scripts/linux/Package.resolved Package.resolved
-    bash /src/scripts/linux/build-deb.sh "$1" "$2" /package-results "$3" "$4" "$5"
+    if [[ "$6" == playhouse ]]; then
+      bash /src/scripts/linux/build-deb.sh "$1" "$2" /package-results "$3" "$4" "$5"
+    else
+      bash /src/scripts/linux/build-electron-deb.sh "$1" "$2" /package-results "$3" "$4" "$5" /electron-inputs
+    fi
   ' playhouse-package "$version" "$scratch" "${PLAYHOUSE_LINUX_RELEASE_CHANNEL:-development}" \
-  "${PLAYHOUSE_LINUX_BUILD_NUMBER:-$version}" "${PLAYHOUSE_LINUX_RELEASE_COMMIT:-}")"
-trap 'docker rm -f -v "$container" >/dev/null' EXIT
+  "${PLAYHOUSE_LINUX_BUILD_NUMBER:-$version}" "${PLAYHOUSE_LINUX_RELEASE_COMMIT:-}" "$package")"
+trap 'docker rm -f -v "$container" >/dev/null; rm -rf -- "${staged:-}"' EXIT
+if [[ "$package" == playhouse-electron ]]; then
+  # Copied rather than mounted: Docker Desktop doesn't share every temporary folder.
+  staged="$(mktemp -d "${TMPDIR:-/tmp}/playhouse-electron-inputs.XXXXXX")"
+  bash "$repository_root/scripts/linux/electron-deb-inputs.sh" "$staged/inputs" >/dev/null
+  docker cp "$staged/inputs" "$container:/electron-inputs"
+fi
 docker start --attach "$container"
-docker cp "$container:/package-results/playhouse_${version}_arm64.deb" "$output/"
+docker cp "$container:/package-results/${package}_${version}_arm64.deb" "$output/"

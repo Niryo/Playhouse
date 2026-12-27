@@ -133,6 +133,7 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   await expect(page.getByTestId(`done-archive-task-${waitingTaskID}`)).toBeVisible()
   await expect(page.getByTestId('done-archive-list')).toHaveAttribute('data-accessibility-value', '2 tasks loaded')
   // The header spans the panel as DoneArchivePanel's Spacer makes it: title leading, close trailing.
+  await page.getByTestId('close-done-archive-button').click({ trial: true })
   const panel = (await page.getByTestId('done-archive-panel').boundingBox())!
   const heading = (await page.getByTestId('done-archive-title').boundingBox())!
   const close = (await page.getByTestId('close-done-archive-button').boundingBox())!

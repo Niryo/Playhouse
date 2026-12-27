@@ -371,7 +371,7 @@ test('test_codex_async_question_queued_answer_retries', async ({ playhouse }) =>
     "The answer stays in the queue as needs-action, so the conversation doesn't show it as sent.").toBe(false)
   await back(page)
   await openTask(page, 'Queued async question')
-  expect(await cardShows(page, card, 'Pending'), 'The answered question stays Pending after reopening.').toBe(true)
+  await expect.poll(() => cardShows(page, card, 'Pending'), { timeout: 10_000, message: 'The answered question stays Pending after reopening.' }).toBe(true)
   // The answer's text stays on its card and queued row; only a sent bubble would claim it reached Codex.
   const sentAnswerBubbles = page.locator('[data-testid^="user-message-"]').filter({ hasText: 'Additional detail: Retry this answer.' })
   await expect(sentAnswerBubbles, 'The pending answer is not shown as a sent message.').toHaveCount(0)

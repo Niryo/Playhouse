@@ -681,10 +681,10 @@ elif [[ "${1:-}" == "--electron" ]]; then
 			# name (a benchmark) can tell; Playwright's --grep is not visible to a test.
 			PLAYHOUSE_BIN="$bin" PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
 				PLAYHOUSE_ELECTRON_SELECTED_CASES="$(IFS='|'; printf '%s' "${electron_cases[*]-}")" \
-				pnpm test:ui ${grep[@]+"${grep[@]}"}
+				PLAYHOUSE_TEST_BUILD=1 pnpm test:ui ${grep[@]+"${grep[@]}"}
 		fi
 		if (( electron_atoms == 1 )); then
-			pnpm build
+			PLAYHOUSE_TEST_BUILD=1 pnpm build
 			PLAYHOUSE_BIN="$bin" TMPDIR="$guest_tmp" TZ=UTC LANG=en_US.UTF-8 \
 				node capture-atoms.mjs "${guest_artifacts}/electron/atom_snapshots"
 		fi
