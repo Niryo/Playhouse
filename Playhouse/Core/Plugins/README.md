@@ -601,6 +601,11 @@ may have only these:
   "mcpTools": ["mcp__claude_ai_Slack__slack_search_public_and_private"] }
 ```
 
+A service can subscribe to `plugin.timer` for a background check without an open page.
+The daemon sends an empty payload on the first schedule tick of each minute.
+It does not replay missed minutes or start the daemon. A daemon restart can repeat a minute.
+For a longer interval, save the last interval in plugin state and skip repeats.
+
 Each name must be one of `PluginEvent.names` and listed once. The same
 `index.js` holds both halves. `Playhouse.service.on(name, handler)` registers a
 background handler; it does nothing in a mounted UI, and `Playhouse.render`

@@ -19,7 +19,8 @@ package struct PluginEvent: Equatable, Sendable {
     /// first mounted, so it can refresh what an earlier launch left.
     package static let appLaunched = PlayhouseEventName.appLaunched
 
-    package static let names = PlayhouseEventName.names
+    package static let timer = "plugin.timer"
+    package static let names = PlayhouseEventName.names + [timer]
 
     package var name: String
     package var payload: [String: PluginValue] = [:]

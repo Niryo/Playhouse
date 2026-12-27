@@ -63,6 +63,16 @@ package struct PluginServiceContext {
 /// events its manifest lists.
 @MainActor
 package enum PluginServiceHost {
+    private static var lastTimerMinute: [String: Int] = [:]
+
+    static func tick(at date: Date) {
+        let minute = Int(date.timeIntervalSince1970 / 60)
+        let scope = PlayhouseEvents.origin?.dataDirectory ?? ""
+        guard minute != lastTimerMinute[scope] else { return }
+        lastTimerMinute[scope] = minute
+        deliver(PluginEvent(name: PluginEvent.timer))
+    }
+
     package static func subscribeToDomainEvents() {
         PlayhouseEvents.subscribe { event, _ in
             deliver(PluginEvent(event))

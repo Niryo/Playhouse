@@ -40,7 +40,7 @@ package actor MonitorManager {
     func perform(_ request: BridgeRequest, in container: PlayhouseModelContainer, runner: MonitorStepRunner) async throws -> BridgeValue {
         try recover(in: container)
         if request.command == "monitor.list" {
-            return try await BridgeValue.encoding(container.pool.read { db in
+            return try BridgeValue.encoding(read(in: container) { db in
                 try Row.fetchAll(db, sql: Self.records + " ORDER BY m.created DESC, m.id").map(MonitorRecord.init(row:))
             })
         }
@@ -70,7 +70,7 @@ package actor MonitorManager {
             let data = try JSONEncoder().encode(config)
             let now = Date().timeIntervalSince1970
             let due = config.eventTrigger == nil ? now + Double(config.intervalSeconds) : nil
-            try await container.pool.write { db in
+            try write(in: container) { db in
                 if isCreation {
                     try db.execute(sql: """
                         INSERT INTO monitors(id, configuration, created, interval, due, expires, deleteWhenDone)
@@ -96,7 +96,7 @@ package actor MonitorManager {
             }
         case "monitor.enable", "monitor.disable":
             let enabled = request.command == "monitor.enable"
-            let cancelled = try writeCancellation(in: container) { db -> Row? in
+            let cancelled = try write(in: container) { db -> Row? in
                 try Self.require(id, in: db)
                 return try Row.fetchOne(db, sql: """
                     UPDATE monitors SET enabled = ?, completed = CASE WHEN ? THEN 0 ELSE completed END,
@@ -110,7 +110,7 @@ package actor MonitorManager {
             }
             if !enabled, let cancelled { await cancel(key, record: cancelled) }
         case "monitor.remove":
-            let cancelled = try writeCancellation(in: container) { db in
+            let cancelled = try write(in: container) { db in
                 try Self.require(id, in: db)
                 return try Row.fetchOne(db, sql: """
                     UPDATE monitors SET removing = 1, enabled = 0, cancelled = 1, due = NULL
@@ -126,7 +126,7 @@ package actor MonitorManager {
                 throw BridgeCommandError(code: "not_runnable", message: "This monitor is disabled, finished, expired, or already running.")
             }
         case "monitor.history":
-            return try await BridgeValue.encoding(container.pool.read { db in
+            return try BridgeValue.encoding(read(in: container) { db in
                 try Self.require(id, in: db)
                 return try Row.fetchAll(db, sql: """
                     SELECT id, created, message FROM monitor_notifications WHERE monitorID = ? ORDER BY id DESC
@@ -136,7 +136,7 @@ package actor MonitorManager {
             guard let through = try request.optionalInteger("through", in: 1...Int.max) else {
                 throw Self.invalid("Specify the ID of the latest notification you have read.")
             }
-            try await container.pool.write { db in
+            try write(in: container) { db in
                 try Self.require(id, in: db)
                 guard try Bool.fetchOne(db, sql: """
                     SELECT EXISTS(SELECT 1 FROM monitor_notifications WHERE monitorID = ? AND id = ?)
@@ -160,7 +160,7 @@ package actor MonitorManager {
             guard !message.isEmpty, message.utf8.count <= 65_536 else {
                 throw Self.invalid("Enter a notification between 1 and 65,536 bytes.")
             }
-            try await container.pool.write { db in
+            try write(in: container) { db in
                 try Self.require(id, in: db)
                 try db.execute(sql: "INSERT INTO monitor_notifications(monitorID, created, message) VALUES (?, ?, ?)",
                                arguments: [id.uuidString, Date().timeIntervalSince1970, message])
@@ -223,7 +223,7 @@ package actor MonitorManager {
               armTimer: Bool = true) async throws {
         try recover(in: container)
         let time = now.timeIntervalSince1970
-        let expired = try writeCancellation(in: container) { db in
+        let expired = try write(in: container) { db in
             try Row.fetchAll(db, sql: """
                 UPDATE monitors SET removing = 1, enabled = 0, cancelled = 1, due = NULL
                 WHERE expires <= ? AND removing = 0 RETURNING id, claim, process
@@ -239,7 +239,7 @@ package actor MonitorManager {
         }
         // An overdue poll can still run within its interval. Once that entire
         // window has passed, report the miss and resume on the next cadence.
-        let missed = try await container.pool.write { db in
+        let missed = try write(in: container) { db in
             try db.execute(sql: """
                 UPDATE monitors SET due = ? + interval, error = 'Missed polling interval'
                 WHERE enabled = 1 AND completed = 0 AND removing = 0 AND claim IS NULL
@@ -249,7 +249,7 @@ package actor MonitorManager {
             return db.changesCount
         }
         if missed > 0 { MonitorChanges.signal(for: container.storeURL).post() }
-        let due = try await container.pool.read { db in
+        let due = try read(in: container) { db in
             try String.fetchAll(db, sql: """
                 SELECT id FROM monitors WHERE enabled = 1 AND completed = 0 AND claim IS NULL AND due <= ? ORDER BY due
                 """, arguments: [time])
@@ -292,9 +292,12 @@ package actor MonitorManager {
         }
     }
 
-    /// Capture the claim and its process without crossing a suspension point.
-    private func writeCancellation<T>(in container: PlayhouseModelContainer,
-                                      _ update: (Database) throws -> T) throws -> T {
+    // Keep database access on this actor. The async GRDB path can abort the daemon during a schedule tick.
+    private func read<T>(in container: PlayhouseModelContainer, _ fetch: (Database) throws -> T) throws -> T {
+        try container.pool.read(fetch)
+    }
+
+    private func write<T>(in container: PlayhouseModelContainer, _ update: (Database) throws -> T) throws -> T {
         try container.pool.write(update)
     }
 

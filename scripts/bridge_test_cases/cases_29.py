@@ -11,10 +11,14 @@ function Panel() {
   var props = Playhouse.useProps();
   var state = props.state || {};
   return h(Stack, { spacing: 4 },
+    h(Text, { testID: "service-timer" }, "ticks " + (state.ticks || 0)),
     h(Text, { testID: "service-focused" }, "focused " + (state.focused || 0)),
     h(Text, { testID: "service-heard" }, "heard " + (state.heard || []).join(",")),
     h(Text, { testID: "service-active" }, "service " + Playhouse.service.active));
 }
+Playhouse.service.on("plugin.timer", function () {
+  return Playhouse.setState("ticks", ((Playhouse.props.state || {}).ticks || 0) + 1);
+});
 Playhouse.service.on("app.focus", async function (event) {
   var state = Playhouse.props.state || {};
   await Playhouse.setState("focused", (state.focused || 0) + 1);
@@ -179,7 +183,7 @@ Playhouse.render(h(DMs));
         path.write_text(source, encoding="utf-8")
         return path
 
-    # case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown; a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one.
+    # case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown; a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes.
     def test_plugin_service_events_targeting_and_state(self):
         # Manifest validation.
         self.write_installed_plugin("bad-events", self.QUIET_PLUGIN_SOURCE, placement="composerActions", presentation="headless",
@@ -242,14 +246,14 @@ Playhouse.render(h(DMs));
             "PLAYHOUSE_E2E_PLUGIN_SERVICE_COOLDOWN_SECONDS": "5",
         }
         self.write_installed_plugin("focus-service", self.SERVICE_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
-                                    manifest={"events": ["app.focus", "plugin.stateChanged"]})
+                                    manifest={"events": ["app.focus", "plugin.stateChanged", "plugin.timer"]})
         self.write_installed_plugin("other-service", self.QUIET_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
                                     manifest={"events": ["plugin.stateChanged", "task.statusChanged"]})
         self.write_installed_plugin("focus-control", self.SERVICE_PLUGIN_SOURCE, placement="mainSidebar", presentation="popover",
                                     manifest={"events": ["app.focus"]})
         services = self.assert_success(self.call_cli("plugin", "services", extra_environment=environment)[0])["services"]
         self.assertEqual({entry["pluginID"]: entry["events"] for entry in services}, {
-            "focus-service": ["app.focus", "plugin.stateChanged"], "other-service": ["plugin.stateChanged", "task.statusChanged"],
+            "focus-service": ["app.focus", "plugin.stateChanged", "plugin.timer"], "other-service": ["plugin.stateChanged", "task.statusChanged"],
             "focus-control": ["app.focus"],
             "headless-service": ["task.statusChanged", "agent.finished"],
         }, "Only valid, enabled plugins with events have a background half.")
@@ -268,6 +272,12 @@ Playhouse.render(h(DMs));
         self.assert_success(self.call_cli("plugin", "event", "app.focus", extra_environment=environment)[0])
         self.wait_for(lambda: focus_deliveries() >= 2, "The trailing focus runs without a client.", timeout=30)
         self.assertEqual(self.plugin_state("focus-service", environment)["focused"], 2, "Two focus events in one cooldown run once.")
+        for second, count in [("00:01", 1), ("00:31", 1), ("01:01", 2)]:
+            self.assert_success(self.call_cli("schedule", "tick", "--now", f"2026-01-01T10:{second}Z", extra_environment=environment)[0])
+            self.wait_for(lambda: self.plugin_state("focus-service", environment).get("ticks") == count, "One timer event per minute.")
+        time.sleep(1)
+        self.assertEqual(self.plugin_state("focus-service", environment)["ticks"], 2)
+        self.assertNotIn("ticks", self.plugin_state("focus-control", environment))
         # A state change is targeted at its plugin.
         self.assert_success(self.call_cli("plugin", "state", "--id", "focus-service", "--key", "note", "--value", '"hello"', extra_environment=environment)[0])
         self.wait_for(lambda: self.plugin_state("focus-service", environment).get("heard") == ["focus-service:note"], "Its own service hears its state change.")
