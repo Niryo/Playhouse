@@ -15,8 +15,10 @@ scripts/test-linux-remote.sh clean
 
 Repeat --case for a batch. Use a new directory for each artifact run.
 Bridge supports --ported. Only use ui OUTPUT --all with explicit authorization.
-screens OUTPUT and atoms OUTPUT run snapshot checks. Installed-package fixtures
-require ARM64 and cannot run on this x86_64 host. Report this blocker. Never
+screens OUTPUT and atoms OUTPUT run snapshot checks. For native amd64 test
+packages use installed, electron-installed, update or electron-update with a fresh
+OUTPUT. See [package evidence](../electron/parity/README.md#native-x86_64-package-evidence).
+Shipping verification still requires ARM64. Never
 substitute a local run or modify the personal desktop for VMware tests.
 
 The client sends its worker over SSH and uses rsync to upload a compressed snapshot of tracked and
@@ -182,8 +184,7 @@ separately if offered. XTest timings require X11.
 
 Retain a separately provisioned arm64 desktop for installing and checking the
 shipping package. The supported arm64 procedure is documented in
-[Linux port readiness](linux-port-readiness.md#package-and-installed-smoke-test). The normal packaging command and installed-case architecture
-requirements remain arm64. Collect the equivalent launcher and workflow
+[Linux port readiness](linux-port-readiness.md#package-and-installed-smoke-test). The normal packaging command remains arm64-only. Collect the equivalent launcher and workflow
 evidence there and record the exact package build and commit.
 
 ### Real-desktop tests and benchmark on the home seat

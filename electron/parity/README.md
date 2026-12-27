@@ -101,3 +101,28 @@ the Linux runner in its container. New fixtures start `advisory`; tighten each t
 Atom fixtures (`atom:<id>`) compare the captures `capture-atoms.mjs` writes with `--atoms` under
 `<artifacts>/atom_snapshots` against `scripts/atom-snapshots/macos`, into `comparison-atoms`,
 with the same gates.
+
+## Native x86_64 package evidence
+
+With explicit authorization for Linux tests, run from the worktree on the Mac.
+Each mode requires a fresh destination. The dedicated runner serializes uploads,
+builds and tests under the same lock as GTK. Each installed case runs in its own
+rootless Podman container with Xvfb, a disposable signing key for the suite,
+a loopback HTTPS feed and real APT installation and removal.
+
+```bash
+set -e
+export PLAYHOUSE_ALLOW_LINUX_TESTS=1
+results=$(mktemp -d /tmp/playhouse-amd64.XXXXXX)
+for mode in installed electron-installed update electron-update; do
+  scripts/test-linux-remote.sh "$mode" "$results/$mode"
+done
+python3 scripts/linux/package-evidence.py --collect "$results"
+```
+
+The installed modes accept repeated `--case ID` for diagnosis. Only a complete
+run can populate `linux-amd64-runs.json`. CI checks this ledger against both
+sets of contract annotations. The revision identifies the checkout base and
+the snapshot hash includes unstaged source. Keep the results directories for
+logs and screenshots. These runs provide no ARM64 certification. Continue to
+use the separate ARM64 Docker and desktop procedures for release evidence.

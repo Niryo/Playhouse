@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+architecture="$(dpkg --print-architecture)"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -23,7 +24,7 @@ cp /src/scripts/fixtures/*_fixture_*.py "$work/provider-fixtures/"
 install -m 755 /src/scripts/fixtures/claude-code-fixture.py "$work/provider-fixtures/claude-fixture-reattach"
 install -m 755 /src/scripts/fixtures/codex-app-server-fixture.py "$work/provider-fixtures/codex-fixture-reattach"
 cp /src/scripts/linux/serve-update-fixtures.py "$work/serve-packages.py"
-cp "$work/public/releases/download/v0.1.10/playhouse_0.1.10_arm64.deb" "$work/prior.deb"
+cp "$work/public/releases/download/v0.1.10/playhouse_0.1.10_${architecture}.deb" "$work/prior.deb"
 apt-get install -y --no-install-recommends "$work/prior.deb"
 chown -R playhouse-update:playhouse-update "$work"
 result=0
