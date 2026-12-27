@@ -42,6 +42,20 @@ export async function attachScreenshot(page: Page, caseID: string, name: string)
   await page.screenshot({ path: join(captureDirectory(caseID), `${name}.png`) })
 }
 
+/**
+ * The open popover with its arrow and shadow, which are drawn outside its body's box: the
+ * body grown by `margin` on every side, kept inside the window.
+ */
+export async function attachPopoverScreenshot(page: Page, popover: Locator, caseID: string, name: string, margin = 44) {
+  await page.waitForFunction(() => document.getAnimations()
+    .every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity))
+  const frame = (await popover.boundingBox())!
+  const size = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  const x = Math.max(0, frame.x - margin), y = Math.max(0, frame.y - margin)
+  const clip = { x, y, width: Math.min(size.width, frame.x + frame.width + margin) - x, height: Math.min(size.height, frame.y + frame.height + margin) - y }
+  await page.screenshot({ path: join(captureDirectory(caseID), `${name}.png`), clip })
+}
+
 export async function attachElementScreenshot(locator: Locator, caseID: string, name: string) {
   // A view rebuilt while it is captured (a draft save renders its atoms again) is captured afresh.
   for (let attempt = 1; ; attempt++) {

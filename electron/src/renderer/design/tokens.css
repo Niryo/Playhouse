@@ -63,7 +63,14 @@
   /* Links in Markdown text (NSColor.linkColor). */
   --ph-markdown-link: light-dark(#0068da, #419cff);
   --ph-menu-fill: light-dark(rgb(246 246 246 / 0.98), rgb(40 40 40 / 0.98));
-  --ph-popover-fill: light-dark(#ffffff, #2c2c2e);
+  /* The native popover's glass (measured over the window in the screen fixtures): a blurred,
+     tinted view of what is behind it, a hairline outer edge with a lighter line inside it, and
+     a soft shadow that follows the arrow. */
+  --ph-popover-fill: light-dark(rgb(246 247 248 / 0.78), rgb(32 32 33 / 0.8));
+  --ph-popover-blur: 20px;
+  --ph-popover-edge: light-dark(rgb(0 0 0 / 0.24), rgb(0 0 0 / 0.5));
+  --ph-popover-highlight: light-dark(rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.28));
+  --ph-popover-shadow: light-dark(rgb(0 0 0 / 0.23), rgb(0 0 0 / 0.35));
   --ph-modal-backdrop: rgb(0 0 0 / 0.35);
   --ph-hover-fill: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
 

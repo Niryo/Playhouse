@@ -1,7 +1,7 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { chmodSync, copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { attachElementScreenshot, attachScreenshot, card, dragToDone } from './support/board'
+import { attachElementScreenshot, attachPopoverScreenshot, attachScreenshot, card, dragToDone } from './support/board'
 import { expect, fixtureTaskPrompt, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { killDaemon } from './support/transcript-resume'
 import { openTask, returnToBoard } from './support/transcript'
@@ -212,6 +212,7 @@ test('test_monitor_configuration_and_history', async ({ playhouse }) => {
   await expect(page.getByText('First notification')).toHaveCount(0)
   await expect(page.getByText('Second notification')).toHaveCount(0)
   await attachScreenshot(page, CASE, 'Monitors popover with unread progress')
+  await attachPopoverScreenshot(page, page.locator('.ph-popover').filter({ has: unread }), CASE, 'Monitors popover with its side arrow and edge')
   const idle = el(page, `monitor-indicator-idle-${id}`)
   const name = el(page, `monitor-name-${id}`)
   expect(midX(await box(idle))).toBeLessThan((await box(name)).x)
