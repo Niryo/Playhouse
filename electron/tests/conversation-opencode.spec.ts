@@ -2,7 +2,10 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { agentWindow, closeAgentWindow } from './support/b-conversation'
+import { openMcpPage } from './support/mcp'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { returnToBoard } from './support/transcript'
 import { transcriptContains, transcriptMessage, until } from './support/transcript-live'
 import { expandActivityDetails, frame, labelOf, openToolCallGroup, scrollTranscriptUntilExists } from './support/transcript-tools'
 import {
@@ -238,17 +241,28 @@ async function assertOpenCodeServerFeatures(playhouse: Playhouse, page: Page, ex
   const before = statuses()
   expect(before['oc-local']?.status).toBe('connected')
   expect(before['oc-remote']?.needsSignIn, JSON.stringify(before)).toBe(true)
-  // OUTSTANDING (the MCP page is Electron 13's): the native case opens the task's MCP page and
-  // checks the mcp-signin-…oc-remote…-opencode badge shows and oc-local has none, capturing
-  // opencode-10-mcp-signin-badge and opencode-10-mcp-page.
+  // The MCP page marks the server OpenCode can't start without a sign-in with an OpenCode badge.
+  const openCodeBadge = (server: string) => page.locator(`[data-testid^="mcp-signin-"][data-testid$="-opencode"][data-testid*="${server}"]`).first()
+  await openTaskFromAnywhere(page, 'OpenCode MCP')
+  await openMcpPage(page)
+  await expect(openCodeBadge('oc-remote'), 'The server that needs a sign-in has an OpenCode badge.').toBeVisible({ timeout: 30_000 })
+  await expect(openCodeBadge('oc-local'), 'A connected server has no sign-in badge.').toHaveCount(0)
+  await attachElementScreenshot(openCodeBadge('oc-remote'), RECOVERY, 'opencode-10-mcp-signin-badge')
+  await attachElementScreenshot(page.getByTestId('skills-page'), RECOVERY, 'opencode-10-mcp-page')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page'), 'Escape closes the page.').toHaveCount(0, { timeout: 5_000 })
   const started = playhouse.cli('mcp', 'authenticate', '--provider', 'opencode', '--name', 'oc-remote', '--task', mcpTask)
   expect(String(started.authorizationUrl ?? ''), JSON.stringify(started)).toMatch(/^https:\/\/example\.test\/oauth\/mcp-oc-remote\?attempt=/)
   writeFileSync(executable + '.oauth-complete', '')
   const finished = playhouse.cli('mcp', 'authenticate-wait', '--provider', 'opencode', '--name', 'oc-remote', '--task', mcpTask)
   expect(finished.signedIn).toBe(true)
   expect(statuses()['oc-remote']?.needsSignIn, 'The finished sign-in no longer needs one.').toBe(false)
-  // OUTSTANDING with the MCP page above: the native case reopens it, waits for mcp-checking-status
-  // to go, checks the oc-remote badge is gone and captures opencode-10-mcp-signed-in.
+  await openMcpPage(page)
+  await expect(page.getByTestId('mcp-checking-status'), 'The page finishes checking.').toHaveCount(0, { timeout: 30_000 })
+  await expect(openCodeBadge('oc-remote'), 'The signed-in server no longer has a sign-in badge.').toHaveCount(0)
+  await attachElementScreenshot(page.getByTestId('skills-page'), RECOVERY, 'opencode-10-mcp-signed-in')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   await openTaskFromAnywhere(page, 'OpenCode recovery')
   const call = rawCLIWith(playhouse, {}, 'mcp', 'call', '--tool', 'mcp__docs__search', '--provider', 'opencode')
   expect(call.status, call.text).toBe(1)
@@ -339,31 +353,43 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   expect(agentLabel, 'The finished agent shows as completed.').toBe('Explore finished working')
   await expect(page.getByText('Agents used', { exact: true }).first(), 'Finished agents are listed under Agents used.').toBeAttached()
   await attachElementScreenshot(agentRow, RECOVERY, 'opencode-10-subagent-row')
-  // OUTSTANDING (the read-only subagent conversation panel is not ported to Electron yet): the
-  // native case clicks the row's subagent-row-chevron, checks subagent-conversation-panel opens
-  // with the answer "The README is at the repository root." and no "Loading agent conversation…",
-  // captures opencode-10-subagent-history and goes back with subagent-back-button. The history
-  // that panel reads is checked here through the CLI.
+  // The row opens the subagent's own work, read from its child session.
+  await agentRow.getByTestId('subagent-row-chevron').click()
+  await expect(agentWindow(page), "The row's arrow opens the subagent's window.").toBeVisible({ timeout: 10_000 })
+  await expect(agentWindow(page).locator('[data-testid^="assistant-message-"][aria-label="The README is at the repository root."]').first(),
+    "The subagent's window loads its history from the child session and shows its answer.").toBeVisible({ timeout: 20_000 })
+  await expect(agentWindow(page).getByText('Loading agent conversation…'), "The subagent's window finished loading.").toHaveCount(0)
+  await attachScreenshot(page, RECOVERY, 'opencode-10-subagent-history')
   const subagent = playhouse.cli('conversation', 'subagent-history', taskID, '--activity', JSON.stringify(agentActivity))
   const subagentMessages: any[] = subagent.messages ?? []
   expect(subagentMessages[subagentMessages.length - 1]?.text).toBe('The README is at the repository root.')
 
-  // OUTSTANDING (the board sidebar's Agents info section is Electron 12's): the native case
-  // checks agents-info-opencode and agents-info-login-opencode show, captures
-  // opencode-11-agents-info-signed-out, and after the connection below waits for Log in to go and
-  // "anthropic" to show in the block (opencode-11-agents-info-connected). The usage the section
-  // shows is read through the CLI here, as the paired CLI case reads it.
+  await closeAgentWindow(page)
+
+  // Agents info, at the bottom of the board's sidebar, shows OpenCode with the model providers it
+  // is connected to as its account. The usage it shows is also read as the paired CLI case reads it.
+  await returnToBoard(page)
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
+  const block = page.getByTestId('agents-info-opencode'), login = page.getByTestId('agents-info-login-opencode')
+  await expect(block, 'The installed OpenCode has an Agents info block.').toBeVisible({ timeout: 40_000 })
+  await expect(login, 'OpenCode with no connected model provider offers Log in.').toBeVisible({ timeout: 40_000 })
+  await attachElementScreenshot(block, RECOVERY, 'opencode-11-agents-info-signed-out')
   const usage = () => Object.fromEntries((playhouse.cli('usage', 'get', '--refresh').providers ?? []).map((entry: any) => [entry.provider, entry]))
   const signedOut = usage().opencode
   expect(signedOut?.installed, 'Usage reports OpenCode installed.').toBe(true)
   expect(signedOut?.loggedIn, 'OpenCode with no connected model provider reads as signed out.').toBe(false)
   // Log in opens `opencode auth login` in Terminal, which the test can't drive; it connects a
-  // model provider the way that login would leave it.
+  // model provider the way that login would leave it, and the open window follows the refresh.
   writeFileSync(executable + '.auth.json', JSON.stringify([{ integrationID: 'anthropic', type: 'api' }]))
   const signedIn = usage().opencode
   expect(signedIn?.loggedIn, 'A connected model provider signs OpenCode in.').toBe(true)
   expect(signedIn?.account, "A connected model provider shows as OpenCode's account.").toBe('anthropic')
   expect(signedIn?.plan ?? null, 'OpenCode reports no plan.').toBeNull()
+  await expect.poll(async () => await login.count() === 0 && await block.getByTestId('agents-info-opencode-account').count() > 0 &&
+    await labelOf(block.getByTestId('agents-info-opencode-account')) === 'anthropic', {
+    timeout: 40_000, message: "A connected model provider shows as OpenCode's account."
+  }).toBe(true)
+  await attachElementScreenshot(block, RECOVERY, 'opencode-11-agents-info-connected')
   const providers: any[] = playhouse.cli('providers', 'list')
   const opencode = providers.find(entry => entry.provider === 'opencode')
   expect(opencode?.productName).toBe('OpenCode')

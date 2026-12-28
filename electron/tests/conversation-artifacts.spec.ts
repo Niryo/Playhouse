@@ -3,18 +3,19 @@ import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { decodePNG, pixel } from './support/pixels'
-import { expect, repositoryRoot, test } from './support/playhouse'
+import { captureDirectory, expect, repositoryRoot, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
 import { openTask, returnToBoard } from './support/transcript'
 import { rawCLI } from './support/transcript-live'
+import { sendFromComposer } from './support/turns'
 
 /**
  * The conversation's artifact sidebar (TaskConversationArtifacts).
  *
- * The native case sends its turn from the composer, which Electron 09 ports; here the CLI sends it
- * (left running while the fixture holds the turn). The native case samples screen captures for the
- * sidebar's slide and reads the overview tab's place with text recognition; here the tab's frame is
- * sampled on each painted frame while the sidebar moves. Every other assertion is the native one.
+ * The native case samples screen captures for the sidebar's slide and reads the overview tab's
+ * place with text recognition; here the tab's frame is sampled on each painted frame while the
+ * sidebar moves, and the slide is paused at the first intermediate frame to capture it. Every other
+ * assertion is the native one.
  */
 
 const CASE = 'test_conversation_artifact_previews'
@@ -30,13 +31,11 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
   const page = await app.firstWindow()
   const title = 'Artifact previews'
   const task = playhouse.createTaskFixture(title, { roots: [join(parent, 'primary')] })
-  let turn: ReturnType<typeof playhouse.startCLI> | undefined
   try {
     await openTask(page, title)
     const composer = page.getByTestId('message-composer')
     await expect(composer).toBeVisible({ timeout: 10_000 })
-    // CLI substitution for the composer's send (Electron 09), held by the fixture until released.
-    turn = playhouse.startCLI({}, 'conversation', 'send', task, '--message', 'Create my artifact previews.')
+    await sendFromComposer(page, 'Create my artifact previews.')
     await expect.poll(() => existsSync(executable + '.resolve-ready'), { timeout: 20_000 }).toBe(true)
 
     const remote = 'https://example.org/report.pdf?version=2'
@@ -159,24 +158,40 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await expect(overview).toBeVisible({ timeout: 10_000 })
     await settle(page)
     const settledTab = (await box(tabs[0])).x
-    /** Clicks the button and samples the overview tab's place on each painted frame for 0.6 s. */
+    /**
+     * Clicks the button and samples the overview tab's place on each painted frame until the
+     * sidebar is partway, where its slide is paused for the capture, then lets it finish.
+     */
     async function clickAndCheckSidebarSlide(button: Locator, name: string) {
       const tabID = `artifact-tab-${html.id.toUpperCase()}`
-      const sampling = page.evaluate(id => new Promise<number[]>(resolve => {
-        const samples: number[] = []
+      const sampling = page.evaluate(({ id, resting }) => new Promise<{ positions: number[]; paused: boolean }>(resolve => {
+        const positions: number[] = []
         const started = performance.now()
         const step = () => {
           const tab = document.querySelector(`[data-testid="${id}"]`)
-          if (tab) samples.push(tab.getBoundingClientRect().x)
-          if (performance.now() - started < 600) requestAnimationFrame(step)
-          else resolve(samples)
+          if (tab) {
+            const x = tab.getBoundingClientRect().x
+            positions.push(x)
+            const slides = document.getAnimations().filter(animation => animation.playState === 'running'
+              && animation.effect instanceof KeyframeEffect && animation.effect.target?.contains(tab))
+            if (x > resting + 14 && x < innerWidth - 40 && slides.length) {
+              for (const slide of slides) slide.pause()
+              resolve({ positions, paused: true })
+              return
+            }
+          }
+          if (performance.now() - started < 2_000) requestAnimationFrame(step)
+          else resolve({ positions, paused: false })
         }
         requestAnimationFrame(step)
-      }), tabID)
+      }), { id: tabID, resting: settledTab })
       await button.click()
-      const positions = await sampling
+      const { positions, paused } = await sampling
       expect(positions.some(position => position > settledTab + 14),
         `${name} should show an intermediate frame at the right edge. Resting x: ${settledTab}. Tab positions: ${positions.join(', ')}.`).toBe(true)
+      expect(paused, `${name} is paused partway for its capture.`).toBe(true)
+      await page.screenshot({ path: join(captureDirectory(CASE), `${name}.png`) })
+      await page.evaluate(() => { for (const animation of document.getAnimations()) if (animation.playState === 'paused') animation.play() })
     }
     const hideSidebar = page.getByTestId('hide-artifacts')
     await expect(hideSidebar).toHaveAttribute('aria-label', 'Hide artifacts sidebar')
@@ -221,7 +236,6 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await expect(page.locator('[data-testid="artifact-preview-html"] iframe')).toHaveAttribute('sandbox', '')
   } finally {
     writeFileSync(release, '')
-    await turn?.finish(30_000).catch(() => undefined)
   }
 })
 

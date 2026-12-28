@@ -708,6 +708,45 @@ class BridgeTestCases22:
         self.assert_failure(self.call_cli("plugin", "delete", expected_status=2)[0], "invalid_argument")
         self.assertTrue(self.plugins_folder().is_dir(), "A refused delete leaves the plugins folder.")
         self.assertEqual(self.assert_success(self.call_cli("plugin", "list")[0])["revision"], 2, "A refused delete does not bump the revision.")
+
+        broken = 'Playhouse.render(h(Button, {testID:"throw-now", onPress:function(){throw new Error("Handler exploded");}}, h(Text,null,"Throw")));'
+        self.write_installed_plugin("throwing-handler", broken, placement="mainSidebarBottom", presentation="section")
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+        # The window keeps one subscription open while dispatching over a fresh connection.
+        surface_id = str(uuid.uuid4())
+
+        def send(connection, command, **fields):
+            payload = json.dumps({"version": 1, "id": str(uuid.uuid4()), "command": "plugin.surface." + command,
+                                  "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
+                                  "arguments": {"surfaceID": surface_id, **fields}}).encode()
+            connection.sendall(struct.pack(">I", len(payload)) + payload)
+
+        def receive(stream):
+            size, = struct.unpack(">I", stream.read(4))
+            self.assertLess(size, 64 * 1024 * 1024)
+            return json.loads(stream.read(size))["value"]
+
+        with self.open_bridge_connection(arguments.service_name) as watch, watch.makefile("rb") as frames:
+            send(watch, "subscribe", pluginID="throwing-handler")
+            self.assertEqual(receive(frames)["type"], "plugin_surface_started")
+            frame = receive(frames)
+            self.assertEqual(frame["type"], "plugin_surface_tree")
+            button = self.plugin_node(frame["payload"]["tree"], "throw-now")
+            with self.open_bridge_connection(arguments.service_name) as action, action.makefile("rb") as response:
+                send(action, "dispatch", nodeID=button["id"], event="onPress")
+                self.assertTrue(receive(response)["ok"])
+            self.assertIn("Handler exploded", str(receive(frames)["payload"]["errors"]))
+
+        failed = self.call_cli("plugin", "render", "--plugin", "throwing-handler", "--event", "throw-now:onPress", expected_status=1)[0]["result"]
+        self.assertIn("Handler exploded", str(failed["errors"]))
+        sibling = self.assert_success(self.call_cli("plugin", "render", "--plugin", "hello-board")[0])
+        self.assertEqual(self.plugin_text(self.plugin_node(sibling["tree"], "hello")), "Hello from a plugin")
+        (self.plugins_folder() / "throwing-handler" / "index.js").write_text(hello, encoding="utf-8")
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+        recovered = self.assert_success(self.call_cli("plugin", "render", "--plugin", "throwing-handler")[0])
+        self.assertEqual(recovered["errors"], [])
+        self.assertEqual(self.plugin_text(self.plugin_node(recovered["tree"], "hello")), "Hello from a plugin")
+
     # case-contract: test_plugin_surfaces_receive_context_and_host_access | An installed plugin receives its placement's context in Playhouse.props: the plugin and the appearance everywhere, the task with its repositories and context folders in the conversation placements, and the composer's draft and selected text in the composer placement, while the board's sidebar gets no task. `plugin render --plugin <id> --task <id>` renders it headlessly with that real context. Playhouse.bridge runs any bridge command but plugin render against the real store (a rename is seen by a fresh CLI process) and rejects a failing one with its code; Playhouse.ui close, openTask and the composer's setDraft, insertText, replaceSelection and focus are recorded headlessly; a composer call from the board's sidebar and a plugin render call are refused the same way in both hosts; and --task without --plugin or an unknown plugin is refused. In the window a page plugin from the board's sidebar covers the board, reads the real board, and its openTask opens that task without sending anything, keeping the page open behind it, so going back from the task returns to the page; a composer popover plugin opens anchored to its button showing the draft and the selected text, and its replaceSelection replaces the selected text in the composer; a sidebar plugin from the conversation sidebar slides in at the trailing edge showing the task's title and repository, inserts text after the selection, replaces the draft, renames the task, and closes with its close button; and a modal plugin beside the Terminal button opens as a sheet with the task's context and closes itself with Playhouse.ui.close. Every presentation starts with the app's standard modal header (the plugin's icon, its name and a close button) above the plugin's atoms, which bring no padding of their own yet sit inside the presentation's inset, as does the header: 24 points in a page or sheet, 20 in a sidebar, and 16 in a popover, whose header title is smaller than a sheet's.
     def test_plugin_surfaces_receive_context_and_host_access(self):
         self.write_installed_plugin("context-composer", self.PLUGIN_CONTEXT_SOURCE, placement="composerActions")

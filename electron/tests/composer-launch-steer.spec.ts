@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { holdLock, taskOperationLock, type HeldLock } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
-import { clickStop, openTask, returnToBoard } from './support/transcript'
+import { clickStop, openTask, returnToBoard, scrollView } from './support/transcript'
 import { scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, transcriptContains, transcriptMessage, until, visibleText, waitForStableFrame } from './support/transcript-live'
 import { createOpenCodeTask, historyTexts, jsonLines, openCodeServerTurns, openTaskFromAnywhere, useOpenCodeFixture, waitForOpenCodeTurn, waitForStatus } from './support/transcript-opencode'
@@ -74,9 +74,17 @@ const userBubbles = (page: Page, text: string) =>
 const assistantBubbles = (page: Page, text: string) =>
   page.locator(`[data-testid^="assistant-message-"][aria-label=${JSON.stringify(text)}]`)
 
-/** The rendered frame of the first match, or NaNs (which fail every comparison) while it isn't laid out. */
+/**
+ * The rendered frame of the first match. A streamed row can be redrawn between finding it and reading
+ * its frame, so a missing frame is read again; NaNs, which fail every comparison, if it stays missing.
+ */
 async function box(locator: Locator) {
-  return (await locator.first().boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const frame = await locator.first().boundingBox()
+    if (frame) return frame
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return { x: NaN, y: NaN, width: NaN, height: NaN }
 }
 const maxY = (frame: { y: number; height: number }) => frame.y + frame.height
 
@@ -262,10 +270,8 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     playhouse.cli('conversation', 'context-mode', taskID, 'set', 'optimized')
     await returnToBoard(page)
     await openTask(page, title)
-    // OUTSTANDING (Electron 10, unsent review comments): the native case checks the composer's
-    // pending-comment-count chip shows the saved comment here, leaves as the send takes the comment
-    // and returns with it once the stopped send restores the draft. The Electron window has no
-    // comments yet, so only the store's pendingCommentCount is checked after the stop.
+    const commentChip = page.getByTestId('pending-comment-count')
+    await expect(commentChip, 'The composer shows the saved comment.').toBeVisible({ timeout: 10_000 })
     const followUp = 'Keep this stopped follow-up.'
     await typeInComposer(page, followUp)
     writeLaunchMarker(executable, 'thread-start-pause')
@@ -275,6 +281,7 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     const diagnosticCount = playhouse.diagnostics().length
     await page.keyboard.press('Enter')
     await expect(stop).toBeVisible({ timeout: 2_000 })
+    await expect(commentChip, 'The send takes the comment off the chip.').toHaveCount(0, { timeout: 2_000 })
     const historyRead = playhouse.startCLI({}, 'conversation', 'history', taskID)
     await expect.poll(() => playhouse.diagnostics().slice(diagnosticCount).some(row => row.event === 'bridge.request.started' &&
       row.command === 'conversation.history' && sameID(row['argument.taskID'], taskID)), { timeout: 3_000, message: 'History reaches the daemon during preflight.' }).toBe(true)
@@ -291,6 +298,7 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     rmSync(`${executable}.thread-start-pause`, { force: true })
     writeLaunchMarker(executable, 'thread-start-release')
     await expect.poll(() => composerValue(page), { timeout: 15_000 }).toBe(followUp)
+    await expect(commentChip, 'The stopped send returns the comment to the chip.').toBeVisible({ timeout: 5_000 })
     await expect.poll(() => taskRecord(playhouse, taskID).pendingCommentCount, { timeout: 5_000 }).toBe(1)
     expect(taskRecord(playhouse, taskID).statusMessage == null).toBe(true)
     expect(await error.count()).toBe(0)
@@ -303,8 +311,8 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     const pendingSend = playhouse.startCLI({}, 'conversation', 'send', pendingTask, '--message', prompt)
     await waitForFile(`${executable}.thread-start-ready`, 15_000, 'Codex should hold the CLI send while starting the thread.')
     await openTaskFromAnywhere(page, pendingTitle)
-    // The native openTask returns once the conversation has loaded; here the bubble is awaited.
-    await expect(transcriptMessage(page, prompt)).toBeAttached({ timeout: 10_000 })
+    await expect(scrollView(page)).not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
+    expect(await transcriptMessage(page, prompt).count(), 'The loaded conversation shows the pending prompt at once.').toBe(1)
     expect(await userMessageGroups(page).count()).toBe(1)
     await attachScreenshot(page, CASE, 'launch-pending-prompt-on-open')
     const pendingStop = playhouse.startCLI({}, 'conversation', 'stop', pendingTask)
@@ -832,6 +840,20 @@ test('test_opencode_steer_and_stop_running_turn', async ({ playhouse }) => {
     entry?.body?.text === 'Also check the tests.')
   expect(steerRequests.map(request => request.body?.delivery), "The steer goes to the running execution's inbox once.").toEqual(['steer'])
   await attachScreenshot(page, CASE, 'opencode-7-steered')
+
+  // A steer sent before OpenCode delivers the turn's prompt joins that turn, never the queue.
+  rmSync(ready, { force: true })
+  await sendFromComposer(page, '[[hold]] [[late-delivery]] Work again.')
+  await waitForFile(`${executable}.delivery-held`, 20_000, 'OpenCode holds the accepted prompt.')
+  await steerFromComposer(page, 'Early steer.')
+  await expect(transcriptMessage(page, 'OpenCode fixture took the steer: Early steer.'), 'OpenCode answers the early steer in the same turn.')
+    .toBeAttached({ timeout: 20_000 })
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000 }).toBe(true)
+  expect(playhouse.diagnostics().filter(event => event.event === 'opencode.turn.steer_waiting').length, 'The steer was sent before the delivery.').toBe(1)
+  expect(jsonLines(`${executable}.history`).filter(entry => entry && typeof entry === 'object').length,
+    'The early steer never waits in the queue for an execution of its own.').toBe(2)
+  expect(playhouse.cli<any[]>('conversation', 'queue-list', taskID), 'Nothing is queued.').toEqual([])
+  await attachScreenshot(page, CASE, 'opencode-7-early-steer')
 
   rmSync(ready, { force: true })
   await sendFromComposer(page, '[[hold]] Keep going.')

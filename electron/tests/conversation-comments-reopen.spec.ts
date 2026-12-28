@@ -89,7 +89,7 @@ test('test_side_chat_and_comment_reopen_from_highlighted_text', async ({ playhou
   // Selecting the same text by dragging across it (a click would reopen the bubble) shows the
   // pill, whose Comment adds a comment on the side-chatted text, turning it orange.
   expect(await waitForStableFrame(reply())).toBe(true)
-  await selectText(page, reply())
+  await selectText(page, reply(), undefined, { drag: true })
   await addCommentFromSelection(page, 'Explain the parser here')
   await expect.poll(pendingCount, { timeout: 10_000 }).toBe(1)
   await expect.poll(async () => (await paintedRanges(reply())).comments, { timeout: 5_000 }).toBe(1)

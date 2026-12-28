@@ -2,7 +2,7 @@
 
 baseline_hash="$(sha256sum /usr/lib/playhouse/playhouse{,-cli,-daemon})"
 offer="$work/public/releases/download/v0.1.11/playhouse-linux-release.json"
-archive="$work/public/releases/download/v0.1.11/playhouse_0.1.11_arm64.deb"
+archive="$work/public/releases/download/v0.1.11/playhouse_0.1.11_${architecture}.deb"
 keep="$work/original-archive.deb"
 cp "$archive" "$keep"
 

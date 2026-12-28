@@ -37,6 +37,46 @@ owner from its ID. Without arguments it fails when the matrix and the repository
 when a native macOS CLI or UI case is missing, or when a port's annotation differs from the
 shared contract. `--summary FILE` writes the outstanding ports by owner as Markdown.
 
+## Reconciliation, completeness and the run ledger
+
+- `baseline.revision` is where Electron 02 took the native baseline. `--reconcile` lists everything
+  the native tree added since then (shared cases, test files and runners, visual fixtures, views)
+  and where each one maps now.
+- Every file that is, defines or runs a test (`TEST_ENTRY_POINTS` in the checker: runner scripts,
+  case modules, checks, unit and Core tests, native and Playwright UI tests, installed cases, perf
+  harnesses) must belong to a suite's `sources` or `entryPoints`. Without that the check fails, so a
+  suite or runner added later can't go unmapped. A native or Playwright test that is not a shared
+  case goes in `nonContractTests`, with its suite and a note.
+- A case whose Linux side runs outside Playwright names that suite in `linuxCounterpart`. The
+  update cases use `linux-update-electron`, which updates the installed .deb. Playwright leaves
+  those specs out of Linux runs instead of skipping them.
+- `--require-complete` fails while any shared case is `pending` or `partial`, and on any
+  `test.skip`, `test.fixme` or `test.only` in a spec. Benchmarks (`bench_*`) are left out of runs by
+  `playwright.config.ts` unless selected by name, so they never count as skipped.
+- `scripts/run-every-suite.py` runs every suite on every platform in its `requiredPlatforms`, using
+  the suite's real runner, and records the run in `suite-runs.json`. Each record holds the commands,
+  the revision and whether the tree had local changes, start and finish times, the expected,
+  executed, passed, failed, skipped and unavailable counts, per-case results, and log and artifact
+  paths. `--case` and `--batch K/N` runs merge into the suite's record per case; `--step TEXT` reruns
+  some steps of a suite without cases and keeps the others' records. The live UI cases need a Mac
+  signed in to the providers: `PLAYHOUSE_LIVE_UI_ON_HOST=1`, only on the user's request, runs them on
+  the host and records that command. The remote Linux
+  runner stops each run after 45 minutes, so the GTK suite runs in batches. `--ledger` fails unless
+  every suite has passed on each required platform, with every case it defines, and with nothing
+  failed, skipped or unavailable. Linux suites record `unavailable` unless
+  `PLAYHOUSE_ALLOW_LINUX_TESTS=1`.
+  The Electron window's own live cases (`electron/tests/live-providers.spec.ts`, `live_*`) run through
+  `scripts/test-electron-live.sh --provider claude|codex` under the same opt-in; other Playwright runs leave them out.
+  A suite with a `notRequired` reason in the matrix (the original app's own UI suites, and the Linux, packaging, screenshot and performance runs) runs only when named with
+  `--suite`, and `--ledger` doesn't ask for it.
+- Every result also stores a fingerprint of the files it tests (`scripts/suite_inputs.py`): the product and
+  shared test files of its suite, and the file its case is written in. `--ledger --fresh` lists the results
+  recorded before those files last changed; rerun them before finishing a change. CI leaves `--fresh` out,
+  since it would make every product change rerun every suite.
+- CI runs `--require-complete --ledger`. A new shared case therefore needs a passing run of its
+  Playwright, CLI and native UI cases (and its Linux registrations) merged into the ledger, for
+  example `scripts/run-every-suite.py --suite playwright --case test_x`.
+
 ## Weakened coverage
 
 CI runs `scripts/check-electron-parity.py --base <PR base or pushed parent>`. It reads every
@@ -45,6 +85,7 @@ suite at the base revision and fails when, since then:
 - a shared case was removed, or a suite (macOS CLI, macOS UI, Linux CLI registration, GTK UI,
   installed package or Playwright) stopped running a case;
 - a case has fewer assertions in any suite;
+- a suite is newly marked `notRequired`, or requires a recorded run on fewer platforms (kind `suite`);
 - a port status went back (`ported` → `partial` → `pending`);
 - an Electron or native pixel gate loosened (a weaker mode or a larger tolerance) or a
   fixture was removed.
@@ -95,9 +136,36 @@ native fixture IDs. A capture runs only on a display at least 1880 × 1100, as t
 macOS references in `scripts/screen-snapshots/macos`, through the shared comparator, and writes
 `comparison/report.html` with a `side-by-side.png` per fixture (the comparator labels the
 Electron capture "Linux"). Both runners call it: the Tart runner on the host after the VM run,
-the Linux runner in its container. New fixtures start `advisory`; tighten each to a measured
+the Linux runner in its container. It also fails when any of the case's fixtures, `pending` ones
+included, has no capture. With `--atoms` both runners capture the atoms even after a failed case, so
+a failed run still leaves that evidence. New fixtures start `advisory`; tighten each to a measured
 `tolerance` once its screen matches.
 
 Atom fixtures (`atom:<id>`) compare the captures `capture-atoms.mjs` writes with `--atoms` under
 `<artifacts>/atom_snapshots` against `scripts/atom-snapshots/macos`, into `comparison-atoms`,
 with the same gates.
+
+## Native x86_64 package evidence
+
+With explicit authorization for Linux tests, run from the worktree on the Mac.
+Each mode requires a fresh destination. The dedicated runner serializes uploads,
+builds and tests under the same lock as GTK. Each installed case runs in its own
+rootless Podman container with Xvfb, a disposable signing key for the suite,
+a loopback HTTPS feed and real APT installation and removal.
+
+```bash
+set -e
+export PLAYHOUSE_ALLOW_LINUX_TESTS=1
+results=$(mktemp -d /tmp/playhouse-amd64.XXXXXX)
+for mode in installed electron-installed update electron-update; do
+  scripts/test-linux-remote.sh "$mode" "$results/$mode"
+done
+python3 scripts/linux/package-evidence.py --collect "$results"
+```
+
+The installed modes accept repeated `--case ID` for diagnosis. Only a complete
+run can populate `linux-amd64-runs.json`. CI checks this ledger against both
+sets of contract annotations. The revision identifies the checkout base and
+the snapshot hash includes unstaged source. Keep the results directories for
+logs and screenshots. These runs provide no ARM64 certification. Continue to
+use the separate ARM64 Docker and desktop procedures for release evidence.

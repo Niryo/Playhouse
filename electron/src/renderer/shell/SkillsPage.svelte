@@ -1,35 +1,85 @@
 <!--
-  The Skills, Rules & MCP page's frame (TaskConversationComposerView's modal card): a 403-point
-  card over a backdrop that blocks the conversation, at most 760 points tall and inset from the
-  view's edges, with a Close button that Escape presses (its cancel shortcut). Focus moves into
-  the card and the conversation behind it is inert. The page's tabs and gallery belong to the
-  skills port.
+  The Skills, Rules & MCP page (SkillsPageView in TaskConversationComposerView's modal card): a
+  403-point card over a backdrop that blocks the conversation, at most 760 points tall and inset
+  from the view's edges. Its header (an atom tree, skills/gallery.ts) switches between the Skills
+  gallery, the rule files and the MCP servers, and closes the page. Escape closes an open panel
+  first, then ends a selection, then closes the page. Focus moves into the card and the
+  conversation behind it is inert.
 -->
 <script lang="ts">
-  import { onMount } from 'svelte'
-  import PHIcon from '../design/PHIcon.svelte'
+  import { onMount, untrack } from 'svelte'
+  import type { SkillsFocus } from '../plugins/host'
+  import AtomNode from '../atoms/AtomNode.svelte'
+  import { setDispatch, setParentAxis } from '../atoms/common'
   import { phFade } from '../design/motion'
-  import { hint, useAppShortcut } from './shortcuts'
+  import { TreeBuilder } from './board/model'
+  import { header } from './skills/gallery'
+  import { kinds } from './skills/model'
+  import SkillsSection from './skills/SkillsSection.svelte'
+  import RulesSection from './skills/RulesSection.svelte'
+  import McpSection from './skills/McpSection.svelte'
 
-  let { close }: { close: () => void } = $props()
+  let { taskID, focus = null, close, use, fixTask }: {
+    taskID: string; close: () => void
+    /** What the page opens on (openSkills): a skill's editor, an MCP server's editor, or a server with an agent's sign-in started. */
+    focus?: SkillsFocus
+    /** Puts a skill's command at the start of the composer's draft (useSkill). */
+    use: (token: string) => void
+    /** Shows the task Fix with Agent created, whose conversation sends `prompt`. */
+    fixTask: (taskID: string, prompt: string) => void
+  } = $props()
   let card: HTMLElement | undefined = $state()
-  useAppShortcut('cancel', () => true, () => close())
+  // The focus applies to the page as it opens; switching kinds afterwards shows each one as it is.
+  const opening = untrack(() => focus)
+  let kind = $state(opening && ('mcpServerID' in opening || 'signIn' in opening) ? 'mcp' : 'skills')
+  let panelOpen = $state(false)
+  let selecting = $state(false)
+  let section: { escape(): boolean } | undefined = $state()
+
+  const built = $derived.by(() => {
+    const b = new TreeBuilder()
+    const tree = header(b, { title: 'Skills, Rules & MCP', kind, kinds, selecting, panelOpen }, {
+      back: close, selectKind: value => { kind = value; panelOpen = false; selecting = false }
+    })
+    return { tree, builder: b }
+  })
+  setParentAxis('v')
+  setDispatch((node, event, value) => built.builder.dispatch(node, event, value))
+
+  // One Escape handler for the page, so a panel's or a selection's Escape never also closes it.
+  // An alert or a menu takes its own Escape.
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.repeat || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
+    if (document.querySelector('[role="alertdialog"], .ph-alert, .ph-ctl-menu')) return
+    event.preventDefault()
+    if (!section?.escape()) close()
+  }
+
   onMount(() => {
     // The conversation behind the card takes no input while it shows.
     const siblings = [...(card?.parentElement?.parentElement?.children ?? [])].filter(element => !element.contains(card!))
     for (const element of siblings) element.setAttribute('inert', '')
     card?.focus()
-    return () => { for (const element of siblings) element.removeAttribute('inert') }
+    window.addEventListener('keydown', keydown)
+    return () => {
+      window.removeEventListener('keydown', keydown)
+      for (const element of siblings) element.removeAttribute('inert')
+    }
   })
 </script>
 
 <div class="backdrop" in:phFade>
   <div class="card" bind:this={card} role="dialog" aria-modal="true" aria-label="Skills, Rules & MCP" tabindex="-1" data-testid="skills-page">
-    <div class="heading">
-      <h2>Skills, Rules &amp; MCP</h2>
-      <button type="button" class="close" data-testid="skills-back-button" aria-label="Close" title={hint('Close', 'cancel')} onclick={close}>
-        <PHIcon name="xmark" size={11} />
-      </button>
+    <AtomNode node={built.tree} />
+    <div class="divider"></div>
+    <div class="body">
+      {#if kind === 'skills'}
+        <SkillsSection bind:this={section} bind:panelOpen bind:selecting {taskID} {use} {fixTask} focus={opening} />
+      {:else if kind === 'rules'}
+        <RulesSection bind:this={section} bind:panelOpen {taskID} {fixTask} />
+      {:else}
+        <McpSection bind:this={section} bind:panelOpen {taskID} {fixTask} focus={opening} />
+      {/if}
     </div>
   </div>
 </div>
@@ -40,15 +90,10 @@
     background: rgb(0 0 0 / 0.28);
   }
   .card {
-    box-sizing: border-box; width: min(403px, calc(100% - 48px)); height: min(760px, calc(100% - 64px)); padding: 16px;
+    position: relative; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden;
+    width: min(403px, calc(100% - 48px)); height: min(760px, calc(100% - 64px));
     border-radius: 14px; background: var(--ph-color-window); box-shadow: 0 14px 28px rgb(0 0 0 / 0.3); outline: none;
   }
-  .heading { display: flex; align-items: center; gap: 8px; }
-  h2 { flex: 1 1 auto; margin: 0; font: 600 15px var(--ph-font-system); color: var(--ph-color-primary); }
-  .close {
-    display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: none; border-radius: 6px;
-    background: var(--ph-control-fill); color: var(--ph-color-primary); cursor: default;
-  }
-  .close:hover { background: var(--ph-control-fill-hover); }
-  .close:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
+  .divider { flex: none; height: 1px; background: var(--ph-color-separator); }
+  .body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 </style>

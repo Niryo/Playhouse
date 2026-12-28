@@ -1,6 +1,7 @@
 import { realpathSync, rmSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { agentWindow, closeAgentWindow, expectReadOnlyAgentWindow } from './support/b-conversation'
 import { expect, test } from './support/playhouse'
 import { openTask, returnToBoard, scrollView, wheel } from './support/transcript'
 import {
@@ -125,12 +126,20 @@ test('test_conversation_shows_mcp_and_dynamic_tool_activity', async ({ playhouse
     expect(await labelOf(mcpRow)).toContain('In progress')
     expect(await labelOf(dynamicRow)).toContain('In progress')
     // Leaving and reopening the task mid-turn lands on the same open section, with this turn's
-    // calls still readable; a cold reopen cannot reconstruct the live elapsed time the
-    // continuously-open window shows above, so this checks status and content.
+    // calls still readable and "Working for" still counting from when the turn started.
+    const workingSeconds = async () => {
+      const shown = await page.getByTestId('codex-working-duration').innerText()
+      const parts = [...shown.matchAll(/(\d+)(s|m)/g)]
+      return parts.length ? parts.reduce((sum, part) => sum + Number(part[1]) * (part[2] === 'm' ? 60 : 1), 0) : -1
+    }
+    await expect.poll(workingSeconds, { timeout: 20_000, message: 'The running turn counts up.' }).toBeGreaterThanOrEqual(5)
+    const secondsBeforeLeaving = await workingSeconds()
     await page.getByTestId('back-to-board-button').click()
     await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
     await openTask(page, 'Tool activity')
     await expect(disclosure(page)).toBeAttached({ timeout: 20_000 })
+    await expect(page.getByTestId('codex-working-duration')).toBeAttached({ timeout: 10_000 })
+    expect(await workingSeconds(), 'Reopening the task keeps counting from when the turn started.').toBeGreaterThanOrEqual(secondsBeforeLeaving)
     await expect.poll(() => disclosureValue(page), { timeout: 15_000 }).toBe('Expanded, down chevron')
     await expect(thinking(page), 'The reopened live turn should still show Thinking.').toBeAttached({ timeout: 10_000 })
     await expect(group).toBeAttached({ timeout: 10_000 })
@@ -522,11 +531,16 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     expect(secondMetadata).toContain('/agents/some_agent')
     expect(secondMetadata, 'Optional child model metadata may be absent.').not.toContain('gpt-')
     expect(await page.locator('[data-testid="subagent-row-chevron"][aria-label*="Some agent"]').count(), 'Each agent row should show an arrow that opens it.').toBeGreaterThan(0)
-    // OUTSTANDING (the read-only subagent conversation panel is not ported to Electron yet): the
-    // native case clicks the running agent's row here and checks that subagent-conversation-panel
-    // opens with subagent-back-button and "Read only", no message-composer or send-message-button,
-    // and the child's stored text "found the required profile"; then Back closes the panel.
+    // The running agent's row opens its own conversation, read only.
+    await reveal(activeChild)
+    await activeChild.click()
+    await expect(agentWindow(page), "The running agent's row opens its conversation.").toBeVisible({ timeout: 5_000 })
     touch(subagentRelease, 'Release child to finish and answer read-only inspection requests.\n')
+    await expect(page.getByTestId('subagent-back-button')).toBeVisible()
+    await expectReadOnlyAgentWindow(page)
+    await expect(agentWindow(page).getByText('found the required profile').first(), 'The child view should render its stored conversation content.')
+      .toBeVisible({ timeout: 20_000 })
+    await closeAgentWindow(page)
     await waitForFile(finalAnswerReady, 20_000, 'The fixture should pause after the final answer appears but before the turn completes.')
     await expect.poll(async () => (await page.getByTestId('codex-worked-duration').count()) > 0 &&
       await disclosureValue(page) === 'Collapsed, right chevron' && await transcriptContains('The subagent inspected the project structure'),
@@ -631,11 +645,18 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     await expect(activityDetail).toBeAttached({ timeout: 5_000 })
     expect(await textOf(activityDetail)).toContain('Inspect the project structure and report relevant files.')
     const childThreadID = childIDs[0]
-    // OUTSTANDING with the subagent panel above: the native case asserts the thread/read,
-    // thread/turns/list and thread/items/list requests its inspection made for the child (and no
-    // thread/resume), then clicks the finished agent row, checks the read-only panel and goes Back.
+    for (const method of ['thread/read', 'thread/turns/list', 'thread/items/list']) {
+      expect(codexDiagnostics.some(event => event.event === 'codex.rpc.request.started' && event.method === method &&
+        event['parameter.threadId'] === childThreadID), `Child inspection should call ${method} for the child thread.`).toBe(true)
+    }
     expect(codexDiagnostics.some(event => event.event === 'codex.rpc.request.started' && event.method === 'thread/resume' &&
       event['parameter.threadId'] === childThreadID), 'Inspecting a child thread must not resume it.').toBe(false)
+
+    await reveal(childRow(childThreadID))
+    await childRow(childThreadID).click()
+    await expect(agentWindow(page), 'An expanded finished agent row should open its conversation.').toBeVisible({ timeout: 5_000 })
+    await expectReadOnlyAgentWindow(page)
+    await closeAgentWindow(page)
 
     await page.getByTestId('back-to-board-button').click()
     await expect(page.getByTestId('board-title'), 'The task should close before checking its saved conversation history.').toBeVisible({ timeout: 10_000 })

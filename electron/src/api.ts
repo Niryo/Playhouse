@@ -21,6 +21,8 @@ export type Task = {
   /** The Codex thread the task's conversation runs on, which a Goal the daemon observes names. */
   codexThreadID?: string
   statusMessage?: string
+  /** A sent prompt whose turn the daemon hasn't settled yet. */
+  pendingSubmittedPrompt?: string
   progress?: TaskProgress
   createdAt?: string
   /** When the current In Progress stretch began. */
@@ -171,13 +173,16 @@ export type SettingsOperation =
 /** A board operation's result: its value, or the daemon's error for the board to show. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string; code?: string; reason?: string }
 /** What a move to Done may override once the user confirmed it: an unmerged pull request, uncommitted changes. */
-export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean }
+/** `skipMergeVerification`: the card already showed every pull request merged, so GitHub isn't asked again. */
+export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean; skipMergeVerification?: boolean }
 /** An SF Symbol rendered by Electron main on macOS, as a template PNG data URL at its natural size. */
 export type SymbolImage = { url: string; width: number; height: number }
 /** A catalog page's tree as plugin.render reports it (see renderer/atoms/types.ts). */
 export type CatalogRender = {
   atoms: string[]; containerAtoms: string[]; tree: unknown; errors: string[]
   commits: { step: string; number: number; ops: string[]; touchedNodes: number[] }[]; log: string[]
+  /** Each atom's own props and events, and the props every atom takes (the catalog's Props list). */
+  atomSchema: Record<string, { props: string[]; events: string[] }>; commonProps: string[]
 }
 /** A model call's tokens, as the daemon encodes ConversationTokenUsage (its total is computed). */
 export type TokenUsage = { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }
@@ -265,11 +270,13 @@ export type MentionCatalog = { items: MentionItem[]; recentIDs: string[] }
 /** A `/` command the composer offers (SlashCommandEntry). */
 export type SlashEntry = { name: string; title: string; detail: string; list: boolean; enabled: boolean; plugin?: string; icon?: string; disabledReason?: string }
 /** A listed command's rows (PluginCommandItem), narrowed. */
-export type SlashItem = { id: string; title: string; detail?: string; disabled?: boolean; icon?: string; help?: string }
+export type SlashItem = { id: string; title: string; detail?: string; disabled?: boolean; icon?: string; help?: string; buttons?: SlashItemButton[] }
+/** One of a listed row's buttons (PluginCommandButton): `slash-<id>-<item>`, a borderless icon or a small bordered button with its text. */
+export type SlashItemButton = { id: string; label: string; help?: string; icon?: string; text?: string; style?: string; disabled?: boolean; destructive?: boolean }
 /** The `/` menu for what was typed (SlashCommandMenu). */
 export type SlashMenu = {
   commands: SlashEntry[]; command?: SlashEntry; filter: string
-  list?: { title: string; items: SlashItem[]; empty?: string; pending?: string }
+  list?: { title: string; items: SlashItem[]; empty?: string; noMatch?: string; pending?: string }
 }
 /** What a `/` command did: the text that replaces it, and the window actions it asked for. */
 export type SlashOutcome = { text?: string; notice?: string; hostCalls: { kind: string; name: string; arguments?: unknown }[] }
@@ -307,12 +314,12 @@ export type ConversationOperation =
   /** Back's naming of an untitled task from its saved draft (task draft-title). */
   | { op: 'draft.title'; taskID: string }
   | { op: 'slash.list'; taskID: string; query: string; draft: string; complete?: boolean }
-  | { op: 'slash.run'; taskID: string; command: string; item?: string; button?: string; draft: string }
+  | { op: 'slash.run'; taskID: string; command: string; item?: string; button?: string; draft: string; confirm?: boolean }
 /** A request that runs (or resumes) a turn and streams its updates until it ends. */
 /** A window event the daemon records (PlayhouseDiagnostics.windowEvents). */
 export type WindowDiagnostic = { event: 'ui.interaction.started' | 'composer.draft'; fields: Record<string, string> }
 export type TurnRequest =
-  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string }
+  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string; contextPages?: string[]; newPage?: boolean }
   | { op: 'answer-user-input'; taskID: string; requestID: string; answers: Record<string, string[]>; model?: string }
   | { op: 'queue.retry'; taskID: string; messageID: string }
   | { op: 'suggestion.send'; taskID: string; expectedWaitTurnID?: string }
@@ -335,7 +342,7 @@ export type ConversationRuntime = {
   conversationRevisions: Record<string, number>
   unstreamedHistoryRevisions: Record<string, number>
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
-  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; stateRevision: number; stateThreadID?: string }
+  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; turnCompletedTurnID?: string; stateRevision: number; stateThreadID?: string }
   /** Turns waiting on background work for the user's reply, by task ID (waitingReplyTurns). */
   waitingReplyTurns: Record<string, string>
   /** Each running turn's generation by task ID: an artifact declared in it shows Generating. */
@@ -423,6 +430,57 @@ export type MonitorOperation =
 /** The login item that runs schedules and monitors while the app is closed (schedule agent). */
 export type SchedulerAgent = { status: string; needsLoginItemsApproval: boolean }
 
+/** An installed or built-in plugin, as `plugin list` reports it (PluginRecord). */
+export type PluginRecord = {
+  id: string; name: string; icon: string; version: number; placement: string; presentation: string
+  width?: number; height?: number; folder: string; sourceSignature?: string; builtIn: boolean; enabled: boolean; valid: boolean; errors: string[]
+  state: Record<string, unknown>; commands: { name: string; detail: string; icon?: string; list: boolean }[]; events: string[]
+}
+/** A plugin editor conversation (`plugin sessions`). */
+export type PluginAuthoringSession = { id: string; title: string; authoredPluginID: string; pluginPlacement?: string }
+/** A plugin editor conversation as its editor opens it: the session's task record and its setup choices. */
+export type PluginEditorSession = PluginAuthoringSession & { task: Task; authoringName?: string; authoringPresentation?: string }
+/** What the plugin editor's preview shows (`plugin versions`): the history, the draft and whether it differs. */
+export type PluginDraftState = { versions: number[]; hasChanges: boolean; installed: boolean; draft?: PluginRecord; draftSignature?: string }
+export type PluginList = { revision: number; directory: string; plugins: PluginRecord[]; sessions: PluginAuthoringSession[] }
+/** A Plugins menu or editor action: the CLI's `plugin` commands. */
+export type PluginAction =
+  | { op: 'enable' | 'disable' | 'delete' | 'edit' | 'save' | 'discard' | 'versions'; pluginID: string }
+  | { op: 'restore'; pluginID: string; version: number }
+  | { op: 'refresh' }
+  | { op: 'mode'; enabled: boolean }
+  | { op: 'author'; placement: string; name?: string; presentation?: string }
+  | { op: 'state'; pluginID: string; key: string; value: unknown }
+  | { op: 'session'; taskID: string }
+/** What a live surface runs: an installed plugin at its placement (with its task), its unpublished draft (the editor's preview), or a catalog page. */
+export type PluginSurfaceSpec = { pluginID?: string; page?: string; taskID?: string; props?: Record<string, unknown>; draft?: boolean }
+/** The daemon's stream for a live surface: its tree after each commit, and each `Playhouse.ui` call to answer. */
+export type PluginSurfaceFrame =
+  | { type: 'plugin_surface_tree'; payload: { tree: import('./renderer/atoms/types').PluginNode | null; commit: { number: number; ops: string[]; touchedNodes: number[] } | null; errors: string[] } }
+  | { type: 'plugin_surface_host_call'; payload: { callID: number; kind: string; name: string; arguments: any } }
+  | { type: 'plugin_surface_ended'; payload: { error?: string } }
+export type PluginSurfaceOperation =
+  | { op: 'dispatch'; nodeID: number; event: string; value?: unknown }
+  | { op: 'update'; props?: Record<string, unknown>; reload?: boolean }
+  | { op: 'emit'; name: 'app.focus' | 'app.launched' | 'task.pullRequestMerged'; payload?: Record<string, unknown> }
+  | { op: 'answer'; callID: number; ok: true; result?: unknown }
+  | { op: 'answer'; callID: number; ok: false; error: { code: string; message: string } }
+/** A release the update feed offers (UpdateRelease): its version, notes and publication day. */
+export type UpdateRelease = { version: string; notes: string; publishedDay?: string }
+/** What the last install did (UpdateInstallRecord), kept until its notice is dismissed. */
+export type UpdateInstall = { status: 'installed' | 'failed' | 'rolled-back' | string; fromVersion: string; toVersion: string; message?: string; notes?: string }
+/** The daemon's update status (update.status): the channel, phase and what is offered or downloading. */
+export type UpdateStatus = {
+  channel: string; currentVersion: string
+  phase: 'development' | 'misplaced' | 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'waiting' | 'installing' | 'failed' | string
+  lastCheckedAt?: string; available?: UpdateRelease; progress?: number
+  activeTurns?: number; unsentDrafts?: number; error?: string
+}
+/** The app's update state, which main's controller sends every window (UpdateController). */
+export type UpdateState = { status?: UpdateStatus; notice?: UpdateInstall; working: boolean; lastError?: string; release: boolean }
+/** What a window can ask the update controller to do. */
+export type UpdateAction = 'check' | 'update' | 'restart-now' | 'cancel' | 'dismiss-notice'
+
 export interface Bridge {
   /** process.platform of the window's machine. */
   platform: string
@@ -474,6 +532,8 @@ export interface Bridge {
   renameTask(taskID: string, title: string): Promise<Outcome<Task>>
   /** Deletes a task, stopping its turn and removing its worktrees (task.delete). */
   deleteTask(taskID: string): Promise<Outcome<boolean>>
+  /** The dirty managed worktrees the one-time task lifecycle rollout kept (takeLifecycleResetNotice), read once. */
+  takeLifecycleResetNotice(): Promise<string[]>
   /** A Backlog card's Send arrow: starts the task with its saved description (task.start). */
   startTask(taskID: string): Promise<Outcome<Task>>
   /** The Backlog's epics, oldest first, each with its members (epic list). */
@@ -519,12 +579,13 @@ export interface Bridge {
   /** The daemon's turn state now and whenever it changes. */
   onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
-  windowInfo(): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
+  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number; prPollSeconds: number; asksForFolder: boolean }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */
   setMinimumWidth(width: number): Promise<void>
   /** Plugins ▸ Plugin Catalog from the Linux title bar. */
+  openPluginsMenu(): Promise<void>
   openCatalog(): Promise<void>
   /** Debug ▸ Highlight Native Atoms from the Linux title bar. */
   setHighlight(enabled: boolean): Promise<void>
@@ -534,6 +595,8 @@ export interface Bridge {
   symbol(name: string): Promise<SymbolImage | null>
   /** Renders a catalog page in the daemon, replaying `events` (`<testID>:<event>[:<value>]`) in order. */
   renderCatalog(page: string, events: string[]): Promise<CatalogRender>
+  /** An Image atom's http(s) or file picture, loaded by Electron main as a data URL (null when it isn't a picture or fails). */
+  loadImage(url: string): Promise<string | null>
   /** Debug ▸ Highlight Native Atoms, persisted in the Electron profile. */
   highlight(): Promise<boolean>
   onHighlight(callback: (enabled: boolean) => void): () => void
@@ -548,13 +611,15 @@ export interface Bridge {
   /** A page of the calls a deferred tool group stands for (conversation tool-calls). */
   toolCalls(taskID: string, group: { turnID: string; firstID: string; lastID: string; usesTimelineOrder: boolean }, offset: number):
     Promise<{ calls: ConversationActivity[]; nextOffset?: number }>
+  /** A subagent's own conversation, read only (conversation subagent-history). */
+  subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage>
   /**
    * Follows the task's running turn (conversation watch, waiting for a turn held at a restart).
    * `event` receives its updates; `ended` reports whether a turn was followed. Returns a stop function.
    */
   watchConversation(taskID: string, event: (update: ConversationEvent) => void, ended: (watched: boolean) => void): () => void
   /** Runs a composer operation (steer, queue, stop, model, effort, provider, goal, draft …); a refusal comes back to show. */
-  conversation(operation: ConversationOperation): Promise<Outcome<unknown>>
+  conversation(operation: ConversationOperation, confirm?: (question: { title: string; message: string; confirm: string; destructive: boolean }) => Promise<boolean>): Promise<Outcome<unknown>>
   /** Records a window event in the daemon's diagnostics log under `actionID` (diagnostics record); best effort. */
   recordDiagnostic(diagnostic: WindowDiagnostic, actionID?: string): Promise<void>
   /**
@@ -627,6 +692,12 @@ export interface Bridge {
   setAgentsInfoCollapsed(collapsed: boolean): Promise<Outcome<unknown>>
   /** Runs a Monitors popover operation through the daemon's MonitorManager; a refusal comes back to show. */
   monitor(operation: MonitorOperation): Promise<Outcome<unknown>>
+  /** Runs one Skills, Rules & MCP page command (skills.*, rules.*, mcp.*); a refusal comes back to show. */
+  skills(operation: import('./skills-types').SkillsOperation): Promise<Outcome<unknown>>
+  /** Checks MCP sign-in for a task, calling back with each provider's answer as it arrives. */
+  mcpStatus(taskID: string, update: (update: import('./skills-types').McpProviderStatusUpdate) => void): Promise<Outcome<unknown>>
+  /** Shows a catalog file or folder in Finder. */
+  revealSkillPath(path: string): Promise<void>
   /** Calls back after monitors change (a run, a notification, an edit) and when the daemon reconnects. */
   onMonitorsChange(callback: () => void): () => void
   /** The scheduler login item's status, for the Login Items notice (schedule agent). */
@@ -635,6 +706,29 @@ export interface Bridge {
   openLoginItems(): Promise<void>
   /** The user's home folder, a new monitor's default working directory (MonitorConfiguration). */
   homeDirectory(): Promise<string>
+  /** Every plugin (built-ins first), the plugins revision and the open plugin editor conversations. */
+  pluginList(): Promise<PluginList>
+  /** Add Plugin mode and the plugins revision. */
+  pluginMode(): Promise<{ enabled: boolean; revision: number }>
+  /** Calls back when the plugins revision or Add Plugin mode changes (a refresh, an enable, a save). */
+  onPluginsChange(callback: (mode: { enabled: boolean; revision: number }) => void): () => void
+  /** Calls back when the app comes to the front from another app, as the daemon's services hear app.focus (mounted plugin surfaces raise it too). */
+  onAppFocus(callback: () => void): () => void
+  /** A Plugins menu or editor action, through the daemon's shared plugin commands. */
+  pluginAction(action: PluginAction): Promise<Outcome<unknown>>
+  /** Mounts a live plugin surface in the daemon's plugin runtime; frames arrive on `onPluginSurface` under `token`. */
+  openPluginSurface(token: string, spec: PluginSurfaceSpec): Promise<void>
+  closePluginSurface(token: string): Promise<void>
+  pluginSurface(token: string, operation: PluginSurfaceOperation): Promise<Outcome<unknown>>
+  onPluginSurface(callback: (token: string, frame: PluginSurfaceFrame) => void): () => void
+  /** Plugins menu commands for the board window: Add Plugin mode's placeholders, an editor to open. */
+  onPluginCommand(callback: (command: { name: 'edit'; taskID: string } | { name: 'alert'; title: string; message: string } | { name: 'confirm-delete'; pluginID: string; title: string; message: string }) => void): () => void
+  /** The app's update state now (UpdateController). */
+  updates(): Promise<UpdateState>
+  /** Calls back with the update state each time it changes. Returns a function that stops. */
+  onUpdates(callback: (state: UpdateState) => void): () => void
+  /** Asks the update controller to check, download and install, restart now, cancel or dismiss the notice. */
+  updateAction(action: UpdateAction): Promise<void>
 }
 declare global {
   interface Window { playhouse: Bridge }

@@ -9,7 +9,7 @@
   import { Collapsible } from 'bits-ui'
   import AtomChildren from './AtomChildren.svelte'
   import AtomOutline from './AtomOutline.svelte'
-  import { accessibility, css, frameStyle, getDispatch, parentAxis, setParentAxis } from './common'
+  import { accessibility, css, frameStyle, greedyWidth, getDispatch, parentAxis, setParentAxis } from './common'
   import PHIcon from '../design/PHIcon.svelte'
   import { phSlide } from '../design/motion'
   import type { PluginNode } from './types'
@@ -23,6 +23,8 @@
   const collapsed = $derived(prop.collapsed === true)
   const title = $derived(typeof prop.title === 'string' ? prop.title : '')
   const spacing = $derived(typeof prop.spacing === 'number' ? prop.spacing : 6)
+  /** A section holding a full-width child (a Meter, a fillWidth row) takes the width it is offered, as SwiftUI proposes it. */
+  const stretch = $derived(greedyWidth(node) ? (axis === 'h' ? 'flex:1 1 0;min-width:0' : 'align-self:stretch') : '')
 
   function toggle() {
     if (node.events?.includes('onToggle')) dispatch(node, 'onToggle')
@@ -32,7 +34,7 @@
 <Collapsible.Root open={!collapsed} onOpenChange={toggle}>
   {#snippet child({ props: rootProps })}
     <div {...rootProps} class="ph-atom disclosure" data-atom="Disclosure" role="group" {...accessibility(prop)}
-      style={css(`gap:${spacing}px`, frameStyle(prop, { axis }))}>
+      style={css(`gap:${spacing}px`, stretch, frameStyle(prop, { axis }))}>
       <Collapsible.Trigger>
         {#snippet child({ props: triggerProps })}
           <button {...triggerProps} type="button" class="header" data-testid={prop.toggleTestID}

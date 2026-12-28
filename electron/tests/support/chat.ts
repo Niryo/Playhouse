@@ -144,9 +144,8 @@ export async function openReturnedParallelPage(page: Page, pageID: string, title
 }
 
 /**
- * sendInParallelFromChat: types `prompt` into the chat's composer and presses Send in parallel.
- * (The native helper also measures the button against Send beside it; the chat composer's Send
- * is Electron 09's.)
+ * sendInParallelFromChat: types `prompt` into the chat's composer, measures Send in parallel
+ * against Send beside it and presses it.
  */
 export async function sendInParallelFromChat(page: Page, prompt: string, capture?: (button: Locator) => Promise<void>) {
   const composer = chatElement(page, 'message-composer')
@@ -156,6 +155,15 @@ export async function sendInParallelFromChat(page: Page, prompt: string, capture
   const button = chatElement(page, 'composer-send-in-parallel-button')
   await expect(button, 'The chat offers Send in parallel.').toBeVisible({ timeout: 5_000 })
   await expect(button).toBeEnabled({ timeout: 5_000 })
+  // Send in parallel sits on Send's line, just after it, and is the smaller of the two.
+  const send = chatElement(page, 'send-message-button')
+  await expect(send, 'Send shows beside Send in parallel.').toBeVisible()
+  const [parallelFrame, sendFrame] = [(await button.boundingBox())!, (await send.boundingBox())!]
+  expect(Math.abs((parallelFrame.y + parallelFrame.height / 2) - (sendFrame.y + sendFrame.height / 2)), 'Send in parallel is centered on Send.').toBeLessThanOrEqual(2)
+  const gap = parallelFrame.x - (sendFrame.x + sendFrame.width)
+  expect(gap, 'Send in parallel follows Send.').toBeGreaterThanOrEqual(0)
+  expect(gap, 'Send in parallel sits close to Send.').toBeLessThanOrEqual(8)
+  expect(parallelFrame.width, 'Send in parallel is smaller than Send.').toBeLessThan(sendFrame.width)
   await capture?.(button)
   await button.click()
 }

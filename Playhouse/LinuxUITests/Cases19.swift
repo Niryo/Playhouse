@@ -539,7 +539,7 @@ extension LinuxUIFixture {
         }
         try attach("Start Implementing sent the draft in Code mode")
     }
-    // case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime.
+    // case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime. Resuming a paused Goal in a fresh Codex provider loads the thread with the task's instructions and model.
     func test_thread_goal_lifecycle_persists_through_cli_xpc() throws {
         // The live Codex half of this case runs only in the macOS opt-in live integration; the
         // Linux suite runs the fixture half, as the macOS suite does by default.
@@ -601,6 +601,28 @@ extension LinuxUIFixture {
         try assertStaysFalse(for: .seconds(3), "A cleared Goal must stay cleared after reopening the task.") {
             try self.query("active-goal-progress-row") != nil
         }
+
+        // Resuming a paused Goal in a fresh provider is what loads the thread, and the turns the Goal
+        // then runs on its own use what it was loaded with: the task's instructions and model.
+        _ = try runCLI(["conversation", "goal", taskID, "set", "--text", replacementObjective])
+        _ = try runCLI(["conversation", "goal", taskID, "pause"])
+        _ = try runCLI(["conversation", "model", taskID, "set", "gpt-6-sol"])
+        try waitUntil(timeout: .seconds(10), "The open window shows the Goal the CLI set and paused.") { goalTitle().contains("Paused goal") }
+        let executable = try unwrap(codexFixtureExecutable, "the Codex fixture")
+        try restartFixtureProvider(URL(fileURLWithPath: executable))
+        func fixtureHistory() -> [String: Any] {
+            guard let data = FileManager.default.contents(atPath: executable + ".history") else { return [:] }
+            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        }
+        func resumedModels() -> [Any] { fixtureHistory()["threadResumeModels"] as? [Any] ?? [] }
+        let resumesBefore = resumedModels().count
+        try click(waitFor("goal-pause-resume-button"))
+        try waitUntil(timeout: .seconds(15), "Resuming the Goal in a fresh provider loads the thread.") { resumedModels().count > resumesBefore }
+        try assert(resumedModels().last as? String == "gpt-6-sol", "A resumed Goal's thread loads with the task's model.")
+        try assert(((fixtureHistory()["threadResumeDeveloperInstructions"] as? [Any])?.last as? String ?? "").contains("task outcome"),
+                   "A resumed Goal's thread loads with the task's instructions.")
+        try waitUntil(timeout: .seconds(10), "The Goal is no longer paused.") { !goalTitle().contains("Paused goal") }
+        try attach("Goal resumed in a fresh provider")
     }
 
     // case-contract: test_codex_window_and_cli_share_one_app_server | A window and the CLI use one Codex app-server per Codex home. Every Codex request against one data folder (sends on two tasks, Goal set/get/pause/clear, history, usage and model-catalog refreshes, including the catalog refresh the app runs at launch, from the CLI and, in the UI, from an open window as well) runs on the same recorded server process, which listens on the shared unix socket with features.goals=true and the caller's CODEX_HOME and is the one live Codex manifest; it keeps running after every CLI Goal call, including a rejected blank objective, and a CLI call that spells the same CODEX_HOME differently reuses it. A send on the second task while the first task's Goal is active leaves that Goal active. The work turn Codex runs for the Goal is active and interruptible whether the window or the CLI set it; a history read, during it or after pausing the Goal ends it, and even with another model selected, never resumes the thread, because history is read from Playhouse's store. Each completed Goal commentary message appears in order in CLI history and the open conversation while the turn remains active, and reopening the task restores both messages during the turn. When pausing ends the turn, its final answer and terminal command activity join the existing commentary on the same provider turn exactly once and without a synthetic user message or a Codex thread read. Stop preserves a second turn's commentary and final item when the provider acknowledges interruption without a terminal event. A usage read the server never answers times out without stopping the server and keeps the last known Codex account, and the next refresh reads it again. In the UI, the window sets a Goal and follows the turn Codex starts for it, which stays active and interruptible while the CLI sends on the second task and ends when the window pauses the Goal; a Goal the CLI sets appears in the open window without reopening the task, the window's pause and clear reach the CLI's Goal reads, and the Agents info block shows the Codex account read through that server.

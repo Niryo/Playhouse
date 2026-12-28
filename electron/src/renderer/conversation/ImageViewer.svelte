@@ -8,6 +8,7 @@
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte'
+  import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
 
   let { src, close }: { src: string; close: () => void } = $props()
 
@@ -29,6 +30,8 @@
   }
 
   let scroller: HTMLElement | undefined = $state()
+  let canvas: HTMLElement | undefined = $state()
+  let hovering = $state(false)
 
   /** The image's left or top inside the canvas, which centers it while it is smaller than the viewport. */
   const inset = (extent: number, image: number) => Math.max(0, (extent - image) / 2)
@@ -121,11 +124,17 @@
           <button type="button" class="button" data-testid="fit-chat-image" title="Fit the image to the viewer" onclick={() => { zoom = undefined }}>Fit</button>
           <button type="button" class="button" data-testid="close-chat-image-viewer" title="Close the image viewer" bind:this={closeButton} onclick={close}>Close</button>
         </div>
+        <div class="frame" role="presentation" onpointerenter={() => hovering = true} onpointerleave={() => hovering = false}>
         <div class="viewport" data-testid="zoomable-chat-image" style:width="{viewport.width}px" style:height="{viewport.height}px" bind:this={scroller} onwheel={wheel} onpointerdown={pan}>
-          <div class="canvas" style:width="{Math.max(viewport.width, size.width)}px" style:height="{Math.max(viewport.height, size.height)}px">
+          <div class="canvas" bind:this={canvas} style:width="{Math.max(viewport.width, size.width)}px" style:height="{Math.max(viewport.height, size.height)}px">
             <img {src} alt="Full-size attachment" data-testid="chat-image-full-size" aria-label="Full-size attached image"
               style:width="{size.width}px" style:height="{size.height}px" style:visibility={ready ? undefined : 'hidden'} onload={loaded} draggable="false" bind:this={image} />
           </div>
+        </div>
+        {#if scroller && canvas}
+          <ScrollKnob viewport={scroller} content={canvas} orientation="v" shown={hovering} />
+          <ScrollKnob viewport={scroller} content={canvas} orientation="h" shown={hovering} />
+        {/if}
         </div>
       </div>
       <div class="handle side" data-testid="chat-image-resize-right" style:height="{viewport.height + 56}px" onpointerdown={event => resize('right', event)}></div>
@@ -151,7 +160,9 @@
   }
   .button:hover { background: var(--ph-control-fill-hover); }
   .button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
-  .viewport { overflow: auto; }
+  .frame { position: relative; }
+  .viewport { overflow: auto; scrollbar-width: none; }
+  .viewport::-webkit-scrollbar { display: none; }
   .canvas { display: flex; align-items: center; justify-content: center; }
   .canvas img { display: block; flex: none; user-select: none; cursor: grab; }
   .handle { flex: none; }

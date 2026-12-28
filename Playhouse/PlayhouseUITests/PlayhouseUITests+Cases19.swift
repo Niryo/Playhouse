@@ -588,7 +588,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(scrollTranscriptUntilExists(sentMessage), "The transcript shows the draft in the sent message.")
         attachScreenshot(named: "Start Implementing sent the draft in Code mode")
     }
-    // case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime.
+    // case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime. Resuming a paused Goal in a fresh Codex provider loads the thread with the task's instructions and model.
     func test_thread_goal_lifecycle_persists_through_cli_xpc() throws {
         if isLiveCodexIntegration {
             codexFixtureExecutable = nil
@@ -662,6 +662,32 @@ extension PlayhouseUITests {
             launchApp(defaultParent: fixture.parent.path)
             openTask(named: displayedTaskTitle)
             XCTAssertTrue(waitUntil({ !self.element("active-goal-progress-row").exists }, timeout: 10), "A cleared Goal must stay cleared after reopening the task.")
+
+            // Resuming a paused Goal in a fresh provider is what loads the thread, and the turns the Goal
+            // then runs on its own use what it was loaded with: the task's instructions and model.
+            _ = try runCLI(["conversation", "goal", taskID, "set", "--text", replacementObjective])
+            _ = try runCLI(["conversation", "goal", taskID, "pause"])
+            _ = try runCLI(["conversation", "model", taskID, "set", "gpt-6-sol"])
+            // Unlike Codex, this fixture doesn't announce a Goal change, so the task is opened again to read it.
+            element("back-to-board-button").click()
+            openTask(named: displayedTaskTitle)
+            XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: self.element("active-goal-title")).contains("Paused goal") }, timeout: 10),
+                          "The reopened task shows the Goal the CLI set and paused.")
+            let executable = try XCTUnwrap(codexFixtureExecutable)
+            try restartProvider(URL(fileURLWithPath: executable))
+            func fixtureHistory() -> [String: Any] {
+                guard let data = FileManager.default.contents(atPath: executable + ".history") else { return [:] }
+                return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            }
+            func resumedModels() -> [Any] { fixtureHistory()["threadResumeModels"] as? [Any] ?? [] }
+            let resumesBefore = resumedModels().count
+            element("goal-pause-resume-button").click()
+            XCTAssertTrue(waitUntil({ resumedModels().count > resumesBefore }, timeout: 15), "Resuming the Goal in a fresh provider loads the thread.")
+            XCTAssertEqual(resumedModels().last as? String, "gpt-6-sol", "A resumed Goal's thread loads with the task's model.")
+            XCTAssertTrue(((fixtureHistory()["threadResumeDeveloperInstructions"] as? [Any])?.last as? String ?? "").contains("task outcome"),
+                          "A resumed Goal's thread loads with the task's instructions.")
+            XCTAssertTrue(waitUntil({ !self.accessibleLabelOrValue(of: self.element("active-goal-title")).contains("Paused goal") }, timeout: 10), "The Goal is no longer paused.")
+            attachScreenshot(named: "Goal resumed in a fresh provider")
             return
         }
 

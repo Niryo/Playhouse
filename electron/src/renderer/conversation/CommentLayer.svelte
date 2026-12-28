@@ -1,6 +1,6 @@
 <!--
   What a text selection in the conversation opens, over the transcript (selectionHint and its
-  popover): once a drag ends on text, the selection actions pill (Comment, Side chat; 214 × 30,
+  popover): once a drag or Select All ends on text, the selection actions pill (Comment, Side chat; 214 × 30,
   centered above the selection, raised past a user bubble's padding, kept inside the view); its
   Comment opens the comment popover and its Side chat the side chat bubble, above the selected
   lines or below them when there's no room. A click elsewhere, Escape or an emptied selection
@@ -9,6 +9,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import PHIcon from '../design/PHIcon.svelte'
+  import { selectedAllEvent } from '../design/selection'
   import type { CommentState } from './commentState.svelte'
   import { selectionSource } from './comments'
   import CommentPopover from './CommentPopover.svelte'
@@ -57,7 +58,7 @@
   }
 
   function selectionEnded() {
-    // The pill appears when the drag ends (NSTextView reports the selection on mouse up).
+    // The pill appears when the drag ends (NSTextView reports the selection on mouse up) or with Select All.
     setTimeout(() => {
       if (comments.action) return
       const selected = selectionSource(window.getSelection())
@@ -66,15 +67,24 @@
     }, 0)
   }
 
+  /** Select All tells the whole document; another conversation's text (a chat under this task, a subagent's) isn't this layer's. */
+  function selectedAll() {
+    if (container.contains(window.getSelection()?.anchorNode ?? null)) selectionEnded()
+  }
+
   function pointerDown(event: PointerEvent) {
     // A press outside what's open closes it; the next selection or click decides what opens.
     if (layer?.contains(event.target as Node)) return
+    // The side chat's own popovers (its model picker) are drawn outside the layer.
+    if (event.target instanceof Element && event.target.closest('.ph-popover')) return
     if (comments.action === 'sideChat') comments.closeBubble()
     if (comments.selection) comments.dismiss()
   }
 
   function keyDown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !comments.selection) return
+    // Escape closes an open popover of the side chat first.
+    if (document.querySelector('.ph-popover:not([data-hint])')) return
     event.preventDefault()
     if (comments.action === 'sideChat') comments.closeBubble()
     comments.dismiss()
@@ -83,12 +93,14 @@
   onMount(() => {
     const scrolled = () => { layout += 1 }
     container.addEventListener('mouseup', selectionEnded)
+    document.addEventListener(selectedAllEvent, selectedAll)
     container.addEventListener('scroll', scrolled, true)
     window.addEventListener('pointerdown', pointerDown, true)
     const resize = new ResizeObserver(() => { width = container.clientWidth; height = container.clientHeight; layout += 1 })
     resize.observe(container)
     return () => {
       container.removeEventListener('mouseup', selectionEnded)
+      document.removeEventListener(selectedAllEvent, selectedAll)
       container.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('pointerdown', pointerDown, true)
       resize.disconnect()

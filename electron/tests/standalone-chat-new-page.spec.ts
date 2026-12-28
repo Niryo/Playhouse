@@ -6,17 +6,15 @@ import { expect, test } from './support/playhouse'
 import {
   attachRegionScreenshot, box, chatPageSeparatorIsVisible, chatScroll, chatShowsBelowPage, exists, fixtureTurns, midX, midY, openChat, separators, until
 } from './support/chatPages'
-import { noTurnIsRunning } from './support/transcript-history'
+import { noTurnIsRunning } from './support/transcript-live'
 
 /**
  * A standalone chat's New page (the plus on the line between the chat and its composer, and the
  * CLI's `conversation send --new-page`). Every New page control is driven in the window: the plus,
- * its separator and its remove button. The chat composer's Send is Electron 09's, so each message
- * the native case sends from the composer goes through `conversation send <chat-id>` here, with
- * `--new-page` when the composer showed the New page separator, as the composer's send would pass
- * it. A real composer then consumes that separator; the CLI send can't, so after such a send the
- * case removes it with its own remove button, standing in for the composer (marked below), and
- * the native assertions about the composer's own clearing are marked as not ported.
+ * its separator and its remove button, and every message the native case sends from the composer
+ * is typed into the chat's composer and sent with its Send button, which takes the New page into
+ * the send and gives it back when the send fails. The failed New page sends the native case makes
+ * through the CLI go through the CLI here too.
  */
 
 const CASE = 'test_standalone_chat_new_page_skips_last_page_context'
@@ -49,20 +47,24 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   const activePage = (): Record<string, any> => status().activePage
   const pageTexts = (id: string): string[] => ((playhouse.cli('chat', 'page', 'read', id).messages ?? []) as any[]).map(message => message.text).filter(Boolean)
   const pageIDs = (): string[] => ((playhouse.cli('chat', 'page', 'list').pages ?? []) as any[]).map(page => page.id)
-  /**
-   * send(_:): the composer's message, through the CLI (Electron 09 composer), with `--new-page`
-   * when the composer showed the New page separator; waits for the turn to finish.
-   */
-  const send = async (prompt: string, newPage = false) => {
+  /** Types `prompt` into the chat's composer and presses Send. */
+  const submit = async (prompt: string) => {
+    await composer.click()
+    await page.keyboard.type(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
+    const sendButton = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
+    await expect(sendButton, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
+    await sendButton.click()
+  }
+  /** send(_:): the composer's message; waits for the turn to finish. */
+  const send = async (prompt: string) => {
     const before = fixtureTurns(executable, prompt).length
-    const turn = playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', prompt, ...(newPage ? ['--new-page'] : []))
-    expect(await until(() => fixtureTurns(executable, prompt).length > before && noTurnIsRunning(playhouse), 30_000),
+    await submit(prompt)
+    expect(await until(async () => fixtureTurns(executable, prompt).length > before && await noTurnIsRunning(playhouse, page), 30_000),
       `The chat turn ${prompt} should finish.`).toBe(true)
-    return turn.finish()
   }
 
-  // Electron 09 composer: sent through the CLI.
-  expect((await send(firstPrompt)).status).toBe(0)
+  await send(firstPrompt)
   const firstPage = activePage()
   const firstSession = String(fixtureTurns(executable, firstPrompt).at(-1)?.sessionID ?? '')
   expect(firstSession).not.toBe('')
@@ -95,9 +97,16 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
     const x = Math.floor((pointX - ruleFrame.x) * ruleScale)
     const background = luminance(ruleBitmap, x, 0)
     const column = Array.from({ length: ruleBitmap.height }, (_, y) => Math.abs(luminance(ruleBitmap, x, y) - background))
-    const lineRow = column.indexOf(Math.max(...column))
-    expect(column[lineRow], `The ${side} hairline of the page rule is drawn.`).toBeGreaterThan(0.03)
-    const lineY = ruleFrame.y + lineRow / ruleScale
+    // A 1-point hairline that lands on a half pixel (a 1x display, the rule's centered line in its
+    // 22-point row) is antialiased over two rows at about half strength each, so the line's ink is
+    // the strongest pair of adjacent rows, and its position is their weighted middle.
+    let lineRow = 0, ink = 0
+    for (let y = 0; y < column.length; y++) {
+      const pair = column[y] + (column[y + 1] ?? 0)
+      if (pair > ink) { ink = pair; lineRow = y }
+    }
+    expect(ink, `The ${side} hairline of the page rule is drawn.`).toBeGreaterThan(0.03)
+    const lineY = ruleFrame.y + (lineRow + 0.5 + (column[lineRow + 1] ?? 0) / Math.max(ink, 1e-6)) / ruleScale
     expect(Math.abs(lineY - midY(buttonFrame)), `The ${side} hairline passes through the button's middle.`).toBeLessThan(1.5)
     expect(column.filter(change => change > 0.03).length, `The ${side} side shows one thin line, not a filled band.`).toBeLessThanOrEqual(Math.ceil(2 * ruleScale))
   }
@@ -135,7 +144,6 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   expect(await exists(separator)).toBe(false)
 
   // With the page removed, the message continues the active page in its session.
-  // Electron 09 composer: sent through the CLI.
   await send(newPagePrompt)
   const continued = fixtureTurns(executable, newPagePrompt).at(-1)!
   expect(continued.resumed, "A message without New page resumes the active page's session.").toBe(true)
@@ -151,11 +159,8 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   const hold = executable + '.hold-new-page', active = executable + '.new-page-active', release = executable + '.new-page-release'
   writeFileSync(hold, 'Hold the New page turn.\n')
   const before = fixtureTurns(executable, newPagePrompt).length
-  // Electron 09 composer: sent through the CLI, with the composer's New page as --new-page.
-  const held = playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', newPagePrompt, '--new-page')
+  await submit(newPagePrompt)
   expect(await until(() => existsSync(active), 30_000), 'The New page turn is held.').toBe(true)
-  // Stand-in for the composer: its send consumes the New page above it, which the CLI send can't.
-  await remove.click()
   const sentMessages = () => chatScroll(page).locator(`[data-testid^="user-message-"][aria-label*=${JSON.stringify(newPagePrompt)}]`)
   const newestSentMessage = async () => {
     let newest: { y: number; locator: Locator } | undefined
@@ -179,8 +184,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   await attachScreenshot(page, CASE, 'standalone-chat-new-page-turn-running')
   await attachRegionScreenshot(page, CASE, [runningSeparator, (await newestSentMessage())?.locator ?? sentMessages().last()], 'standalone-chat-new-page-turn-running-close-up')
   writeFileSync(release, 'Release the New page turn.\n')
-  expect(await until(() => fixtureTurns(executable, newPagePrompt).length > before && noTurnIsRunning(playhouse), 30_000), 'The New page turn should finish.').toBe(true)
-  await held.finish()
+  expect(await until(async () => fixtureTurns(executable, newPagePrompt).length > before && await noTurnIsRunning(playhouse, page), 30_000), 'The New page turn should finish.').toBe(true)
   const fresh = fixtureTurns(executable, newPagePrompt).at(-1)!
   const freshText = String(fresh.userText ?? '')
   expect(fresh.resumed, "A New page message never resumes the last page's session.").toBe(false)
@@ -202,8 +206,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   expect(await until(() => chatPageSeparatorIsVisible(page, 'Pasta dinner'), 10_000),
     "The sent turn sits under its page's separator, showing the page's real title.").toBe(true)
   expect(await chatShowsBelowPage(page, newPageAnswer, 'Pasta dinner')).toBe(true)
-  // Not ported: 'Sending the message uses up the new page'. The composer's send takes the New page
-  // marker (Electron 09); here the CLI sends, so the marker's removal would be the test's own.
+  expect(await exists(separator), 'Sending the message uses up the new page.').toBe(false)
   await expect(button, 'The button comes back once the message is sent.').toBeVisible({ timeout: 10_000 })
   await attachScreenshot(page, CASE, 'standalone-chat-new-page-titled-after-send')
   await attachRegionScreenshot(page, CASE, [separators(page, 'Pasta dinner'), (await newestSentMessage())?.locator ?? sentMessages().last(), button], 'standalone-chat-new-page-titled-close-up')
@@ -212,14 +215,12 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   // while any turn runs, a plain one included.
   writeFileSync(hold, 'Hold the plain turn.\n')
   const beforeFollowUp = fixtureTurns(executable, newPagePrompt).length
-  // Electron 09 composer: sent through the CLI.
-  const plain = playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', newPagePrompt)
+  await submit(newPagePrompt)
   expect(await until(() => existsSync(active), 30_000), 'The plain turn is held.').toBe(true)
-  expect(await until(async () => !(await exists(button)), 10_000), 'No New page button while a plain turn runs.').toBe(true)
+  expect(await until(async () => !(await exists(button)), 1_000), 'No New page button while a plain turn runs.').toBe(true)
   expect(await exists(separator), 'A plain turn starts no new page.').toBe(false)
   writeFileSync(release, 'Release the plain turn.\n')
-  expect(await until(() => fixtureTurns(executable, newPagePrompt).length > beforeFollowUp && noTurnIsRunning(playhouse), 30_000), 'The plain turn should finish.').toBe(true)
-  await plain.finish()
+  expect(await until(async () => fixtureTurns(executable, newPagePrompt).length > beforeFollowUp && await noTurnIsRunning(playhouse, page), 30_000), 'The plain turn should finish.').toBe(true)
   const followUp = fixtureTurns(executable, newPagePrompt).at(-1)!
   expect(followUp.resumed).toBe(true)
   expect(followUp.sessionID).toBe(fresh.sessionID)
@@ -239,7 +240,6 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   // Sending from the chat without New page then undoes that page and continues the page before it.
   await expect(button).toBeVisible({ timeout: 10_000 })
   expect(await exists(separator)).toBe(false)
-  // Electron 09 composer: sent through the CLI.
   await send(newPagePrompt)
   const undone = fixtureTurns(executable, newPagePrompt).at(-1)!
   expect(undone.resumed, "Without New page the message continues the earlier page's session.").toBe(true)
@@ -254,11 +254,8 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   await expect(button).toBeVisible({ timeout: 10_000 })
   await button.click()
   await expect(separator).toBeVisible({ timeout: 5_000 })
-  // Electron 09 composer: sent through the CLI, with the composer's New page as --new-page.
-  expect((await send(newPagePrompt, true)).status, 'The failed New page send reports its failure.').not.toBe(0)
-  // Not ported faithfully: the native composer takes the New page into its send and puts it back
-  // when the send fails. Without that send it never leaves; the separator and its remove button
-  // are still checked.
+  await send(newPagePrompt)
+  // The send's own separator shows until the failure returns the New page, which can be removed.
   await expect(separator, 'The failed send keeps its New page separator.').toBeVisible({ timeout: 10_000 })
   await expect(remove, 'The kept New page can still be removed.').toBeVisible({ timeout: 10_000 })
   expect(await exists(button)).toBe(false)
@@ -266,10 +263,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   expect(failedInChat.title).toBe('New page')
   expect(failedInChat.messageCount).toBe(0)
   await attachScreenshot(page, CASE, 'standalone-chat-new-page-kept-after-failed-send')
-  // Electron 09 composer: sent through the CLI, with the kept New page as --new-page.
-  await send(newPagePrompt, true)
-  // Stand-in for the composer: its send consumes the New page, which the CLI send can't.
-  await remove.click()
+  await send(newPagePrompt)
   const retried = fixtureTurns(executable, newPagePrompt).at(-1)!
   expect(retried.resumed, 'The retried New page message starts a fresh session.').toBe(false)
   expect(retried.sessionID).not.toBe(fresh.sessionID)
@@ -286,10 +280,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   await expect(button).toBeVisible({ timeout: 10_000 })
   await button.click()
   await expect(separator).toBeVisible({ timeout: 5_000 })
-  // Electron 09 composer: sent through the CLI, with the composer's New page as --new-page.
-  await send(newPagePrompt, true)
-  // Stand-in for the composer: its send consumes the New page, which the CLI send can't.
-  await remove.click()
+  await send(newPagePrompt)
   expect(await until(() => status().missedPreviousPageSignal === false && activePage()?.title === 'Classified pasta', 30_000),
     'The user\'s page never keeps its placeholder title.').toBe(true)
   const named = activePage()

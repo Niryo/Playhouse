@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { card } from './board'
-import { expect, type Playhouse } from './playhouse'
+import { expect, fixtureTaskPrompt, type Playhouse } from './playhouse'
 
 /**
  * The native transcript helpers (PlayhouseUITestSupport01/02) for the Electron transcript: opening
@@ -10,7 +10,8 @@ import { expect, type Playhouse } from './playhouse'
  * diagnostics, the conversation store's rows, scrolling like a reader and checking what is in view.
  */
 
-export const scrollView = (page: Page) => page.getByTestId('conversation-scroll-view')
+/** The transcript being read: a chat left open on the board stays mounted, hidden, under a task. */
+export const scrollView = (page: Page) => page.locator('[data-testid="conversation-scroll-view"]:not([aria-hidden="true"] *)')
 
 /** The scroll view's accessibility value (TaskConversationTranscriptView). */
 export const scrollValue = async (page: Page) => (await scrollView(page).getAttribute('data-accessibility-value')) ?? ''
@@ -20,14 +21,31 @@ export async function renderedCount(page: Page): Promise<number> {
   return Number((await scrollValue(page)).match(/(\d+) of/)?.[1] ?? 0)
 }
 
-/** Opens a task's conversation from its board card and waits for its transcript. */
-export async function openTask(page: Page, title: string) {
+/**
+ * Opens a task's conversation from its board card and waits for its transcript. A task whose case
+ * saved the fixture prompt on purpose keeps it in the composer (`promptCleared: false`).
+ */
+export async function openTask(page: Page, title: string, { promptCleared = true } = {}) {
   const target = card(page, title)
   await expect(target, `The card ${title} is on the board.`).toBeVisible({ timeout: 20_000 })
   // Near the title, as a reader clicks a card: its center can hold a control (the pull request mode pill).
   await target.click({ position: { x: 16, y: 12 } })
   await expect(page.getByTestId('task-conversation')).toBeVisible()
   await expect(page.getByTestId('task-view-title')).toHaveText(title)
+  if (promptCleared) await settleFixturePrompt(page)
+  await expect(scrollView(page), `${title} loads its conversation history.`)
+    .not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
+}
+
+/**
+ * A fixture task's prompt is cleared right after it is created (Playhouse.cli), and a loaded
+ * machine can show its composer before that reaches the window: typing then would join the old text.
+ */
+export async function settleFixturePrompt(page: Page) {
+  // The task's editor, not the chat sidebar's text field.
+  const composer = page.locator('div[data-testid="message-composer"]')
+  if (await composer.count()) await expect(composer, "The fixture's cleared prompt leaves the composer.")
+    .not.toHaveAttribute('data-accessibility-value', fixtureTaskPrompt, { timeout: 15_000 })
 }
 
 export async function returnToBoard(page: Page) {
@@ -146,8 +164,7 @@ export async function revealWholeTranscript(page: Page, timeout = 90_000) {
     const value = await scrollValue(page)
     const match = value.match(/(\d+) of (\d+)/)
     if (match && match[1] === match[2]) return
-    await scrollView(page).evaluate(element => { element.scrollTop = 0 })
-    await wheel(page, -400)
+    await wheel(page, -40_000)
   }
   throw Error(`The whole transcript should load; it shows ${await scrollValue(page)}`)
 }

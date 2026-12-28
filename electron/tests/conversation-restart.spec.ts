@@ -6,8 +6,7 @@ import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { conversationTurnLock } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { clickStop, openTask } from './support/transcript'
-import { noTurnIsRunning } from './support/transcript-history'
-import { transcriptMessage } from './support/transcript-live'
+import { transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 import {
   agentIsAlive, agentManifest, agentManifests, assistantRows, daemonLogPIDs, daemonPID, expectSettledTurnShowsOnce, historyTexts, jsonLines,
   killDaemon, occurrences, processRunning, streamedEvents, streamedText, touch, TurnLockWaiter, waitForStatus
@@ -123,7 +122,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   expect(jsonLines(executable + '.reattach-replies').filter(reply => reply?.id === 'question-foreign'),
     'No client should reply to a question it does not own.').toEqual([])
   touch(executable + '.reattach-release')
-  await expect.poll(async () => await stopControl(page).count() === 0 && noTurnIsRunning(playhouse), {
+  await expect.poll(async () => await stopControl(page).count() === 0 && await noTurnIsRunning(playhouse, page), {
     timeout: 20_000, message: 'The window follows the reattached turn to its end.'
   }).toBe(true)
   await waitForStatus(playhouse, taskID, 'Waiting Response')
@@ -160,6 +159,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
     timeout: 15_000, message: 'The window shows the backfilled reply once, after the earlier one.'
   }).toBe(2)
   await attachScreenshot(page, CASE, 'codex-reattach-4-backfilled-while-down')
+  await expect(stopControl(page), 'The window ends its send with the turn.').toHaveCount(0, { timeout: 15_000 })
   await expectNoChatError(page, 'A backfilled turn is not a failed turn.')
 })
 
@@ -223,7 +223,7 @@ test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) =
   await expect.poll(() => existsSync(dirname(run!.path)), { timeout: 10_000, message: "The finished run's folder is removed." }).toBe(false)
 })
 
-// case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+// case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
 test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ playhouse }) => {
   const CASE = 'test_claude_turn_held_elsewhere_at_restart_is_followed_later'
   test.setTimeout(240_000)
@@ -262,6 +262,9 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
     await holder.release()
   }
 
+  // A read between the release and the tick (this window's own, say) leaves the turn to the tick.
+  playhouse.cli('conversation', 'history', taskID)
+  await waitForStatus(playhouse, taskID, 'In Progress')
   playhouse.cli('schedule', 'tick')
   expect(agentManifest(playhouse, 'claude')?.manifest.process, 'The tick follows the same run.').toEqual(agent)
   touch(executable + '.reattach-release')
@@ -279,7 +282,7 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
   await expect.poll(() => existsSync(dirname(run!.path)), { timeout: 10_000, message: "The finished run's folder is removed." }).toBe(false)
 })
 
-// case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+// case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
 test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ playhouse }) => {
   const CASE = 'test_codex_turn_held_elsewhere_at_restart_is_followed_later'
   test.setTimeout(240_000)
@@ -312,6 +315,9 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
     await holder.release()
   }
 
+  // A read between the release and the tick (this window's own, say) leaves the turn to the tick.
+  playhouse.cli('conversation', 'history', taskID)
+  await waitForStatus(playhouse, taskID, 'In Progress')
   playhouse.cli('schedule', 'tick')
   expect(agentManifest(playhouse, 'codex')?.manifest.process, 'The tick follows the turn on the same app-server.').toEqual(server)
   const service = playhouse.env.PLAYHOUSE_BRIDGE_SERVICE_NAME

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -11,16 +11,45 @@ import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
 import { Terminals } from './terminal'
 import { registerUsageHandlers } from './usage-ipc'
+import { registerSkillsHandlers } from './skills'
+import { registerPluginIPC } from './plugins-ipc'
+import { loadPictureURL } from './images'
+import { LinuxPackageDesktop } from './linux-package'
+import { updateActions, Updates } from './updates'
 import { watchPaths, watchWorkspace } from './watch'
 import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
-import type { ConversationRuntime, SymbolImage } from '../api'
+import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
 import type { AgentUsageReport } from '../agents-types'
 
 /** The daemon's last turn state, for a window that opens after it changed. */
 let latestRuntime: ConversationRuntime | undefined
 
 const appData = app.getPath('appData')
-const directory = app.isPackaged ? join(appData, 'Playhouse Electron') :
+/**
+ * A packaged test build (electron-builder.cjs with PLAYHOUSE_ELECTRON_TEST_ID) carries its DEBUG
+ * test identity in its package.json. It runs in the temporary profile it is given, as development
+ * does, and keeps the bridge service it is given: the update installer reopens it with the data
+ * folder and service it ran on (UpdateManager.relaunchEnvironment), and the profile is that data
+ * folder's parent. A release has no test identity and ignores these overrides.
+ */
+function packagedTestIdentity(): string | undefined {
+  if (!app.isPackaged) return undefined
+  try {
+    const id = JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8'))?.playhouse?.testIdentity
+    return typeof id === 'string' && id.includes('.e2e.') ? id : undefined
+  } catch {
+    return undefined
+  }
+}
+const testIdentity = process.env.PLAYHOUSE_TEST_BUILD === '1' ? packagedTestIdentity() : undefined
+const packaged = app.isPackaged && !testIdentity
+function testProfileDirectory(): string {
+  const data = process.env.PLAYHOUSE_DATA_DIRECTORY
+  const directory = process.env.PLAYHOUSE_ELECTRON_PROFILE || (data && basename(data) === 'data' ? resolve(data, '..') : undefined)
+  if (!directory) throw Error('A Playhouse test build needs PLAYHOUSE_ELECTRON_PROFILE or a PLAYHOUSE_DATA_DIRECTORY named data')
+  return directory
+}
+const directory = packaged ? join(appData, 'Playhouse Electron') : testIdentity ? testProfileDirectory() :
   process.env.PLAYHOUSE_ELECTRON_PROFILE || join(tmpdir(), 'playhouse-electron-' + createHash('sha256').update(app.getAppPath()).digest('hex').slice(0, 16))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const root = realpathSync(directory)
@@ -28,7 +57,17 @@ app.setPath('userData', join(root, 'chromium'))
 const bin = app.isPackaged ? (process.platform === 'darwin' ?
   join(process.resourcesPath, '../MacOS') : join(process.resourcesPath, 'bin')) : process.env.PLAYHOUSE_BIN
 if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory containing the Swift CLI and daemon')
-const daemon = bridge(resolve(bin), profile(root, app.isPackaged, appData))
+const appProfile = profile(root, packaged, appData,
+  testIdentity ? { ...process.env, PLAYHOUSE_ELECTRON_ID: testIdentity } : process.env, { testBuild: testIdentity !== undefined })
+const daemon = bridge(resolve(bin), appProfile)
+// A test build opens a debugging port its test names, so a test can drive the copy the update
+// installer reopened, which no test launched.
+if (process.env.PLAYHOUSE_TEST_BUILD === '1') {
+  const debuggingPort = Number(process.env.PLAYHOUSE_E2E_REMOTE_DEBUGGING_PORT)
+  if (testIdentity && Number.isInteger(debuggingPort) && debuggingPort > 1024 && debuggingPort < 65536) {
+    app.commandLine.appendSwitch('remote-debugging-port', String(debuggingPort))
+  }
+}
 // PLAYHOUSE_ATOM_SNAPSHOTS=1 opens the atom snapshot canvas (capture-atoms.mjs) in place of the
 // board; a packaged app has no canvas and ignores it.
 const snapshots = !app.isPackaged && process.env.PLAYHOUSE_ATOM_SNAPSHOTS === '1'
@@ -69,7 +108,7 @@ function savePreferences(next: Preferences) {
 // Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
 protocol.registerSchemesAsPrivileged([{ scheme: 'playhouse-artifact', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }])
 
-const title = windowTitle(process.env, app.isPackaged)
+const title = windowTitle(process.env, packaged)
 app.setName('Playhouse')
 
 /**
@@ -169,6 +208,43 @@ app.commandLine.appendSwitch('force-color-profile', 'srgb')
 // the pointer from the split handle that drags across it.
 app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
 
+/**
+ * The app's update controller (UpdateController): one for every window, whose state each window's
+ * update button and Settings show, and which enables the app menu's Check for Updates….
+ */
+/**
+ * The installed Linux package (/usr/lib/playhouse-electron) updates through the package installer,
+ * which this app hands the authorization to from its session (linux-package.ts). Only that
+ * package's own application registers with it (LinuxPackageRelease.Package.electron); an AppImage
+ * or development build is never offered an update and doesn't report a desktop process.
+ */
+const linuxPackageApplication = '/usr/lib/playhouse-electron/playhouse-electron'
+const linuxPackage = process.platform === 'linux' && packaged && realpathSync(process.execPath) === linuxPackageApplication
+  ? new LinuxPackageDesktop(join(resolve(bin), 'playhouse-cli'), appProfile.env,
+    join(appProfile.request.dataDirectory, 'Updates'), () => void updates.refresh())
+  : undefined
+const updates = new Updates((command, args, progress) => daemon.update(command, args, progress), state => {
+  const item = Menu.getApplicationMenu()?.getMenuItemById('check-for-updates')
+  if (item) item.enabled = state.release && !state.working
+  for (const win of BrowserWindow.getAllWindows()) win.webContents.send('updates', state)
+}, linuxPackage)
+
+/**
+ * The installer asks the app running from the bundle it replaces to quit (PlayhouseRelease.
+ * quitNotification, posted with the bundle's real path), so it quits by itself rather than being
+ * stopped. On Linux the package installer sends SIGTERM, which quits the same way.
+ */
+function quitWhenTheInstallerAsks() {
+  if (process.platform === 'darwin') {
+    let bundle = resolve(process.execPath, '../../..')
+    try { bundle = realpathSync(bundle) } catch {}
+    systemPreferences.subscribeNotification('com.playhouse.app.update.quit', (_event, _info, object) => {
+      if (object === bundle) app.quit()
+    })
+  }
+  process.on('SIGTERM', () => app.quit())
+}
+
 /** Sends an app command (a menu item the renderer carries out) to the focused board window. */
 function command(name: 'settings') {
   const target = BrowserWindow.getFocusedWindow()
@@ -226,9 +302,25 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renameTask(taskID, title)
   })
-  ipcMain.handle('delete-task', (event, taskID) => {
+  ipcMain.handle('delete-task', async (event, taskID) => {
     authorize(event)
-    return daemon.deleteTask(taskID)
+    const result = await daemon.deleteTask(taskID)
+    // As the native board's delete error, which names the diagnostic log that holds its details.
+    if (!result.ok) return { ...result, message: `${result.message}\n\nDiagnostic log: ${join(appProfile.request.dataDirectory, 'Diagnostics.jsonl')}` }
+    return result
+  })
+  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the daemon's one-time
+  // lifecycle rollout kept, which the board reports once; reading the notice removes it.
+  ipcMain.handle('take-lifecycle-reset-notice', event => {
+    authorize(event)
+    const notice = join(appProfile.request.dataDirectory, 'task-lifecycle-v2-notice.json')
+    try {
+      const paths = JSON.parse(readFileSync(notice, 'utf8'))
+      rmSync(notice, { force: true })
+      return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : []
+    } catch {
+      return []
+    }
   })
   ipcMain.handle('start-task', (event, taskID) => {
     authorize(event)
@@ -255,6 +347,17 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('open-login-items', async event => {
     authorize(event)
     if (process.platform === 'darwin') await shell.openExternal('x-apple.systempreferences:com.apple.LoginItems-Settings.extension')
+  })
+  ipcMain.handle('updates', event => {
+    authorize(event)
+    return updates.state
+  })
+  // The update button's, its notice's and Settings' actions, which run on: their outcome reaches
+  // every window through 'updates', as the native pill's Task does.
+  ipcMain.handle('update-action', (event, action) => {
+    authorize(event)
+    if (!updateActions.includes(action)) throw Error('Invalid update action')
+    void updates.perform(action as UpdateAction)
   })
   ipcMain.handle('home-directory', event => {
     authorize(event)
@@ -339,11 +442,25 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.discardIfEmpty(taskID)
   })
-  ipcMain.handle('window-info', event => {
+  let updateStarted = false
+  ipcMain.handle('window-info', (event, boardMounted) => {
     authorize(event)
+    // App.svelte requests window info on mount. A failed preload must never confirm an upgrade.
+    if (boardMounted === true && !updateStarted && [...boards].some(board => board.webContents === event.sender)) {
+      updateStarted = true
+      void updates.start()
+      linuxPackage?.start()
+    }
     // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
     const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
-    return { title, debug: !app.isPackaged, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20 }
+    // PullRequestModeService.pollInterval: three minutes between looks while checks run.
+    const poll = Number(process.env.PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS || NaN)
+    return {
+      title, debug: !app.isPackaged, prPollSeconds: Number.isFinite(poll) && poll > 0 ? poll : 180, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20,
+      // A test that isn't about the folder prompt starts on a usable board without a folder. Like the
+      // native app's DEBUG switch for this (PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER), a release ignores it.
+      asksForFolder: packaged || process.env.PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT !== '1'
+    }
   })
   // The Linux title bar's window buttons and its double-click, and the board's minimum width,
   // which grows while the standalone chat is open, as the native window's.
@@ -474,9 +591,13 @@ if (primary) app.whenReady().then(() => {
     }
     savePreferences({ ...preferences, ...update })
   })
-  ipcMain.handle('settings', event => {
+  ipcMain.handle('settings', async event => {
     authorize(event)
-    return daemon.settings()
+    const settings = await daemon.settings()
+    // What the system draws for the app (help tags, menus, panels) follows the saved appearance too,
+    // not the system's; the window reads the settings again whenever they change.
+    if (nativeTheme.themeSource !== settings.appearance) nativeTheme.themeSource = settings.appearance
+    return settings
   })
   // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
   ipcMain.handle('general-settings', event => {
@@ -499,6 +620,10 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renderCatalog(name, events)
   })
+  ipcMain.handle('load-image', (event, url) => {
+    authorize(event)
+    return loadPictureURL(url)
+  })
   ipcMain.handle('highlight', event => {
     authorize(event)
     return preferences.highlightNativeAtoms
@@ -519,6 +644,10 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('tool-calls', (event, taskID, group, offset) => {
     authorize(event)
     return daemon.toolCalls(taskID, group, offset)
+  })
+  ipcMain.handle('subagent-history', (event, taskID, activity) => {
+    authorize(event)
+    return daemon.subagentHistory(taskID, activity)
   })
   // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
   ipcMain.handle('open-link', (event, url) => {
@@ -596,9 +725,23 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.recordDiagnostic(diagnostic, actionID)
   })
-  ipcMain.handle('conversation', (event, operation) => {
+  ipcMain.handle('conversation', (event, operation, token) => {
     authorize(event)
-    return daemon.conversation(operation)
+    if (operation?.op !== 'slash.run' || typeof token !== 'string') return daemon.conversation(operation)
+    return daemon.conversation(operation, (id, question) => new Promise<boolean>(resolve => {
+      const finish = (answer: boolean) => {
+        clearTimeout(timer)
+        ipcMain.removeListener('slash-answer', receive)
+        resolve(answer)
+      }
+      const receive = (reply: Electron.IpcMainEvent, questionID: string, answer: boolean) => {
+        if (reply.sender === event.sender && id === questionID) finish(answer === true)
+      }
+      const timer = setTimeout(() => finish(false), 44_000)
+      ipcMain.on('slash-answer', receive)
+      if (event.sender.isDestroyed()) finish(false)
+      else event.sender.send('slash-confirm-' + token, id, question)
+    }))
   })
   const turns = new Map<Electron.WebContents, Map<string, () => void>>()
   ipcMain.handle('run-turn', (event, request, token) => {
@@ -661,9 +804,27 @@ if (primary) app.whenReady().then(() => {
   // and Debug menus. Linux has no menu bar: its title bar carries Debug, Plugins and Settings
   // (TitleBar.svelte), and these items keep their accelerators. Command-N is New Task, as natively,
   // so New Window has no shortcut.
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
+  // Rebuilt whenever the plugins list or Add Plugin mode changes (plugins-ipc.ts), as the native
+  // Plugins menu follows its registry.
+  const pluginHost = registerPluginIPC(daemon, authorize, {
+    rebuildMenu: () => buildMenu(),
+    boardWindow: () => {
+      const focused = BrowserWindow.getFocusedWindow()
+      return focused && boards.has(focused) ? focused : [...boards][0]
+    }
+  })
+  ipcMain.handle('open-plugins-menu', event => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window) Menu.buildFromTemplate(pluginHost.menu(openCatalog)).popup({ window })
+  })
+  function buildMenu() { Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
-      { role: 'about' as const }, { type: 'separator' as const },
+      { role: 'about' as const },
+      // CheckForUpdatesMenuItem: enabled once the build updates itself and nothing is underway.
+      { id: 'check-for-updates', label: 'Check for Updates…', toolTip: 'Check GitHub for a newer Playhouse release',
+        enabled: updates.state.release && !updates.state.working, click: () => void updates.perform('check') },
+      { type: 'separator' as const },
       { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: () => command('settings') },
       { type: 'separator' as const }, { role: 'services' as const }, { type: 'separator' as const },
       { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
@@ -682,15 +843,14 @@ if (primary) app.whenReady().then(() => {
       { id: 'select-all', label: 'Select All', accelerator: 'CmdOrCtrl+A',
         click: (_item, window) => { if (window instanceof BrowserWindow) window.webContents.send('select-all') } }
     ] },
-    { label: 'Plugins', submenu: [
-      { id: 'plugin-catalog', label: 'Plugin Catalog', click: openCatalog }
-    ] },
+    { label: 'Plugins', submenu: pluginHost.menu(openCatalog) },
     { label: 'Debug', submenu: [
       { id: 'highlight-native-atoms', label: 'Highlight Native Atoms', type: 'checkbox', checked: preferences.highlightNativeAtoms,
         click: item => setHighlight(item.checked) }
     ] },
     { role: 'windowMenu' }
-  ]))
+  ])) }
+  buildMenu()
   void daemon.watch(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('changed')
   })
@@ -741,12 +901,16 @@ if (primary) app.whenReady().then(() => {
   })
   // Token Stats, the raw input sheet and the cards' usage indicators (usage-ipc.ts).
   registerUsageHandlers(daemon, authorize)
+  // The Skills, Rules & MCP page's catalog commands (skills.ts).
+  registerSkillsHandlers(daemon.skills, authorize)
   // Monitor changes have their own feed (MonitorChanges), so a run or notification rereads only
   // the Monitors list, and the list is never polled.
   void daemon.watchMonitors(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('monitors-changed')
   })
+  quitWhenTheInstallerAsks()
   openWindow()
+  app.on('will-quit', () => { updates.stop(); linuxPackage?.stop() })
   // The Dock icon reopens the board when no window is open, as the native app's does.
   app.on('activate', () => { if (!boards.size) openWindow() })
   // Opening the app again shows the board it already has: restored, in front and focused.
@@ -764,14 +928,26 @@ if (primary) app.whenReady().then(() => {
   const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
   void appEvent('app.launched')
   let focused = false
-  app.on('browser-window-focus', () => {
+  let focusedWindow: BrowserWindow | undefined
+  let leaving: NodeJS.Timeout | undefined
+  app.on('browser-window-focus', (_event, window) => {
+    focusedWindow = window
+    // Moving between the app's own windows isn't coming back to the app.
+    clearTimeout(leaving)
+    leaving = undefined
     if (focused) return
     focused = true
     void appEvent('app.focus')
+    // The windows' mounted plugin surfaces hear it too (PluginSurfaceView), as `.phOnAppActivation` raises it.
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('app-focus')
   })
-  app.on('browser-window-blur', () => {
-    // Moving between the app's own windows isn't coming back to the app.
-    setTimeout(() => { focused = BrowserWindow.getFocusedWindow() !== null }, 0)
+  app.on('browser-window-blur', (_event, window) => {
+    // Another window of the app already has the focus.
+    if (window !== focusedWindow) return
+    // No other window of the app took the focus. getFocusedWindow can still name the window losing
+    // it here, so only the events decide; otherwise the app would never seem to have left.
+    clearTimeout(leaving)
+    leaving = setTimeout(() => { leaving = undefined; focused = false }, 100)
   })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

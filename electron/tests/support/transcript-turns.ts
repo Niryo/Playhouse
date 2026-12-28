@@ -1,15 +1,14 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
-import { conversationTurnLock, isLockHeld } from './locks'
 import { expect, type Playhouse } from './playhouse'
 
 /**
  * The native helpers the turn-runtime cases share (PlayhouseUITestSupport02/03): task records,
  * the shared Codex servers and Claude runs a data folder records (agentManifests, agentIsAlive),
- * the fixtures' JSON-lines logs, killing the profile's daemon (killDaemon), a CLI call's whole
- * response with extra environment, and whether the open window still follows a running turn.
+ * the fixtures' JSON-lines logs, killing the profile's daemon (killDaemon), and a CLI call's whole
+ * response with extra environment.
  */
 
 /** taskRecord(id:): the task as a fresh CLI/XPC read returns it. */
@@ -137,15 +136,6 @@ export async function killDaemon(playhouse: Playhouse, pid = daemonPID(playhouse
   await expect.poll(() => pidIsRunning(pid), { timeout: 10_000, message: 'The killed daemon should exit.' }).toBe(false)
 }
 
-/**
- * Whether the open window follows a running turn: the latest turn's Working for, or the Thinking
- * row that stands in for an empty one. The native cases read the composer's Stop button
- * (pause-response-button), which Electron 09 ports; this is the transcript's own running state.
- */
-export async function windowShowsResponding(page: Page): Promise<boolean> {
-  return (await page.getByTestId('codex-working-duration').count()) > 0 || (await page.getByTestId('codex-activity-thinking').count()) > 0
-}
-
 /** transcriptMessages(text): how many answers in the window read exactly `text`. */
 export async function answerCount(page: Page, text: string): Promise<number> {
   return page.locator('[data-testid^="assistant-message-"]').and(page.getByRole('group', { name: text, exact: true })).count()
@@ -164,47 +154,6 @@ export function pendingQuestion(playhouse: Playhouse, taskID: string, environmen
     return playhouse.cliWith(environment, 'conversation', 'history', taskID).pendingUserInputRequest ?? undefined
   } catch {
     return undefined
-  }
-}
-
-/**
- * completeCurrentTaskWithFixtureAnswers for the Codex fixture `executable`: sends the prompt with
- * the fixture's answers (Blue, fixture-secret), optionally reports the completed outcome while the
- * fixture holds the turn, releases it, and waits for the answer and the expected status. The
- * native case sends from the composer and answers in the question form, which Electron 09 ports;
- * `conversation send --answer` answers the same questions through the CLI.
- */
-export async function completeWithFixtureAnswers(playhouse: Playhouse, page: Page, taskID: string, executable: string,
-  { prompt = 'Complete this task.', reportCompletedOutcome = true }: { prompt?: string; reportCompletedOutcome?: boolean } = {}) {
-  const hold = `${executable}.outcome-hold`, active = `${executable}.outcome-active`, release = `${executable}.outcome-release`
-  rmSync(active, { force: true })
-  rmSync(release, { force: true })
-  writeFileSync(hold, '120')
-  const answer = 'Answers received: Blue / fixture-secret.'
-  const answersBefore = historyTexts(playhouse, taskID).filter(text => text === answer).length
-  try {
-    const turn = playhouse.startCLI({ PLAYHOUSE_E2E_CODEX_EXECUTABLE: executable }, 'conversation', 'send', taskID, '--message', prompt,
-      '--answer', 'color=Blue', '--answer', 'token=fixture-secret')
-    await expect.poll(() => existsSync(active), { timeout: 30_000, message: 'The fixture should hold after receiving answers so the task outcome can be reported.' }).toBe(true)
-    if (reportCompletedOutcome) {
-      await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 10_000, message: 'The task should be In Progress before reporting the fixture outcome.' }).toBe('In Progress')
-      expect(playhouse.cli('task', 'outcome', taskID, 'completed').outcome).toBe('completed')
-    }
-    writeFileSync(release, 'Release the answered fixture turn.\n')
-    expect((await turn.finish(60_000)).response.ok, 'The answered fixture turn should succeed.').toBe(true)
-    await expect.poll(() => historyTexts(playhouse, taskID).filter(text => text === answer).length, { timeout: 10_000 }).toBeGreaterThan(answersBefore)
-    await expect(page.getByRole('group', { name: answer, exact: true }).first(), 'The open conversation shows the answered turn.').toBeAttached({ timeout: 10_000 })
-    const expected = reportCompletedOutcome ? 'Review' : 'Waiting Response'
-    await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 10_000, message: `The completed turn should settle in ${expected}.` }).toBe(expected)
-    if (expected === 'Review') {
-      await expect.poll(() => isLockHeld(conversationTurnLock(playhouse.dataDirectory, taskID)), {
-        timeout: 10_000, message: 'The completed turn should release its conversation-turn reservation.'
-      }).toBe(false)
-    }
-  } finally {
-    writeFileSync(release, 'Release the answered fixture turn.\n')
-    await expect.poll(() => existsSync(active), { timeout: 10_000 }).toBe(false).catch(() => {})
-    for (const file of [hold, active, release]) rmSync(file, { force: true })
   }
 }
 

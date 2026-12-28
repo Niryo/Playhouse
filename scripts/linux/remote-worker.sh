@@ -96,7 +96,7 @@ case "$action" in
       seat+=(-e PLAYHOUSE_CONTAINER_SEAT=1)
     fi
     ;;
-  core|bridge|electron|ui|screens|atoms|perf) mode="$action" ;;
+  installed|electron-installed|update|electron-update|core|bridge|electron|ui|screens|atoms|perf) mode="$action" ;;
   *) exit 2 ;;
 esac
 cleanup
@@ -135,7 +135,7 @@ fi
 # delta basis per account across runs, outside the disposable run directory.
 mkdir -p -m 700 state/upload
 printf '%s/state/upload\n' "${root##*/}"
-if [[ "$mode" == electron ]]; then
+if [[ "$mode" == electron || "$mode" == electron-* ]]; then
   # The Electron dependency bundles kept from earlier runs, by content digest, so the host
   # uploads one only when it changed (scripts/linux/electron-bundle.sh).
   mkdir -p state/electron
@@ -152,7 +152,7 @@ read -r -t 1800 expected || {
   exit "$status"
 }
 [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
-if [[ "$mode" == electron ]]; then
+if [[ "$mode" == electron || "$mode" == electron-* ]]; then
   read -r -t 60 deps_digest app_digest || { echo 'Missing the Electron bundle digests.' >&2; exit 1; }
   [[ "$deps_digest" =~ ^[0-9a-f]{64}$ && "$app_digest" =~ ^[0-9a-f]{64}$ ]]
 fi
@@ -175,7 +175,7 @@ flock -w 150 state/upload/upload.lock cp state/upload/source.tar.gz "$snapshot"
 snapshot_hash="$(sha256sum "$snapshot" | cut -d' ' -f1)"
 [[ "$snapshot_hash" == "$expected" ]] || { echo 'Snapshot checksum mismatch' >&2; exit 1; }
 electron_mounts=()
-if [[ "$mode" == electron ]]; then
+if [[ "$mode" == electron || "$mode" == electron-* ]]; then
   deps_directory="$root/state/electron/$deps_digest"
   if [[ ! -e "$deps_directory/.complete" ]]; then
     echo "Unpacking the uploaded Electron dependencies." >&2
@@ -266,7 +266,15 @@ if [[ "$action" == home-* ]]; then
   kill -0 "$IDLE_GUARD_PID"
   [[ "$(loginctl show-seat seat0 -p ActiveSession --value)" == "$session" ]]
 fi
-"${podman[@]}" run "${seat[@]}" --rm --memory=5g --memory-swap=5g --pull=never --init --timeout "$limit" --name "$container" \
+# A full PlayhouseCore compile peaks at about 6.1 GB, so 5 GB gets it killed; the
+# runner has 7.5 GB, which leaves room only while its desktop session stays light.
+if [[ "$mode" == *installed ]]; then
+  selected=("$@")
+  set --
+  mkdir run/fixtures
+  seat+=(-v "$root/run/fixtures:/fixtures")
+fi
+"${podman[@]}" run "${seat[@]}" --rm --memory=7g --memory-swap=7g --pull=never --init --timeout "$limit" --name "$container" \
   -v "$root/slot/src:/src:ro" -v "$root/slot/build:/build" "${electron_mounts[@]}" \
   -v "$root/run/artifacts:$destination" \
   -e "PLAYHOUSE_PERF_REVISION=$revision" -e "PLAYHOUSE_PERF_SNAPSHOT=$snapshot_hash" \
@@ -288,7 +296,24 @@ fi
       esac
     }
     export -f swift
+    case "$2" in installed|electron-installed|update|electron-update) exec bash /src/scripts/linux/remote-package.sh "$@" ;; esac
     exec bash /src/scripts/linux/test-in-container.sh "$@"
   ' runner /build "$mode" "$@" >&2 || result=$?
+if [[ "$mode" == *installed && "$result" == 0 ]]; then
+  registry="$(cat run/artifacts/registry)"
+  [[ -n "$registry" ]]
+  mapfile -t cases <<< "$registry"
+  if (( ${#selected[@]} )); then cases=("${selected[@]}"); fi
+  index=0
+  for id in "${cases[@]}"; do
+    [[ "$id" =~ ^test_[a-zA-Z0-9_]+$ ]]
+    echo "Linux installed $((++index))/${#cases[@]}: $id" >&2
+    mkdir "run/artifacts/$id"
+    "${podman[@]}" run --rm --memory=7g --pull=never --init --timeout 600 --name "$container" \
+      -v "$root/slot/src:/src:ro" -v "$root/run/fixtures:/fixtures:ro" \
+      -v "$root/run/artifacts/$id:/ui-results" \
+      "${electron_mounts[@]}" "$image" bash /src/scripts/linux/remote-package.sh /build "$mode" "$id" >&2 || { result=$?; break; }
+  done
+fi
 "${podman[@]}" unshare tar -C run/artifacts -cf - .
 exit "$result"

@@ -4,18 +4,16 @@ import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { openTask, scrollView } from './support/transcript'
 import { frame, scrollTranscriptUntilExists } from './support/transcript-history'
-import { transcriptContains, transcriptMessage, waitForStableFrame } from './support/transcript-live'
-import { noTurnIsRunning } from './support/transcript-tools'
+import { transcriptContains, transcriptMessage, waitForStableFrame, noTurnIsRunning } from './support/transcript-live'
 import { useDefaultParent } from './support/panels'
+import { sendFromComposer } from './support/turns'
 
 /**
  * The task agent's todos beside its conversation (TaskTodosOverlay).
  *
- * The native case sends its turns from the composer, which Electron 09 ports: here the CLI sends
- * the same messages (`conversation send`, `conversation steer` for the Command-Return steer), and
- * the open window follows them through the daemon's conversation watch. Every todo assertion is
- * the native one; the checkmark's centring is measured on the marker's box rather than sampled
- * from a bitmap.
+ * Turns are sent from the composer, and the held one is steered with Command-Return, as the native
+ * case does. The checkmark's centring is measured on the marker's box rather than sampled from a
+ * bitmap.
  */
 
 const CASE = 'test_task_todos_float_beside_the_conversation'
@@ -44,10 +42,11 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   await expect(page.getByTestId('message-composer'), 'The composer should accept a message.').toBeVisible({ timeout: 15_000 })
   await expect(card(), 'A task with no todos shows no todo list.').toHaveCount(0)
 
-  // CLI substitution for the composer's send (Electron 09).
+  // The window's Stop is gone too, so the next message starts a turn rather than steering this one.
+  const settled = () => noTurnIsRunning(playhouse, page)
   async function send(text: string) {
-    playhouse.cli('conversation', 'send', taskID, '--message', text)
-    await expect.poll(() => input(text) !== undefined && noTurnIsRunning(playhouse), {
+    await sendFromComposer(page, text)
+    await expect.poll(async () => input(text) !== undefined && await settled(), {
       timeout: 30_000, message: `The Claude turn "${text}" should run and finish.`
     }).toBe(true)
   }
@@ -104,14 +103,17 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   playhouse.cli('conversation', 'context-mode', taskID, 'set', 'optimized')
   const heldText = 'Hold for a steer during the todo check.'
   const queuedText = 'Check the current todo status.'
-  // CLI substitutions for the composer's send and its Command-Return steer (Electron 09).
-  const held = playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', heldText)
+  await sendFromComposer(page, heldText)
   await expect.poll(() => existsSync(executable + '.steer-ready'), { timeout: 30_000 }).toBe(true)
   playhouse.cli('conversation', 'queue', taskID, '--message', queuedText)
   playhouse.cli('task', 'todo', 'start', taskID, '3')
-  playhouse.cli('conversation', 'steer', taskID, '--message', 'Keep going.')
-  await expect.poll(() => input(queuedText) !== undefined && noTurnIsRunning(playhouse), { timeout: 45_000 }).toBe(true)
-  await held.finish(30_000)
+  const composer = page.getByTestId('message-composer')
+  await expect(composer, 'The held message has left the composer.').toHaveText('', { timeout: 5_000 })
+  await composer.click()
+  await page.keyboard.type('Keep going.')
+  await expect(composer).toHaveText('Keep going.', { timeout: 5_000 })
+  await page.keyboard.press(`${process.platform === 'darwin' ? 'Meta' : 'Control'}+Enter`)
+  await expect.poll(async () => input(queuedText) !== undefined && await settled(), { timeout: 45_000 }).toBe(true)
   const heldInput = input(heldText)!
   for (const line of ['#1 [completed] "Read the fixture"', '#2 [cancelled] "Rewrite the parser"', '#3 [pending] "Run the checks"']) {
     expect(heldInput.includes(line)).toBe(true)

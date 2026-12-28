@@ -14,6 +14,9 @@ import Observation
 package final class PluginRuntime {
     package enum Timers {
         case mainQueue
+        /// Timers fire on this serial queue, which must be the one the runtime is used on
+        /// (the daemon's live surfaces each run on a queue of their own).
+        case queue(DispatchQueue)
         case manual
     }
 
@@ -65,6 +68,9 @@ package final class PluginRuntime {
     @ObservationIgnored package private(set) var pendingHostCalls: [HostCall] = []
     /// Called for each host call as the plugin makes it; it stays pending until answered.
     @ObservationIgnored package var onHostCall: ((HostCall) -> Void)?
+    /// Called after each commit applies or an error is recorded, whatever caused it
+    /// (an event, a host call's answer, a timer), so a remote host can send the new tree.
+    @ObservationIgnored package var onChange: (() -> Void)?
 
     @ObservationIgnored private let engine: any ScriptEngine
     @ObservationIgnored private let timerMode: Timers
@@ -211,6 +217,7 @@ package final class PluginRuntime {
                 guard let self else { return }
                 do {
                     try tree.apply(try arguments.value(0))
+                    onChange?()
                 } catch {
                     record(error: "Invalid commit: \(error.localizedDescription)")
                 }
@@ -256,13 +263,14 @@ package final class PluginRuntime {
         switch timerMode {
         case .manual:
             manualTimers.append((id, manualClock + seconds))
-        case .mainQueue:
+        case .mainQueue, .queue:
             let item = DispatchWorkItem { [weak self] in
                 self?.pendingTimers[id] = nil
                 self?.fireTimer(id)
             }
             pendingTimers[id] = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
+            let queue: DispatchQueue = if case .queue(let queue) = timerMode { queue } else { .main }
+            queue.asyncAfter(deadline: .now() + seconds, execute: item)
         }
     }
 
@@ -272,6 +280,7 @@ package final class PluginRuntime {
 
     private func record(error: String) {
         errors.append(error)
+        onChange?()
     }
 
 }

@@ -88,3 +88,38 @@ export function accentMean(bitmap: Bitmap): number[] | undefined {
     }
   return count ? sum.map(channel => channel / count) : undefined
 }
+
+/**
+ * inkColor(of:): the mean colour, in 0…1, of an element's coloured pixels, or undefined when it draws
+ * none, as grey text on a neutral background.
+ */
+export function inkColor(bitmap: Bitmap): [number, number, number] | undefined {
+  const sum: [number, number, number] = [0, 0, 0]
+  let count = 0
+  for (let y = 0; y < bitmap.height; y++)
+    for (let x = 0; x < bitmap.width; x++) {
+      const value = pixel(bitmap, x, y)
+      const [most, least] = [Math.max(...value), Math.min(...value)]
+      if (most / 255 <= 0.25 || (most - least) / most <= 0.35) continue
+      value.forEach((channel, index) => { sum[index] += channel / 255 })
+      count++
+    }
+  return count < 8 ? undefined : [sum[0] / count, sum[1] / count, sum[2] / count]
+}
+
+/** colorDistance: the largest channel difference between two ink colours; a missing one is infinitely far. */
+export const colorDistance = (a?: number[], b?: number[]) => a && b ? Math.max(...a.map((channel, index) => Math.abs(channel - b[index]))) : Infinity
+
+/** How many pixels wide an element's text is drawn, from its first to its last column that differs from its corner. */
+export function inkWidth(bitmap: Bitmap): number {
+  const background = pixel(bitmap, 0, 0)
+  let first = Infinity, last = -1
+  for (let x = 0; x < bitmap.width; x++)
+    for (let y = 0; y < bitmap.height; y++) {
+      if (Math.max(...pixel(bitmap, x, y).map((channel, index) => Math.abs(channel - background[index]))) <= 48) continue
+      first = Math.min(first, x)
+      last = x
+      break
+    }
+  return last < 0 ? 0 : last - first + 1
+}

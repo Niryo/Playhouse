@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { acquireFocusLock } from './focusLock'
 
 /**
  * Moves the real macOS cursor into the menu bar, which no window covers. Playwright's pointer is
@@ -36,7 +37,7 @@ export const fixtureTaskPrompt = 'Fixture task description.'
 export const windowLabel = 'Playhouse UI Test Worktree'
 export const windowTitle = `Playhouse — ${windowLabel}`
 
-export type CLIFailure = { status: number | null; code?: string; message?: string }
+export type CLIFailure = { ok?: boolean; status: number | null; code?: string; message?: string }
 export type Task = { id: string; title: string; status: string; [key: string]: unknown }
 /** A CLI command left running; finish() waits for its exit and last JSON response. */
 export type RunningCLI = {
@@ -105,8 +106,11 @@ export class Playhouse {
 
   cliFailureWith(environment: NodeJS.ProcessEnv, ...args: string[]): CLIFailure {
     const { result, response } = this.run(args, environment)
-    expect(result.status, `CLI ${args.join(' ')} should fail`).not.toBe(0)
-    return { status: result.status, code: response.error?.code, message: response.error?.message }
+    // The CLI's exit status names the kind of failure (PlayhouseCLIUtilities.exitStatus).
+    const statuses: Record<string, number> = { invalid_argument: 2, unsupported_version: 2, unknown_command: 2, not_found: 3, service_unavailable: 69 }
+    expect(result.status, `CLI ${args.join(' ')} should fail with its error's exit status: ${result.stdout} ${result.stderr}`)
+      .toBe(statuses[response.error?.code ?? ''] ?? 1)
+    return { ok: response.ok, status: result.status, code: response.error?.code, message: response.error?.message }
   }
 
   /**
@@ -248,8 +252,10 @@ export class Playhouse {
   }
 
   /** Links a pull request to a task's worktree, as GitHub would have (scripts/seed-task-pr-link.swift). */
-  seedTaskPullRequest(taskID: string, number: number, url: string) {
-    const result = spawnSync(seeder('seed-task-pr-link'), [this.dataDirectory, taskID, String(number), url], { encoding: 'utf8' })
+  seedTaskPullRequest(taskID: string, number: number, url: string, repositoryIndex?: number) {
+    // The repository index picks another of the task's worktrees (seedTaskPullRequest's repositoryIndex).
+    const args = [this.dataDirectory, taskID, String(number), url, ...(repositoryIndex === undefined ? [] : [String(repositoryIndex)])]
+    const result = spawnSync(seeder('seed-task-pr-link'), args, { encoding: 'utf8' })
     expect(result.status, `The task's pull request should be seeded: ${result.stdout}${result.stderr}`).toBe(0)
     expect(result.stdout + result.stderr).toContain(`Seeded linked PR #${number}`)
   }
@@ -303,10 +309,18 @@ export class Playhouse {
     return directory
   }
 
-  async launch(): Promise<ElectronApplication> {
+  /**
+   * A case launched without a folder starts on a usable board, as the native cases do by setting
+   * one at launch and clearing it (clearsParentAfterLaunch): the Suggestions from prompt can't be dismissed and would cover it.
+   * The prompt's own case passes `asksForFolder`.
+   */
+  async launch(options: { asksForFolder?: boolean } = {}): Promise<ElectronApplication> {
     parkSystemCursor()
     const app = await _electron.launch({
-      args: ['.'], cwd: electronRoot, env: { ...this.env, PLAYHOUSE_ELECTRON_PROFILE: this.root } as Record<string, string>
+      args: ['.'], cwd: electronRoot, env: {
+        ...this.env, PLAYHOUSE_ELECTRON_PROFILE: this.root,
+        ...(options.asksForFolder ? {} : { PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT: '1' })
+      } as Record<string, string>
     })
     this.daemonUsed = true
     this.apps.push(app)
@@ -386,8 +400,14 @@ export async function openProfile(): Promise<Playhouse> {
     request.worktreeDirectory!)
 }
 
-export const test = base.extend<{ playhouse: Playhouse }>({
-  playhouse: async ({}, use) => {
+export const test = base.extend<{ playhouse: Playhouse; focusLock: void }>({
+  // A case annotated app-focus runs alone (support/focusLock.ts); waiting for the others has its own timeout.
+  focusLock: [async ({}, use, testInfo) => {
+    const release = await acquireFocusLock(testInfo.annotations.some(annotation => annotation.type === 'app-focus'))
+    try { await use() } finally { release() }
+  }, { timeout: 1_200_000 }],
+  playhouse: async ({ focusLock }, use) => {
+    void focusLock
     const playhouse = await openProfile()
     try {
       await use(playhouse)

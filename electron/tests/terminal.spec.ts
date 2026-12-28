@@ -5,6 +5,7 @@ import { attachElementScreenshot, attachScreenshot, card } from './support/board
 import { git } from './support/git'
 import { decodePNG } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The task terminal (PlayhouseUITests+Cases24): the sidebar's command row and its terminal
@@ -44,6 +45,7 @@ async function openTask(page: Page, title: string) {
   }
   await card(page, title).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 /** The shell's output as the lines it wrote (the view's accessibility value natively). */
@@ -85,7 +87,7 @@ async function shellColumns(page: Page, terminal: Locator, tag: string): Promise
 
 const OPENS = 'test_task_terminal_opens_shell_in_task_worktree'
 // case-contract: test_task_terminal_opens_shell_in_task_worktree | Each task's sidebar ends in a command row whose buttons sit at its right edge; it holds a terminal button. Above the row, the Changes section fills the column, so its empty notice sits centred between the section's header and the row. The terminal only ever opens in the task's created repository worktree, never in its source repository or a context folder, and never creates a worktree itself: while the task's worktree is still pending, or the task has no repository, the button is disabled and the CLI reports terminal_unavailable without creating the worktree, and the button enables in the open conversation once the worktree is created. The CLI reports how the terminal starts: the account's executable login shell with -l in that worktree, with TERM=xterm-256color and PLAYHOUSE_TASK_ID set, and the same answer on a fresh CLI/XPC connection; running that shell in that folder prints the worktree path and the task ID. Clicking the button slides a terminal panel in from the window's right edge, floating over the conversation's right side without moving or resizing the conversation, whose shell runs in the task's worktree with the task ID in its environment and which uses macOS Terminal's Clear Dark ANSI palette (such as its blue, distinct from the emulator's own default) on a solid black background, switching to the Clear Light profile's white background and blue when the app's appearance turns light and back when it returns to dark; hiding the panel keeps the same shell, so reopening it reaches the same process. Hovering the panel's left border shows the left-right resize cursor, and dragging it resizes the panel against the right edge, between a 320-point minimum and leaving 260 points of conversation uncovered, without resizing the conversation, and reopening the panel keeps the dragged width. Typing exit shows that the shell exited, and Restart starts a new shell, with a different process, in the same worktree. A task whose worktree no longer exists reports terminal_unavailable from the CLI, and the panel shows that error with a Try Again action that opens the shell once the worktree is back; an unknown task ID and the standalone chat's ID are not_found, and the standalone chat offers no terminal button.
-test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) => {
+test('test_task_terminal_opens_shell_in_task_worktree', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const source = repository(playhouse, 'terminal-repository')
   const second = repository(playhouse, 'terminal-second-repository')
 
@@ -160,6 +162,12 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   const before = await box(conversation)
   expect(before.x + before.width, 'Before the panel opens, the conversation reaches into the space the panel will take.')
     .toBeGreaterThan(windowWidth - 470)
+  // An empty conversation still fills the window: its area starts under the header and the composer ends at the bottom.
+  const windowHeight = await page.evaluate(() => innerHeight)
+  const composerBox = await box(el('chat-composer'))
+  expect(before.y, 'The conversation starts under the header.').toBeLessThanOrEqual(110)
+  expect(before.y + before.height, 'The conversation reaches down to its composer.').toBeGreaterThan(composerBox.y - 60)
+  expect(composerBox.y + composerBox.height, 'The composer sits at the bottom of the window.').toBeGreaterThan(windowHeight - 60)
   await toggle.click()
   const panel = el('task-terminal-panel')
   await expect(panel).toBeVisible({ timeout: 5_000 })
@@ -198,8 +206,8 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   await attachElementScreenshot(panel, OPENS, 'The terminal panel in Clear Dark')
 
   playhouse.cli('settings', 'set-appearance', 'light')
-  // The window re-reads the saved appearance when it becomes visible, as the other ported cases prompt it.
-  const theme = () => page.evaluate(() => { window.dispatchEvent(new Event('visibilitychange')); return document.documentElement.dataset.theme })
+  // The open window follows the change by itself: the daemon tells it a setting changed.
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme)
   await expect.poll(theme, { timeout: 10_000, message: 'The window turns light.' }).toBe('light')
   await expect.poll(() => contains(terminal, [0x56, 0x85, 0xA8]), { timeout: 10_000, message: "Light appearance draws ANSI blue in Clear Light's blue." })
     .toBe(true).finally(() => attachElementScreenshot(panel, OPENS, 'The terminal panel in Clear Light'))
@@ -329,6 +337,7 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   await expect.poll(() => running([restartedPID, retriedPID]), { timeout: 10_000, message: 'Leaving the conversation ends its shells.' }).toEqual([])
   await el('chat-sidebar-button').click()
   await expect(el('chat-sidebar')).toBeVisible({ timeout: 10_000 })
+  await expect(el('message-composer'), 'The standalone chat opens with its composer.').toBeVisible({ timeout: 10_000 })
   await expect(toggle, 'The standalone chat has no task sidebar, so no terminal button.').toHaveCount(0)
   const chatID = playhouse.cli('chat', 'open').id as string
   expect(playhouse.cliFailure('task', 'terminal', chatID), "The standalone chat's ID is not a task with a terminal.").toMatchObject({ code: 'not_found' })

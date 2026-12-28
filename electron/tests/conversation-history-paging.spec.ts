@@ -155,7 +155,7 @@ test('test_conversation_history_pages_claude_transcript_from_store', async ({ pl
   await expect(page.getByTestId('send-message-button'), 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
   await page.getByTestId('send-message-button').click()
   const historyMessageCount = () => playhouse.cli('conversation', 'history', taskID).messages.length
-  await expect.poll(historyMessageCount, { timeout: 60_000, message: 'The new turn and its status nudges should finish.' }).toBeGreaterThan(total)
+  await expect.poll(historyMessageCount, { timeout: 60_000, message: 'The new turn and its status nudges should finish.' }).toBe(total + 3)
   await expect.poll(() => playhouse.cli('conversation', 'runtime').turns?.length ?? 0, { timeout: 60_000 }).toBe(0)
   const grownTotal = historyMessageCount()
   await expect.poll(() => scrollValue(page), { timeout: 30_000, message: 'The completed turn joins the transcript without dropping the earlier pages.' })

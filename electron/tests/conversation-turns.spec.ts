@@ -3,8 +3,7 @@ import type { Page } from '@playwright/test'
 import { attachScreenshot, expectTaskIn } from './support/board'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { openTask, returnToBoard, revealWholeTranscript } from './support/transcript'
-import { fixtureHistory, fixtureTurnCount, replyContaining, transcriptMessage } from './support/transcript-live'
-import { noTurnIsRunning } from './support/transcript-history'
+import { fixtureHistory, fixtureTurnCount, replyContaining, transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 import { disclosure, expandActivityDetails, exists, waitForFile } from './support/transcript-tools'
 import { diagnosticsText, historyMessages, taskRecord, taskStatus, userMessageContaining } from './support/transcript-turns'
 
@@ -55,7 +54,7 @@ test('test_conversation_runs_concurrent_claude_sends_in_parallel', async ({ play
     // An earlier turn with a tool call stays inline above the held turn; it is not this turn's activity.
     const earlierPrompt = 'Summarize the release notes.'
     await sendFromComposer(page, earlierPrompt)
-    await expect.poll(() => fixtureTurnCount(executable, earlierPrompt) > 0 && noTurnIsRunning(playhouse), {
+    await expect.poll(async () => fixtureTurnCount(executable, earlierPrompt) > 0 && await noTurnIsRunning(playhouse, page), {
       timeout: 30_000, message: 'The earlier tool-using turn should finish before the held turn starts.'
     }).toBe(true)
     const earlierActivityIDs = new Set<string>((playhouse.cli('conversation', 'history', firstID).activities ?? []).map((activity: any) => activity.id))
@@ -213,6 +212,7 @@ test('test_conversation_isolates_failing_claude_turn_from_parallel_send', async 
 test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
   test.setTimeout(180_000)
   const executable = playhouse.codexFixture('concurrent-serial-success-wait')
+  expect(exists(executable), 'The shared app-server fixture is installed.').toBe(true)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
   let app = await playhouse.launch()
   let page = await app.firstWindow()
@@ -220,6 +220,7 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
 
   const task = playhouse.cli('task', 'create', '--title', 'Concurrent conversation sends', '--prompt', fixtureTaskPrompt, '--repo', playhouse.repository('primary'))
   const taskID: string = task.id
+  expect(taskID, 'The CLI returns the created task.').toBeTruthy()
   expect(task.status).toBe('Backlog')
   const firstPrompt = 'First serialized message.'
   const secondPrompt = 'Second serialized message.'
@@ -249,10 +250,16 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
       timeout: 15_000, message: 'The UI send should finish after the fixture is released.'
     }).toBe(true)
     await waitForFile(secondStarted, 15_000, 'The CLI send should start after the UI turn releases its reservation.')
-    expect((await secondTurn.finish(60_000)).response.ok).toBe(true)
+    const second = await secondTurn.finish(60_000)
+    expect(second.status).toBe(0)
+    expect(second.response.ok).toBe(true)
+    await expect(page.getByTestId('send-message-button'), 'Send returns in the window once both turns have ended.').toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('pause-response-button')).toHaveCount(0)
 
     expect(exists(secondStarted), 'The second app-server turn should begin after the first releases its reservation.').toBe(true)
     const saved = fixtureHistory(executable)
+    expect(saved, 'The fixture saved its thread history.').toBeTruthy()
+    expect(Array.isArray(saved.messages), 'The saved history has its messages.').toBe(true)
     // Playhouse's private outcome reminders are separate turns, not user messages.
     const persistedPrompts = (saved.messages ?? []).map((message: any) => message.userMessage).filter((text: unknown): text is string => typeof text === 'string')
       .filter((text: string) => !text.startsWith('Playhouse internal outcome nudge:'))
@@ -260,6 +267,7 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
     const threadID: string = saved.threadID
     expect(threadID).toBeTruthy()
     const protocolEvents: any[] = saved.events ?? []
+    expect(protocolEvents.length, 'The saved history has its protocol events.').toBeGreaterThan(0)
     const threadMethods = protocolEvents.map(event => event.method).filter((method: unknown): method is string => typeof method === 'string' && method.startsWith('thread/'))
     expect(threadMethods.filter(method => method === 'thread/start').length).toBe(1)
     expect(threadMethods.filter(method => method === 'thread/resume').length).toBeGreaterThanOrEqual(1)
@@ -272,6 +280,7 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
     expect(protocolEvents.filter(event => event.method === 'turn/start').map(event => event.turnID).filter(Boolean))
       .toEqual(persistedTurns.map(turn => turn.turnID).filter(Boolean))
     const completed = taskRecord(playhouse, taskID)
+    expect(completed, 'The task record is readable after both sends.').toBeTruthy()
     expect(completed.codexThreadID).toBe(threadID)
     expect(completed.status).toBe('Waiting Response')
 

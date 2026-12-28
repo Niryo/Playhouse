@@ -20,6 +20,7 @@ import type { GeneralSettings, SettingsOperation, SystemPrompt } from '../api'
 import { generalSettings, settingsRequest, systemPrompts } from './settings'
 import { tokenCounter, usageOperations } from './usage'
 import { agentsOperations } from './agents'
+import { pluginOperations } from './plugins'
 
 import type { profile } from '../../profile.mjs'
 import { panels } from './panels'
@@ -390,7 +391,8 @@ export function conversationRequest(operation: ConversationOperation): [string, 
       return ['slash.run', {
         taskID, command: name, draft: messageText(value.draft, 'draft'),
         ...(value.item === undefined ? {} : { item: itemID(value.item, 'item') }),
-        ...(value.button === undefined ? {} : { button: itemID(value.button, 'button') })
+        ...(value.button === undefined ? {} : { button: itemID(value.button, 'button') }),
+        interactive: true
       }, 60_000]
     }
     default: throw Error('Invalid operation')
@@ -417,7 +419,13 @@ export function turnRequest(request: TurnRequest): [string, Record<string, unkno
       return ['conversation.send', {
         taskID, message: messageText(value.message), images: imageList(value.images), mode: value.mode, reportTurnStarting: true,
         ...(value.model === undefined ? {} : { model: modelID(value.model) }),
-        ...(submission ? { composerSubmission: submission } : {}), ...page
+        ...(submission ? { composerSubmission: submission } : {}), ...page,
+        // The standalone chat's Recalling chips and New page (ConversationManager.send's page bookkeeping).
+        ...(value.contextPages === undefined ? {} : (() => {
+          if (!Array.isArray(value.contextPages) || value.contextPages.length > 50) throw Error('Invalid pages')
+          return { contextPages: value.contextPages.map((id: unknown) => itemID(id, 'page')) }
+        })()),
+        ...(value.newPage === true ? { newPage: true } : {})
       }]
     }
     case 'answer-user-input': {
@@ -558,13 +566,22 @@ export function slashMenu(value: unknown): SlashMenu {
   const list = record.list && typeof record.list === 'object' ? record.list : undefined
   return {
     commands: (Array.isArray(record.commands) ? record.commands : []).map(slashEntry).filter((entry): entry is SlashEntry => entry !== undefined),
-    command: slashEntry(record.command), filter: string(record.filter) ?? '',
+    // The listed command comes by name (SlashCommandMenu.command); an entry is accepted too.
+    command: typeof record.command === 'string' && record.command
+      ? { name: record.command, title: record.command, detail: '', list: true, enabled: true }
+      : slashEntry(record.command),
+    filter: string(record.filter) ?? '',
     list: list ? {
-      title: string(list.title) ?? '', empty: string(list.empty), pending: string(list.pending),
+      title: string(list.title) ?? '', empty: string(list.empty), noMatch: string(list.noMatch), pending: string(list.pending),
       items: (Array.isArray(list.items) ? list.items : []).filter((item: any) => typeof item?.id === 'string')
         .map((item: any) => ({
           id: item.id, title: string(item.title) ?? item.id, detail: string(item.detail) ?? string(item.subtitle), disabled: item.disabled === true,
-          icon: string(item.icon), help: string(item.help)
+          icon: string(item.icon), help: string(item.help),
+          buttons: (Array.isArray(item.buttons) ? item.buttons : []).filter((button: any) => typeof button?.id === 'string' && typeof button?.label === 'string')
+            .map((button: any) => ({
+              id: button.id, label: button.label, help: string(button.help), icon: string(button.icon), text: string(button.text), style: string(button.style),
+              disabled: button.disabled === true, destructive: button.destructive === true
+            }))
         }))
     } : undefined
   }
@@ -828,6 +845,8 @@ export function executableVersion(provider: string, fixture: Record<string, stri
   }
 }
 
+/** The update commands the window sends (UpdateController). */
+const updateCommands = ['update.status', 'update.check', 'update.download', 'update.cancel', 'update.install', 'update.launched', 'update.dismiss-notice']
 const statuses = ['Review', 'Done']
 /** The most Done tasks the archive reads at once. */
 export const archivePage = 40
@@ -839,6 +858,14 @@ const operationTimeout = 120_000
 
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
+  /** The standalone chat, once a window opened it: task() reads its record with chat.open. */
+  let chatID: string | undefined
+  /**
+   * The launcher's first `status`, which replaces a daemon an older binary left running before
+   * anything reaches it (BridgeDaemonLauncher greets each socket once); unlike `startup`, a
+   * reconnect never resets it.
+   */
+  let launch: Promise<unknown> | undefined
   // DaemonClient.warmModelCatalogs: each provider's model list is refreshed once the daemon first
   // runs, so a composer opened afterwards names its model from the cache.
   /**
@@ -851,10 +878,14 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     while (!stopped() && Date.now() < deadline) {
       await delay(300)
       try { await startup } catch { continue }
+      let refused = false
       const watch = stream('conversation.events.subscribe', { taskID, awaitHeldTurn: true }, (type, payload) => {
         if (type !== 'watching' && type !== 'awaiting_turn') event(conversationEvent(type, payload))
-      })
+      }, error => { refused = error.code === 'invalid_argument' })
       const result = await watch.done as { watched?: unknown } | null
+      // The daemon won't watch this conversation (the standalone chat, which is followed through its
+      // history), so there is nothing to wait for. Any other error may pass while it restarts.
+      if (refused) return false
       // No answer means the daemon is still restarting.
       if (result !== null) return result?.watched === true
     }
@@ -893,6 +924,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (variables[name]) fixture[argument] = variables[name]!
     }
     if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) fixture.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
+    // BridgeContract.updateOverrideArguments: a test's local release feed, listing, key and install
+    // location, which only a test build's daemon honors.
+    if (process.env.PLAYHOUSE_TEST_BUILD === '1') for (const [name, argument] of [['PLAYHOUSE_E2E_UPDATE_FEED_URL', '__updateFeedURL'], ['PLAYHOUSE_E2E_UPDATE_API_URL', '__updateReleaseAPIURL'],
+      ['PLAYHOUSE_E2E_UPDATE_PUBLIC_KEY', '__updatePublicKey'], ['PLAYHOUSE_E2E_UPDATE_TARGET_APP', '__updateTargetApp']]) {
+      if (variables[name]) fixture[argument] = variables[name]!
+    }
     // A test's installer fixture, which the daemon runs instead of the network installer only in a test bundle.
     if (variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER) fixture.__providerInstaller = variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER
   }
@@ -909,7 +946,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     ...(process.platform === 'linux' ? ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR'] : [])]
   const environment = Object.fromEntries(Object.entries(variables).filter((entry): entry is [string, string] =>
     typeof entry[1] === 'string' && (sessionNames.includes(entry[0]) || ('defaultsSuite' in fields && entry[0].startsWith('PLAYHOUSE_E2E_')))))
-  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string): Promise<unknown> {
+  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = randomUUID()
       // The window is a GUI runtime, as DaemonClient's requests say: the daemon then follows the
@@ -940,6 +977,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
             buffer = buffer.subarray(size + 4)
             if (value.version !== 1) throw Error('Unsupported bridge version')
             if (kind === 'event' && value.requestID === id && typeof value.type === 'string') {
+              if (ask && value.type === 'slash_confirm' && typeof value.payload?.questionID === 'string') {
+                const { questionID, question } = value.payload
+                void ask(questionID, question).then(answer => request('plugin.surface.confirm', undefined, { questionID, answer }))
+                  .catch(error => client.destroy(error))
+              }
               changed?.()
               continue
             }
@@ -967,6 +1009,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     failed?: (error: BridgeError) => void, actionID?: string) {
     let client: ReturnType<typeof createConnection> | undefined
     let stopped = false
+    let connected = false
     const done = new Promise<unknown>(resolve => {
       const id = randomUUID()
       const payload = Buffer.from(JSON.stringify({ version: 1, id, command, ...(actionID ? { actionID } : {}), arguments: { ...args, ...fixture }, environment, ...fields }))
@@ -976,7 +1019,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       let buffer = Buffer.alloc(0)
       client.on('error', () => resolve(null))
       client.on('close', () => resolve(null))
-      client.on('connect', () => client!.write(Buffer.concat([header, payload])))
+      client.on('connect', () => { connected = true; client!.write(Buffer.concat([header, payload])) })
       client.on('data', chunk => {
         try {
           buffer = Buffer.concat([buffer, chunk])
@@ -1003,7 +1046,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
       })
     })
-    return { done, stop: () => { stopped = true; client?.destroy() } }
+    /** `connected()`: the request reached the daemon (a refused connection never did). */
+    return { done, stop: () => { stopped = true; client?.destroy() }, connected: () => connected }
   }
 
   async function list(args: Record<string, unknown>): Promise<Task[]> {
@@ -1026,6 +1070,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
   const usage = usageOperations(request, stream, async () => { await startup }, sessionHomes, outcome)
   // The board sidebar's Agents info section: plan usage and accounts (agents.ts).
   const agents = agentsOperations(request, stream, async () => { await startup }, outcome)
+  // Installed plugins: the registry, the Plugins menu's commands and the live surfaces (plugins.ts).
+  const plugins = pluginOperations(request, stream, async () => { await startup }, outcome)
 
   return {
     /** The conversation panels' operations (artifacts, comments, side chats, chat pages and bubbles). */
@@ -1043,6 +1089,22 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     }),
     ...usage,
     ...agents,
+    ...plugins,
+    /** The Skills, Rules & MCP page's commands, which skills.ts checks before they get here. */
+    skills: {
+      call: async (command: string, args: Record<string, unknown>, timeout = 30_000) => {
+        await startup
+        return request(command, undefined, args, timeout)
+      },
+      stream: async (command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void) => {
+        await startup
+        let error: BridgeError | undefined
+        const result = await stream(command, args, event, failure => { error = failure }).done
+        if (error) throw error
+        if (result === null) throw Error('The daemon stopped answering.')
+        return result
+      }
+    },
     /** The board's columns: every task but the Done ones, which the archive pages. */
     tasks: () => list({ active: true }),
     async doneTasks(offset: number, limit: number): Promise<Task[]> {
@@ -1075,7 +1137,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         return task(await request('task.move', undefined, {
           taskID, status,
           allowUnmergedPullRequests: options.allowUnmergedPullRequests === true,
-          allowDiscardingUncommittedChanges: options.allowDiscardingUncommittedChanges === true
+          allowDiscardingUncommittedChanges: options.allowDiscardingUncommittedChanges === true,
+          skipMergeVerification: options.skipMergeVerification === true
         }, operationTimeout))
       })
     },
@@ -1161,6 +1224,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       requireID(taskID)
       await startup
       try {
+        // task.get reads board tasks only; the standalone chat's record comes from chat.open.
+        if (taskID.toLowerCase() === chatID?.toLowerCase()) {
+          const chat = task(await request('chat.open'))
+          return chat.id.toLowerCase() === taskID.toLowerCase() ? chat : null
+        }
         return task(await request('task.get', undefined, { taskID }))
       } catch (error) {
         if (error instanceof BridgeError && error.code === 'not_found') return null
@@ -1330,6 +1398,42 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       // The card mounts each built-in plugin only while it is enabled, as PluginSlot does.
       return { modes, modeEnabled: mode?.enabled !== false, linksEnabled: links?.enabled !== false }
     },
+    /**
+     * An update command (UpdateController's), with update.download's progress. A daemon that is
+     * stopping (an installer stopped it, or `daemon shutdown`) refuses it as exiting without running
+     * it, so it is sent again, as BridgeDaemonLauncher.shouldRetry sends the CLI's, to the daemon
+     * that follows, which the Swift launcher starts.
+     */
+    async update(command: string, args: Record<string, unknown> = {}, progress?: (fraction: number) => void): Promise<unknown> {
+      if (!updateCommands.includes(command)) throw Error('Invalid update command')
+      const deadline = Date.now() + 20_000
+      for (let attempt = 0; ; attempt++) {
+        try {
+          // The first attempt goes to the daemon now rather than after a reconnect the window's
+          // watch has started, as the native window's request does: a daemon that is exiting
+          // refuses it, and it is sent again to the daemon that follows. It still waits for the
+          // launch's greeting, so an older binary's daemon never answers it. A download waits for
+          // the reconnect too: a stream that never connected ends without a refusal to retry on.
+          await (attempt > 0 || command === 'update.download' ? startup : launch)
+          if (command !== 'update.download') return await request(command, undefined, args, 60_000)
+          let failure: { message: string; code?: string } | undefined
+          const download = stream(command, args, (type, payload) => {
+            const fraction = (payload as { progress?: unknown } | undefined)?.progress
+            if (type === 'update_progress' && typeof fraction === 'number' && Number.isFinite(fraction)) progress?.(fraction)
+          }, error => { failure = error })
+          const result = await download.done
+          if (result !== null) return result
+          throw failure ? new BridgeError(failure.message, failure.code) : Error('Bridge closed')
+        } catch (error) {
+          const refused = error instanceof BridgeError && error.code === 'daemon_exiting'
+          // A refused request never ran; one whose daemon went away before answering may have.
+          const unreachable = !(error instanceof BridgeError) && /ECONNREFUSED|ENOENT/.test(String((error as { code?: string })?.code ?? error))
+          if (!(refused || unreachable) || Date.now() > deadline) throw error
+          await delay(100)
+          startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 }).catch(() => undefined)
+        }
+      }
+    },
     /** An app event for the daemon's plugin services: the pull request mode follows Green and Merge tasks on app.focus. */
     async appEvent(name: 'app.focus' | 'app.launched'): Promise<void> {
       await startup
@@ -1347,7 +1451,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (!result || typeof result !== 'object' || !Array.isArray(result.atoms) || !result.tree) throw Error('Invalid catalog render')
       return {
         atoms: result.atoms, containerAtoms: result.containerAtoms ?? [], tree: result.tree,
-        errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? []
+        errors: result.errors ?? [], commits: result.commits ?? [], log: result.log ?? [],
+        atomSchema: result.atomSchema ?? {}, commonProps: result.commonProps ?? []
       }
     },
     /**
@@ -1412,6 +1517,23 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       return { calls: result.calls.map(conversationActivity), nextOffset: number(result.nextOffset) }
     },
     /**
+     * A subagent's own conversation, read only (conversation subagent-history): Codex's child
+     * thread, OpenCode's child session or Claude Code's sidechain file, as the agent's window reads it.
+     */
+    async subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage> {
+      requireID(taskID)
+      const record = (activity ?? {}) as Record<string, unknown>
+      const field = (key: string) => typeof record[key] === 'string' && (record[key] as string).length <= 1_000_000 ? record[key] as string : undefined
+      if (!field('id') || !field('title') || field('detail') === undefined || !field('status') || !field('childThreadID')) throw Error('Invalid subagent')
+      const sent: Record<string, unknown> = {}
+      for (const key of ['id', 'title', 'detail', 'status', 'childThreadID', 'agentPath', 'model', 'reasoningEffort', 'toolKind', 'server', 'tool', 'turnID']) {
+        if (field(key) !== undefined) sent[key] = field(key)
+      }
+      if (number(record.durationMs) !== undefined) sent.durationMs = Math.round(number(record.durationMs)!)
+      await startup
+      return conversationPage(await request('conversation.subagent_history', undefined, { taskID, activity: sent }, 60_000))
+    },
+    /**
      * Follows the task's running turn, as a window that didn't send it does (conversation watch):
      * a turn a previous daemon held at a restart is waited for, and an idle task's next turn is
      * joined as it begins, so a turn a CLI send or a schedule starts streams from its first update.
@@ -1439,7 +1561,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       }
     },
     /** A composer operation (steer, queue, stop, model, effort, provider, goal, draft …), as the CLI runs it. */
-    conversation(operation: ConversationOperation): Promise<Outcome<unknown>> {
+    conversation(operation: ConversationOperation, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<Outcome<unknown>> {
       const [command, args, timeout] = conversationRequest(operation)
       return outcome(async () => {
         await startup
@@ -1450,7 +1572,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
         // A request with no time limit (a Claude goal's turn) streams events until it ends.
         return conversationResult(operation.op, await request(command, timeout === 0 ? () => {} : undefined, args, timeout || 15_000,
-          actionOf((operation as { actionID?: unknown }).actionID)))
+          actionOf((operation as { actionID?: unknown }).actionID), ask))
       })
     },
     /**
@@ -1470,9 +1592,18 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
         if (stopped) return { ok: false, message: 'Stopped' }
         let failure: { message: string; code?: string } | undefined
-        watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
-          actionOf((turn as { actionID?: unknown }).actionID))
-        const result = await watch.done as Record<string, unknown> | null
+        let result: Record<string, unknown> | null
+        // DaemonClient starts the daemon a request needs: a send made while the daemon restarts
+        // (the store watch starts the next one) never reached it, so it waits for that daemon.
+        const restartDeadline = Date.now() + 20_000
+        for (;;) {
+          watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
+            actionOf((turn as { actionID?: unknown }).actionID))
+          result = await watch.done as Record<string, unknown> | null
+          if (result !== null || failure || watch.connected() || stopped || Date.now() > restartDeadline) break
+          await delay(300)
+          try { await startup } catch {}
+        }
         if (failure) return { ok: false, message: failure.message, code: failure.code }
         if (result === null) {
           // RemoteConversationManager.send: the agent outlives its daemon, so the fresh daemon
@@ -1497,7 +1628,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     async standaloneChat(): Promise<string | null> {
       await startup
       try {
-        return task(await request('chat.open')).id
+        chatID = task(await request('chat.open')).id
+        return chatID
       } catch {
         return null
       }
@@ -1526,9 +1658,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       for (;;) {
         try {
           // Delegate startup locking and stale binary detection to the Swift launcher.
-          startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
-          await startup
-          startup = undefined
+          const own = startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
+          launch ??= own.catch(() => undefined)
+          await own
+          // A request's own retry may have started a newer one meanwhile.
+          if (startup === own) startup = undefined
           warmModelCatalogs()
           const start = Date.now()
           try {
@@ -1570,6 +1704,7 @@ export function conversationRuntime(value: unknown, connection = 1): Conversatio
       observedThreadIDs: ids(goal.observedThreadIDs),
       turnRevision: revision(goal.turnRevision),
       turnCompletedRevision: revision(goal.turnCompletedRevision),
+      turnCompletedTurnID: typeof goal.turnCompletedTurnID === 'string' && goal.turnCompletedTurnID.length <= 256 ? goal.turnCompletedTurnID : undefined,
       stateRevision: revision(goal.stateRevision),
       stateThreadID: typeof goal.stateThreadID === 'string' && goal.stateThreadID.length <= 256 ? goal.stateThreadID : undefined
     },

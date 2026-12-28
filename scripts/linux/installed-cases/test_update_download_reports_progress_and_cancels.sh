@@ -65,8 +65,9 @@ ui_has update-restart-now
 assert_status 's["unsentDrafts"]==1 and s.get("error") is None and s.get("lastInstall") is None and s["available"]["version"]=="0.1.11"'
 # The download fetched the whole archive: the server sent it in full, and the staged copy is the
 # signed size (download verification refuses anything else).
-tail -n +"$((download_started + 1))" "$work/server.log" | grep -q 'GET /releases/download/v0.1.11/playhouse_0.1.11_arm64.deb HTTP/1.1" 200'
-test -s "$updates/packages/0.1.11.deb" && test -s "$updates/packages/0.1.11.json"
+tail -n +"$((download_started + 1))" "$work/server.log" | grep -q 'GET /releases/download/v0.1.11/playhouse_0.1.11_'"$architecture"'.deb HTTP/1.1" 200'
+test -s "$updates/packages/0.1.11.deb"
+test -s "$updates/packages/0.1.11.json"
 [[ "$(dpkg-deb -f "$updates/packages/0.1.11.deb" Version)" == 0.1.11 ]]
 installed_versions_are 0.1.10
 capture_state "$first_app" waiting-for-draft update-waiting

@@ -439,7 +439,7 @@ class BridgeTestCases01:
                          "The reattached turn records its usage once.")
         self.wait_for(lambda: not self.agent_process_alive(agent), "The finished run stops.")
         self.wait_for(lambda: not run_directory.exists(), "The finished run's folder is removed.")
-    # case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+    # case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
     def test_claude_turn_held_elsewhere_at_restart_is_followed_later(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach")
         environment = self.restart_service_environment("claude", executable)
@@ -475,6 +475,10 @@ class BridgeTestCases01:
         finally:
             holder.release()
 
+        # A read between the release and the tick (an open window's, say) leaves the turn to the tick.
+        self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
+        self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress",
+                         "A history read doesn't end a turn the next tick follows.")
         self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
         self.assertEqual([m["process"] for _, m in self.claude_runs(environment)], [agent], "The tick follows the same run.")
         Path(str(executable) + ".reattach-release").touch()
@@ -498,7 +502,7 @@ class BridgeTestCases01:
         self.assertEqual(settled_events, [])
         self.wait_for(lambda: not self.agent_process_alive(agent), "The finished run stops.")
         self.wait_for(lambda: not run_directory.exists(), "The finished run's folder is removed.")
-    # case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+    # case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
     def test_codex_turn_held_elsewhere_at_restart_is_followed_later(self):
         executable = self.install_provider_fixture("codex", "codex-fixture-reattach")
         environment = self.restart_service_environment("codex", executable)
@@ -525,6 +529,10 @@ class BridgeTestCases01:
         finally:
             holder.release()
 
+        # A read between the release and the tick (an open window's, say) leaves the turn to the tick.
+        self.assert_success(self.call_cli("conversation", "history", task["id"], extra_environment=environment)[0])
+        self.assertEqual(self.task_for(task["id"], environment)["status"], "In Progress",
+                         "A history read doesn't end a turn the next tick follows.")
         self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
         self.assertEqual(servers(), [server], "The tick follows the turn on the same app-server.")
         Path(str(executable) + ".reattach-release").touch()

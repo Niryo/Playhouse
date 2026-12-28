@@ -49,9 +49,10 @@ def source_fingerprint():
     digest.update(toolchain_fingerprint().encode())
     for raw_path in sorted(path for path in paths if path):
         relative_path = Path(os.fsdecode(raw_path))
-        # These directories are development instructions/docs, not Xcode inputs.
+        # These directories are development instructions/docs, not Xcode inputs. No build phase
+        # reads electron/ either: it has its own build, and its parity ledger changes with every run.
         # Keep app resources, project settings, and build scripts conservative.
-        if relative_path.parts[0] in {"docs", ".agents", ".codex"}:
+        if relative_path.parts[0] in {"docs", ".agents", ".codex", "electron"}:
             continue
         # The bridge cases and provider fixtures run from the checkout at test time;
         # no build phase reads them, so editing them must not force a rebuild.
@@ -63,9 +64,12 @@ def source_fingerprint():
             "Playhouse/BridgeTests/BridgeTestContracts.json",
             "scripts/check-button-feedback.py",
             "scripts/check-e2e-build-cache.py",
+            "scripts/check-electron-parity.py",
             "scripts/check-hover-scrollers.py",
             "scripts/check-test-parity.py",
             "scripts/prepare-e2e-fixture.py",
+            "scripts/run-every-suite.py",
+            "scripts/suite_inputs.py",
             "scripts/test-bridge.py",
             "workflow-improvements.md",
         }:

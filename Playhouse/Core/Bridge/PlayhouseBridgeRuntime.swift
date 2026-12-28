@@ -5,6 +5,10 @@ import GRDBSQLite
 package final class PlayhouseBridgeRuntime {
     package init() {}
 
+    // Only a nested surface request supplies this snapshot. It belongs to the same
+    // subscription as the running script and is replaced when that script reloads.
+    var surfaceRecord: PluginRecord?
+
     package func perform(
         _ request: BridgeRequest,
         eventHandler: @escaping (BridgeEvent) -> Void
@@ -49,33 +53,52 @@ package final class PlayhouseBridgeRuntime {
         #endif
     }
 
+    /// Store writes for a live plugin surface's props.
+    static func observePluginSurfaceStore(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> [StoreChangeSignal] {
+        observeStoreChanges(request, changed: changed)
+    }
+
+    /// The commands that save a value a window draws in the preferences. `plugin.refresh` and the
+    /// plugin authoring commands only bump the plugins revision, which a window polls.
+    private static let preferenceCommands: Set<String> = [
+        "settings.set-auto-compaction", "settings.set-token-usage-color-max", "settings.set-cpu-usage-color-max",
+        "settings.set-status-sounds", "settings.set-prompt-suggestions", "settings.set-default-provider",
+        "settings.set-appearance", "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
+        "settings.set-prompt", "settings.reset-prompt", "task.pr.mode.set",
+        "plugin.mode", "plugin.enable", "plugin.disable", "plugin.state.set"
+    ]
+
     /// Calls `changed` after writes to the store this request names, from any process, at most
     /// once per 150 milliseconds (the store's own change signal, which the native views observe).
     /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
-    /// native Monitors sidebar observes). The returned signal stops when it is released.
+    /// native Monitors sidebar observes); with `settings`, a changed setting counts too. The
+    /// returned signals stop when they are released.
     private static func observeStoreChanges(
-        _ request: BridgeRequest, monitors: Bool = false, changed: @escaping @Sendable () -> Void
-    ) -> StoreChangeSignal? {
+        _ request: BridgeRequest, monitors: Bool = false, settings: Bool = false, changed: @escaping @Sendable () -> Void
+    ) -> [StoreChangeSignal] {
         #if DEBUG
         let dataDirectory = request.dataDirectory
         #else
         let dataDirectory: String? = nil
         #endif
-        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return nil }
-        // The container posts to the store's resolved path, so observe the same name.
-        let signal = monitors ? MonitorChanges.signal(for: storeURL)
-            : StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
+        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return [] }
+        // The container posts to the store's resolved path, so observe the same names.
+        let resolved = storeURL.resolvingSymlinksInPath()
+        let signals = monitors ? [MonitorChanges.signal(for: storeURL)]
+            : [StoreChangeSignal(storeURL: resolved)] + (settings ? [WorkspaceSettings.changeSignal(storeURL: resolved)] : [])
         let coalescer = StoreChangeCoalescer()
-        // The signal calls back on the main queue, which alone reads and writes `pending`.
-        signal.observe {
-            guard !coalescer.pending else { return }
-            coalescer.pending = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-                coalescer.pending = false
-                changed()
+        // The signals call back on the main queue, which alone reads and writes `pending`.
+        for signal in signals {
+            signal.observe {
+                guard !coalescer.pending else { return }
+                coalescer.pending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    coalescer.pending = false
+                    changed()
+                }
             }
         }
-        return signal
+        return signals
     }
 
     private final class StoreChangeCoalescer: @unchecked Sendable {
@@ -104,6 +127,11 @@ package final class PlayhouseBridgeRuntime {
             return await conversationCPUUsageResponse(request, eventHandler: eventHandler)
         }
 
+        // A window's live plugin surfaces live in this process (PlayhouseBridgePluginSurfaces).
+        if Self.pluginSurfaceCommands.contains(request.command) {
+            return await pluginSurfaceResponse(request, eventHandler: eventHandler)
+        }
+
         if request.command == "events.subscribe" {
             // `domainEvents: false` leaves them out, for a subscriber that wants only a change feed.
             let events = request.arguments["domainEvents"]?.bool == false ? nil : PlayhouseEvents.stream { _, origin in
@@ -120,13 +148,14 @@ package final class PlayhouseBridgeRuntime {
             }
             // A subscriber that draws the board from the bridge (the Electron window) also hears
             // store writes no domain event names, such as a progress report or a status message,
-            // as the native views observe the store. A burst of writes is one `store_changed`.
+            // or a changed setting, as the native views observe the store and the preferences.
+            // A burst of writes is one `store_changed`.
             let storeChanges = request.arguments["storeChanges"]?.bool == true
-                ? Self.observeStoreChanges(request) { continuation.yield(("store_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, settings: true) { continuation.yield(("store_changed", .null)) } : []
             // And with `monitorChanges`, a `monitors_changed` after each burst of monitor changes
             // (a run, a notification, an edit), so the Monitors popover rereads its list only then.
             let monitorChanges = request.arguments["monitorChanges"]?.bool == true
-                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : []
             defer {
                 forward?.cancel()
                 withExtendedLifetime(storeChanges) {}
@@ -172,16 +201,24 @@ package final class PlayhouseBridgeRuntime {
             // Linux Foundation caches preference suites in this process. Refresh
             // values written by other Playhouse processes before using the suite.
             _ = preferences.synchronize()
-            // Nor do the app's copies reload on their own, so a request that changes a preference
-            // signals the app to reload them (cfprefsd shares every write on macOS).
-            let preferencesBefore = preferences.dictionaryRepresentation()
+            #endif
+            // A request that changes a preference signals it, so a `storeChanges` window rereads
+            // it. Linux apps also reload their own copies then, so there every request counts;
+            // cfprefsd shares every write on macOS, where only a command that saves one compares.
+            #if os(Linux)
+            let signalsPreferences = true
+            #else
+            let signalsPreferences = Self.preferenceCommands.contains(request.command)
+            #endif
+            let preferencesBefore = signalsPreferences ? preferences.dictionaryRepresentation() : [:]
             defer {
+                #if os(Linux)
                 _ = preferences.synchronize()
-                if !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
-                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
+                #endif
+                if signalsPreferences, !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
+                    WorkspaceSettings.changeSignal(storeURL: container.storeURL.resolvingSymlinksInPath()).post()
                 }
             }
-            #endif
             let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
@@ -259,6 +296,31 @@ package final class PlayhouseBridgeRuntime {
                     throw BridgeCommandError(code: "operation_failed", message: "Playhouse has no data directory for plugins.")
                 }
                 return PluginLibrary(dataDirectory: storeDirectory)
+            }
+            /// An installed plugin's `Playhouse.props` at its placement, from the store: its state, its
+            /// task's context, the board's agents and scheduled tasks. `plugin render` and the window's
+            /// live surfaces (`plugin.surface.*`) start from the same props.
+            func pluginBaseProps(_ plugin: PluginRecord, taskID: UUID?) async throws -> [String: PluginValue] {
+                let task = try taskID.map { PluginTaskContext(task: try taskManager.conversationSubject($0)) }
+                var stated = plugin
+                stated.state = settings.pluginState(plugin.id)
+                let placement = PluginPlacement(rawValue: plugin.placement)
+                // The board's agents: the last-known usage and each provider's running tasks.
+                var agents: PluginAgentsContext?
+                if placement == .mainSidebarBottom {
+                    let report = await AgentUsageService.report(clients: conversationClients(), refresh: false)
+                    agents = PluginAgentsContext(
+                        usage: PluginValue(bridge: try Self.value(report)),
+                        runningTasks: try taskManager.list(status: .inProgress).reduce(into: [:]) { $0[$1.conversationProvider, default: 0] += 1 }
+                    )
+                }
+                // The board's scheduled tasks, as `schedule.list` returns them. Only the
+                // app can ask macOS about Login Items, so headlessly it reads false.
+                var schedules: PluginSchedulesContext?
+                if placement == .mainSidebar {
+                    schedules = PluginSchedulesContext(tasks: PluginValue(bridge: try Self.value(taskManager.scheduledTasks())).array ?? [])
+                }
+                return PluginContext.props(plugin: stated, appearance: settings.appearance, task: task, composer: nil, agents: agents, schedules: schedules)
             }
             func skillRoots() throws -> [SkillRoot] {
                 guard request.arguments["taskID"]?.string?.isEmpty == false else { return [] }
@@ -369,7 +431,14 @@ package final class PlayhouseBridgeRuntime {
                     #endif
                     result = .object(try updates.install(whenIdle: request.arguments["whenIdle"]?.bool == true))
                 case "update.launched":
+                    #if os(Linux)
+                    result = try Self.value(updates.markLaunched(
+                        desktopProcessID: try Self.desktopProcessID(request.arguments["desktopProcessID"]),
+                        healthMarker: request.arguments["healthMarker"]?.string
+                    ))
+                    #else
                     result = try Self.value(updates.markLaunched())
+                    #endif
                 case "update.dismiss-notice":
                     result = try Self.value(updates.dismissNotice())
                 default:
@@ -546,7 +615,8 @@ package final class PlayhouseBridgeRuntime {
                         taskID,
                         to: status,
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
-                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
+                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false,
+                        skipMergeVerification: request.arguments["skipMergeVerification"]?.bool ?? false
                     ))
                     // A move to Done may satisfy a task dependency.
                     let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
@@ -950,11 +1020,23 @@ package final class PlayhouseBridgeRuntime {
                 if let enabled = request.arguments["enabled"]?.bool {
                     settings.setPluginAddMode(enabled)
                 }
-                result = .object(["enabled": .boolean(settings.pluginAddMode)])
+                // With the plugins revision, so a window can tell cheaply when to list them again.
+                var fields: [String: BridgeValue] = ["enabled": .boolean(settings.pluginAddMode)]
+                if request.arguments["includeRevision"]?.bool == true { fields["revision"] = .integer(settings.pluginsRevision) }
+                result = .object(fields)
             case "plugin.list", "plugin.refresh":
                 let library = try pluginLibrary()
                 let disabled = settings.disabledPluginIDs
-                let installed = await Task.detached { library.list(disabled: disabled) }.value
+                let signatures = request.arguments["includeSourceSignatures"]?.bool == true
+                let installed = await Task.detached {
+                    library.list(disabled: disabled).map { record in
+                        var plugin = record
+                        if signatures, plugin.valid, let source = try? String(contentsOfFile: plugin.entryPath, encoding: .utf8) {
+                            plugin.sourceSignature = Self.pluginDraftSignature(source)
+                        }
+                        return plugin
+                    }
+                }.value
                 let revision = request.command == "plugin.refresh" ? settings.bumpPluginsRevision() : settings.pluginsRevision
                 let states = settings.pluginStates
                 // The built-ins first, then the installed plugins by id, each with its saved state.
@@ -1065,8 +1147,27 @@ package final class PlayhouseBridgeRuntime {
             case "plugin.versions":
                 let library = try pluginLibrary()
                 let id = try request.requiredString("pluginID")
-                result = .object(["versions": .array(try library.versions(id: id).map { .integer($0) }),
-                                  "hasChanges": .boolean(library.hasDraftChanges(id: id))])
+                let preview = request.arguments["preview"]?.bool == true
+                let (versions, changed, installed, draft, signature) = try await Task.detached {
+                    let versions = try library.versions(id: id)
+                    let changed = library.hasDraftChanges(id: id)
+                    let draft = preview ? try? library.draftLibrary.plugin(id: id, validate: false) : nil
+                    let signature = draft.map { record in
+                        let source = (try? String(contentsOfFile: record.entryPath, encoding: .utf8)) ?? ""
+                        return Self.pluginDraftSignature("\(String(describing: record))\n\(source)")
+                    }
+                    return (versions, changed, preview && library.isInstalled(id: id), draft, signature)
+                }.value
+                var fields: [String: BridgeValue] = [
+                    "versions": .array(versions.map { .integer($0) }),
+                    "hasChanges": .boolean(changed)
+                ]
+                if preview { fields["installed"] = .boolean(installed) }
+                if let draft, let signature {
+                    fields["draft"] = try Self.value(draft)
+                    fields["draftSignature"] = .string(signature)
+                }
+                result = .object(fields)
             case "plugin.save", "plugin.discard", "plugin.restore":
                 let library = try pluginLibrary()
                 let id = try request.requiredString("pluginID")
@@ -1153,6 +1254,50 @@ package final class PlayhouseBridgeRuntime {
                 }
                 _ = settings.bumpPluginsRevision()
                 result = .object(["task": try Self.value(created), "prompt": .string(prompt)])
+            // A live surface's script and props (PlayhouseBridgePluginSurfaces): an installed
+            // plugin with its placement's context from the store, or a catalog page with its samples.
+            case "plugin.surface.props":
+                if let page = request.arguments["page"]?.string {
+                    let catalog: (source: String, props: [String: PluginValue])
+                    do { catalog = try await Task.detached { try PluginRenderCommand.catalogPage(page, resources: PluginRuntime.bundledResources) }.value }
+                    catch let error as PluginTreeError { throw BridgeCommandError(code: "not_found", message: error.message) }
+                    var object: [String: BridgeValue] = ["props": BridgeValue(plugin: .object(catalog.props)), "sourceName": .string("\(page).js")]
+                    if request.arguments["includeSource"]?.bool == true { object["source"] = .string(catalog.source) }
+                    result = .object(object)
+                } else {
+                    let pluginID = try request.requiredString("pluginID")
+                    if BuiltInPlugins.isBuiltIn(pluginID) {
+                        throw BridgeCommandError(code: "invalid_argument", message: "\"\(pluginID)\" is a built-in plugin; the window draws it natively.")
+                    }
+                    // The plugin editor's preview runs the unpublished draft, enabled or not.
+                    let draft = request.arguments["draft"]?.bool == true
+                    let plugin: PluginRecord
+                    if let snapshot = surfaceRecord, snapshot.id == pluginID {
+                        plugin = snapshot
+                    } else {
+                        let library = try draft ? pluginLibrary().draftLibrary : pluginLibrary()
+                        do {
+                            plugin = try await Task.detached { try library.plugin(id: pluginID, validate: false) }.value
+                            surfaceRecord = plugin
+                        } catch let error as PluginLibraryError {
+                            throw BridgeCommandError(code: "not_found", message: error.localizedDescription)
+                        }
+                    }
+                    if let problem = plugin.errors.first { throw BridgeCommandError(code: "invalid_argument", message: problem) }
+                    if !draft, settings.disabledPluginIDs.contains(plugin.id) {
+                        throw BridgeCommandError(code: "unavailable", message: "The plugin \"\(plugin.id)\" is disabled; enable it to run it.")
+                    }
+                    let taskID = try request.arguments["taskID"]?.string.map { _ in try request.requiredUUID("taskID") }
+                    var object: [String: BridgeValue] = [
+                        "props": BridgeValue(plugin: .object(try await pluginBaseProps(plugin, taskID: taskID))),
+                        "sourceName": .string(URL(fileURLWithPath: plugin.entryPath).lastPathComponent),
+                        "placement": .string(plugin.placement), "presentation": .string(plugin.presentation)
+                    ]
+                    if request.arguments["includeSource"]?.bool == true {
+                        object["source"] = .string(try await Task.detached { try String(contentsOfFile: plugin.entryPath, encoding: .utf8) }.value)
+                    }
+                    result = .object(object)
+                }
             // A plugin runs headlessly off the main actor; its runtime lives only for this request.
             case "plugin.render":
                 do {
@@ -1175,45 +1320,14 @@ package final class PlayhouseBridgeRuntime {
                         if settings.disabledPluginIDs.contains(plugin.id) {
                             throw BridgeCommandError(code: "unavailable", message: "The plugin \"\(plugin.id)\" is disabled; enable it to run it.")
                         }
-                        let task = try request.arguments["taskID"]?.string.map { _ in
-                            PluginTaskContext(task: try taskManager.conversationSubject(request.requiredUUID("taskID")))
-                        }
-                        var stated = plugin
-                        stated.state = settings.pluginState(plugin.id)
                         command.file = plugin.entryPath
                         command.placement = PluginPlacement(rawValue: plugin.placement)
                         command.presentation = PluginPresentation(rawValue: plugin.presentation)
-                        // The board's agents: the last-known usage and each provider's running tasks.
-                        var agents: PluginAgentsContext?
-                        if command.placement == .mainSidebarBottom {
-                            let report = await AgentUsageService.report(clients: conversationClients(), refresh: false)
-                            agents = PluginAgentsContext(
-                                usage: PluginValue(bridge: try Self.value(report)),
-                                runningTasks: try taskManager.list(status: .inProgress).reduce(into: [:]) { $0[$1.conversationProvider, default: 0] += 1 }
-                            )
-                        }
-                        // The board's scheduled tasks, as `schedule.list` returns them. Only the
-                        // app can ask macOS about Login Items, so headlessly it reads false.
-                        var schedules: PluginSchedulesContext?
-                        if command.placement == .mainSidebar {
-                            schedules = PluginSchedulesContext(tasks: PluginValue(bridge: try Self.value(taskManager.scheduledTasks())).array ?? [])
-                        }
-                        command.baseProps = PluginContext.props(plugin: stated, appearance: settings.appearance, task: task, composer: nil, agents: agents, schedules: schedules)
+                        command.baseProps = try await pluginBaseProps(plugin, taskID: request.arguments["taskID"]?.string.map { _ in try request.requiredUUID("taskID") })
                     }
                     // The plugin's Playhouse.bridge calls run as requests of this caller,
                     // against the same managers the CLI reaches.
-                    let caller = request
-                    command.bridge = { command, arguments in
-                        var nested = caller
-                        nested.id = UUID().uuidString
-                        nested.command = command
-                        nested.arguments = caller.arguments.filter { $0.key.hasPrefix("__") }.merging(BridgeValue(plugin: arguments).object ?? [:]) { _, new in new }
-                        let response = await PlayhouseBridgeRuntime().perform(nested) { _ in }
-                        guard response.ok else {
-                            throw PluginHostError(code: response.error?.code ?? "operation_failed", message: response.error?.message ?? "The bridge command failed.")
-                        }
-                        return PluginValue(bridge: response.result ?? .null)
-                    }
+                    command.bridge = Self.pluginBridge(caller: request)
                     if case .array(let events)? = request.arguments["events"] {
                         command.events = try events.map { try PluginRenderCommand.Event(parsing: $0.string ?? "") }
                     }
@@ -1358,6 +1472,8 @@ package final class PlayhouseBridgeRuntime {
                     }
                     return PluginValue(bridge: response.result ?? .null)
                 }
+                let questions = request.command == "slash.run" && request.arguments["interactive"]?.bool == true
+                    ? SlashQuestions(request, emit: eventHandler) : nil
                 let manager = SlashCommandManager(
                     plugins: plugins,
                     props: { plugin in
@@ -1366,7 +1482,14 @@ package final class PlayhouseBridgeRuntime {
                             composer: PluginComposerContext(draft: draft, selectionLocation: (draft as NSString).length, selectionLength: 0)
                         )
                     },
-                    host: { _ in headless.answer }
+                    host: { _ in
+                        { kind, name, arguments in
+                            if kind == "ui", name == "confirm", let questions {
+                                return .success(.bool(await questions.ask(arguments)))
+                            }
+                            return await headless.answer(kind, name, arguments)
+                        }
+                    }
                 )
                 let entries = await manager.entries()
                 // `hostCalls` reports the command's own calls, not the availability checks above.
@@ -1611,3 +1734,17 @@ package final class PlayhouseBridgeRuntime {
         }
     }
 }
+
+#if os(Linux)
+extension PlayhouseBridgeRuntime {
+    /// update.launched's desktopProcessID: the desktop app's main process, kept out of the command
+    /// switch so its throwing check doesn't add to that switch's type checking.
+    static func desktopProcessID(_ value: BridgeValue?) throws -> Int32? {
+        guard let value else { return nil }
+        guard let id = value.int, id > 0, id <= Int(Int32.max) else {
+            throw BridgeCommandError(code: "invalid_argument", message: "desktopProcessID must be a process ID.")
+        }
+        return Int32(id)
+    }
+}
+#endif

@@ -159,11 +159,14 @@ export type ChipsActions = {
 export function chipsTree(task: Task, state: {
   readOnly: boolean; overflowOpen: boolean; editingPath?: string; pickerOpen: boolean
   settings?: (b: TreeBuilder) => PluginNode; picker?: (b: TreeBuilder) => PluginNode; addShortcut?: string
+  /** How many chips show before the +N button (maxVisibleChips unless set, as the catalog's sample sets 2). */
+  maxVisible?: number
 }, actions: ChipsActions): { tree: PluginNode; builder: TreeBuilder } {
   const b = new TreeBuilder()
   const all = chips(task)
-  const visible = all.slice(0, maxVisibleChips)
-  const hidden = all.slice(maxVisibleChips)
+  const limit = state.maxVisible ?? maxVisibleChips
+  const visible = all.slice(0, limit)
+  const hidden = all.slice(limit)
   const settingsFor = (paths: string[], anchor: PluginNode) => state.editingPath !== undefined && paths.includes(state.editingPath) && state.settings
     // Keyed popovers stay mounted (and keep focus) while their content changes size.
     ? b.keyed(`conversation-repository-settings-popover-${paths.join('|')}`, 'Popover', { isPresented: true, arrowEdge: 'bottom', inset: 0 }, [anchor, state.settings(b)],
@@ -277,8 +280,9 @@ export function pickerTree(b: TreeBuilder, model: PickerModel, actions: PickerAc
   const content: PluginNode[] = model.parentFolder ? [
     b.node('Stack', { axis: 'h', spacing: 5 }, [
       b.node('Text', {
-        // A one-line Text's min-content is its whole width in CSS, so it caps its width to truncate in the 280-point picker.
-        text: `Suggestions from ${model.parentFolder}`, size: 10, color: 'secondary', lineLimit: 1, truncation: 'middle', maxWidth: 220,
+        // Its natural width, as the native row's: a middle-cut Text shrinks below it on its own when the
+        // folder is too long, while a maxWidth would make it share the row's room with the Spacer.
+        text: `Suggestions from ${model.parentFolder}`, size: 10, color: 'secondary', lineLimit: 1, truncation: 'middle',
         testID: 'conversation-repository-suggestion-parent', help: model.parentFolder
       }),
       b.node('Spacer', { minLength: 0 }),

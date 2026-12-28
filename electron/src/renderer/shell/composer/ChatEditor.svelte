@@ -16,14 +16,17 @@
   import { EditorView, keymap } from '@codemirror/view'
   import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands'
 
+  import AtomOutline from '../../atoms/AtomOutline.svelte'
   import type { EditorEdit, EditorKey } from './model'
 
-  let { text, placeholder, enabled = true, focusRequest = 0, edit, help, change, submit, steer, focusChanged, caret, key, images }: {
+  let { text, placeholder, enabled = true, focusRequest = 0, edit, help, change, submit, steer, focusChanged, caret, selected, key, images }: {
     text: string; placeholder: string; enabled?: boolean; focusRequest?: number; edit?: EditorEdit; help?: string
     change: (text: string) => void; submit: () => void; steer: () => void
     focusChanged?: (focused: boolean) => void
     /** The caret's offset after each edit or move, or undefined while text is selected. */
     caret?: (offset: number | undefined) => void
+    /** The selection after each edit or move (its start and length), for a plugin's composer context. */
+    selected?: (location: number, length: number) => void
     key?: (key: EditorKey) => boolean
     images?: (files: File[]) => void
   } = $props()
@@ -44,6 +47,7 @@
   function reportCaret(state: EditorState) {
     const selection = state.selection.main
     caret?.(selection.empty ? selection.head : undefined)
+    selected?.(selection.from, selection.to - selection.from)
   }
 
   function imageFiles(list: FileList | DataTransferItemList | undefined | null): File[] {
@@ -156,7 +160,7 @@
       if (!view) return
       const length = view.state.doc.length
       const from = Math.min(next.from, length), to = Math.min(Math.max(next.to, from), length)
-      view.dispatch({ changes: { from, to, insert: next.text }, selection: { anchor: from + next.text.length }, scrollIntoView: true })
+      view.dispatch({ changes: { from, to, insert: next.text }, selection: next.select ? { anchor: from, head: from + next.text.length } : { anchor: from + next.text.length }, scrollIntoView: true })
       view.focus()
     })
   })
@@ -167,6 +171,8 @@
   {#if empty}
     <span class="placeholder" aria-hidden="true" data-testid="composer-placeholder">{placeholder}</span>
   {/if}
+  <!-- It stands where the native box's Editor atom does, so Highlight Native Atoms names it so. -->
+  <AtomOutline atom="Editor" />
 </div>
 
 <style>

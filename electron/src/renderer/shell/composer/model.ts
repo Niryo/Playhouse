@@ -12,7 +12,8 @@ import { TreeBuilder } from '../board/model'
 /** A key the open `@` or `/` menu takes before the editor (ChatEditorKey). */
 export type EditorKey = 'up' | 'down' | 'accept' | 'dismiss'
 /** A replacement of the editor's text from `from` to `to` (ChatEditorEdit), applied once per `id`. */
-export type EditorEdit = { id: number; from: number; to: number; text: string }
+/** Replaces `from..to` with `text`, then puts the caret after it, or selects it with `select`. */
+export type EditorEdit = { id: number; from: number; to: number; text: string; select?: boolean }
 
 /** A menu entry (ComposerModel.Item); `id` is what the action receives, `testID` the identifier. */
 export type ComposerItem = { id: string; title: string; checked: boolean; icon?: string; help: string; testID: string }
@@ -29,6 +30,8 @@ export type ComposerModel = {
   placeholder: string
   enabled: boolean
   attach: { disabled: boolean; help: string }
+  /** The box shows its plugins slot (the composer placement's entry buttons) after the attach button. */
+  plugins?: boolean
   plan: ComposerToggle
   optimizedContext?: ComposerToggle
   goal?: ComposerToggle
@@ -94,6 +97,7 @@ function toolbar(b: TreeBuilder, model: ComposerModel, on: ComposerActions): Plu
         b.node('Icon', { name: 'paperclip', size: 13, weight: 'medium', color: 'secondary' })
       ])
     ], () => on.attach(), ['onPress']),
+    ...(model.plugins ? [b.slot('plugins', true)] : []),
     modeToggle(b, model.plan, 'conversation-plan-button', 'Plan mode', on.togglePlan,
       color => b.node('Icon', { name: 'lightbulb.max', size: 13, weight: 'medium', color }), model.shortcuts ? 'cmd+shift+p' : undefined)
   ]

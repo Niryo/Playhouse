@@ -94,7 +94,7 @@ const section = (b: TreeBuilder, title: string | undefined, children: PluginNode
   b.node('Stack', { sectionTitle: title, layout: 'section' }, children)
 
 /** Settings ▸ General (WorkspaceSettingsView.general), in the native order. */
-export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: GeneralActions): PluginNode {
+export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: GeneralActions, updates: PluginNode): PluginNode {
   const folder = settings.defaultParentAvailable ? settings.defaultParentFolder : undefined
   const shownFolder = folder ?? 'No folder selected'
   const press = (action: () => void) => (event: string) => { if (event === 'onPress') action() }
@@ -106,6 +106,7 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
         testID: 'appearance-picker', label: 'Theme', value: settings.appearance === 'dark' ? 'Dark' : 'Light'
       }, [], (event, value) => { if (event === 'onChange' && (value === 'dark' || value === 'light')) actions.setAppearance(value) }, ['onChange'])
     ]),
+    updates,
     section(b, 'Sounds', [
       b.keyed('status-sounds-toggle', 'Toggle', {
         isOn: settings.statusSounds, showsLabel: true, style: 'automatic', testID: 'status-sounds-toggle',

@@ -12,9 +12,8 @@ import { relaunch } from './transcript-resume'
  * their handle, the page separators, jumping to a page from its label, the fixture's recorded
  * turns and the chat relaunch (refreshStandaloneChatSidebar).
  *
- * The chat composer's Send is Electron 09's, so the cases send chat messages through
- * `conversation send <chat-id>`, the daemon path the composer uses, and the open chat follows the
- * turn through the daemon's conversation watch.
+ * As natively, the many pages a case starts from are sent with `conversation send <chat-id>`
+ * (sendAnchorPages); messages the reader writes are sent from the chat's composer.
  */
 
 export type Box = { x: number; y: number; width: number; height: number }
@@ -184,8 +183,7 @@ export async function revealWholeChat(page: Page, timeout = 90_000): Promise<boo
   while (Date.now() < deadline) {
     const counts = (await chatValue(page)).match(/(\d+) of (\d+)/)
     if (counts && counts[1] === counts[2]) return true
-    await chatScroll(page).evaluate(pane => { pane.scrollTop = 0 })
-    await chatWheel(page, -400)
+    await chatWheel(page, -40_000)
   }
   return false
 }

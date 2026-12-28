@@ -92,6 +92,25 @@ class BridgeTestCases27:
         checked = self.assert_success(self.call_cli("update", "check", extra_environment=broken_link)[0])
         self.assertEqual((checked["phase"], checked["available"]["version"]), ("available", "0.2.0"))
         self.assertIsNone(checked.get("error"))
+        # An app that names its own feed (the Electron app's PlayhouseReleaseFeedAsset) reads only
+        # that manifest from the asset list, never the native one beside it.
+        info_path = Path(fixture["installedApp"]) / "Contents" / "Info.plist"
+        original_info = info_path.read_bytes()
+        info_path.write_bytes(plistlib.dumps({**plistlib.loads(original_info), "PlayhouseReleaseFeedAsset": "playhouse-electron-release.json"}))
+        listing_path = Path(fixture["feed"]) / "api-latest.json"
+        original_listing = listing_path.read_bytes()
+        try:
+            self.assert_failure(self.call_cli("update", "check", expected_status=1, extra_environment=broken_link)[0], "update_unreachable")
+            listing = json.loads(original_listing)
+            native = next(asset for asset in listing["assets"] if asset["name"] == "playhouse-release.json")
+            listing["assets"].append({**native, "name": "playhouse-electron-release.json"})
+            listing_path.write_text(json.dumps(listing), encoding="utf-8")
+            own_feed = self.assert_success(self.call_cli("update", "check", extra_environment=broken_link)[0])
+            self.assertEqual((own_feed["phase"], own_feed["available"]["version"]), ("available", "0.2.0"))
+            self.assertIsNone(own_feed.get("error"))
+        finally:
+            info_path.write_bytes(original_info)
+            listing_path.write_bytes(original_listing)
 
         # The automatic check ran less than a day ago, so it doesn't reach the feed.
         manifest = Path(fixture["feed"]) / "playhouse-release.json"

@@ -13,7 +13,14 @@
   import SettingsPage from './shell/SettingsPage.svelte'
   import TaskView from './shell/TaskView.svelte'
   import TitleBar from './shell/TitleBar.svelte'
+  import UpdateStatusBar from './shell/updates/UpdateStatusBar.svelte'
   import TokenStatsHost from './shell/usage/TokenStatsHost.svelte'
+  import PluginAlertHost from './plugins/PluginAlertHost.svelte'
+  import PluginEditorHost from './plugins/authoring/PluginEditorHost.svelte'
+  import PluginModeBanner from './plugins/PluginModeBanner.svelte'
+  import SuggestionsFolderPrompt from './shell/SuggestionsFolderPrompt.svelte'
+  import { needsSuggestionsFolder, requestSuggestionsFolder } from './shell/suggestionsFolder.svelte'
+  import { pluginRegistry } from './plugins/registry.svelte'
 
   const client = new QueryClient()
   const queryKey = ['tasks']
@@ -47,9 +54,19 @@
   const linux = currentPlatform() === 'linux'
   let title = $state('')
   let debug = $state(false)
+  // Acknowledge an upgrade only after the deferred board has rendered. A launch with no Suggestions
+  // from folder then asks for it, once (SuggestionsFolderPromptModifier's hasPromptedAtLaunch).
+  $effect(() => {
+    if (sidebarReady) void window.playhouse.windowInfo(true).then(async info => {
+      title = info.title
+      debug = info.debug
+      if (info.asksForFolder && await needsSuggestionsFolder([])) requestSuggestionsFolder()
+    })
+  })
+  // The board and what opens over it take the main window's tint (tokens.css), as the native scene sets it.
+  document.documentElement.dataset.window = 'main'
   onMount(() => {
     client.mount()
-    void window.playhouse.windowInfo().then(info => { title = info.title; debug = info.debug })
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
     const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
     return () => { unsubscribe(); commands(); client.unmount() }
@@ -93,6 +110,9 @@
 
 <div class="window">
   <TitleBar {title} {linux} {debug} openSettings={() => nav.openPage('settings')} />
+  <!-- Add Plugin mode's bar spans the window above the board, an open task or a plugin editor. -->
+  {#if pluginRegistry.addMode}<PluginModeBanner />{/if}
+  {#if linux}<UpdateStatusBar />{/if}
   <div class="content">
     <div class="layer" class:covered={nav.boardCovered} inert={nav.boardCovered} aria-hidden={nav.boardCovered}>
       {#if sidebarReady}
@@ -106,8 +126,11 @@
         </div>
       {/key}
     {/if}
+    <PluginEditorHost {nav} />
     {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
     <TokenStatsHost />
+    <PluginAlertHost />
+    <SuggestionsFolderPrompt />
   </div>
 </div>
 

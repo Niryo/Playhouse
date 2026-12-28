@@ -89,6 +89,8 @@ package final class UpdateManager {
     private static var idleWatches: Set<String> = []
 
     private let feedURL: URL
+    /// The manifest the release listing names for this app (`PlayhouseRelease.manifestAssetName(of:)`).
+    private let manifestAsset: String
     /// GitHub's latest-release listing, read when the feed link fails; a test's
     /// own listing when it sets one, and none for a test feed without one.
     private let releaseAPIURL: URL?
@@ -116,12 +118,14 @@ package final class UpdateManager {
         let targetInfo = Self.linuxPackageInfo
         channel = PlayhouseRelease.channel(of: targetInfo)
         feedURL = LinuxPackageRelease.feedURL
+        manifestAsset = LinuxPackageRelease.manifestAssetName
         releaseAPIURL = LinuxPackageRelease.releaseAPIURL
         publicKey = ReleaseSigningKey.publicKey
         #else
         let targetInfo = PlayhouseRelease.infoDictionary(ofBundle: target) ?? Bundle.main.infoDictionary ?? [:]
         channel = PlayhouseRelease.channel(of: targetInfo)
-        feedURL = overrides["__updateFeedURL"].flatMap(URL.init(string:)) ?? PlayhouseRelease.feedURL
+        manifestAsset = PlayhouseRelease.manifestAssetName(of: targetInfo)
+        feedURL = overrides["__updateFeedURL"].flatMap(URL.init(string:)) ?? PlayhouseRelease.feedURL(asset: manifestAsset)
         releaseAPIURL = overrides["__updateReleaseAPIURL"].flatMap(URL.init(string:))
             ?? (overrides["__updateFeedURL"] == nil ? PlayhouseRelease.latestReleaseAPIURL : nil)
         publicKey = overrides["__updatePublicKey"] ?? ReleaseSigningKey.publicKey
@@ -576,8 +580,23 @@ package final class UpdateManager {
     /// The app reports that it started. The installer waits for this before it
     /// keeps a new version. The answer carries the last install while its notice
     /// is shown (for a day, until it is opened), so the app can say what changed.
-    package func markLaunched() throws -> UpdateStatus {
+    ///
+    /// On Linux an app that is not the daemon's own process (the Electron window) names itself
+    /// with `desktopProcessID`, so the package installer can quit and reopen it as it does the GTK
+    /// app, which records itself (`LinuxPackageInstallCoordinator.RunningDesktop.publish(in:)`), and
+    /// passes the installer's `healthMarker`, which this answers with the version that opened.
+    package func markLaunched(desktopProcessID: Int32? = nil, healthMarker: String? = nil) throws -> UpdateStatus {
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        #if os(Linux)
+        if let desktopProcessID {
+            try LinuxPackageInstallCoordinator.RunningDesktop.publish(processID: desktopProcessID, in: stateDirectory)
+        }
+        defer {
+            if let healthMarker, !currentVersion.isEmpty {
+                LinuxPackageInstallCoordinator.confirmStartup(marker: healthMarker, version: currentVersion, in: stateDirectory)
+            }
+        }
+        #endif
         #if os(macOS)
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         FileManager.default.createFile(atPath: PlayhouseRelease.launchedMarker(stateDirectory: stateDirectory, build: build).path, contents: nil)
@@ -662,23 +681,18 @@ package final class UpdateManager {
             return try await ReleaseDownload.data(from: feedURL)
         } catch {
             // The release's asset list names the same file when the download link fails.
-            if let releaseAPIURL, let manifest = try? await Self.manifestThroughReleaseList(releaseAPIURL) {
+            if let releaseAPIURL, let manifest = try? await Self.manifestThroughReleaseList(releaseAPIURL, assetName: manifestAsset) {
                 return manifest
             }
             throw error
         }
     }
 
-    private static func manifestThroughReleaseList(_ listingURL: URL) async throws -> Data {
+    private static func manifestThroughReleaseList(_ listingURL: URL, assetName: String) async throws -> Data {
         struct Release: Decodable {
             struct Asset: Decodable { let name: String; let browser_download_url: String }
             let assets: [Asset]
         }
-        #if os(Linux)
-        let assetName = LinuxPackageRelease.manifestAssetName
-        #else
-        let assetName = PlayhouseRelease.manifestAssetName
-        #endif
         let listing = try await ReleaseDownload.data(from: listingURL)
         guard let asset = try JSONDecoder().decode(Release.self, from: listing).assets
             .first(where: { $0.name == assetName }),
@@ -794,7 +808,9 @@ package final class UpdateManager {
 /// Fetches release files from GitHub or, in tests, from a feed served on 127.0.0.1.
 package enum ReleaseDownload {
     package static func data(from url: URL) async throws -> Data {
-        var request = URLRequest(url: url, timeoutInterval: 30)
+        // A check must see the feed as it is now: a cached copy of the manifest or the release
+        // listing would hide a release published since the last check.
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("Playhouse", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {

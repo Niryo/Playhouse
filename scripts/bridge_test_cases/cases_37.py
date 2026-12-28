@@ -20,6 +20,7 @@ class BridgeTestCases37:
         second = self.create_task("Second step", provider="claude")["id"]
         waiting = self.create_task("Waiting step", provider="claude")["id"]
         self.assertEqual(self.dependency_ids(waiting), [], "A task starts with no dependencies.")
+        self.assertEqual(len(self.dependencies(waiting)["dependencies"]), 0)
 
         added = self.assert_success(self.call_cli(
             "task", "dependency", "add", waiting, "--on", first, "--on", second, extra_environment=environment
@@ -32,6 +33,7 @@ class BridgeTestCases37:
         self.assertEqual(self.dependency_ids(waiting), [first, second], "Adding a dependency the task has is skipped; the order stays.")
         listed = {task["id"]: task for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
         self.assertEqual(listed[waiting]["dependencyIDs"], [first, second], "task list carries the dependencies too.")
+        self.assertEqual(len(self.dependencies(waiting)["dependencies"]), 2)
         self.assertEqual(listed[first]["dependencyIDs"], [])
         self.assertEqual([task["id"] for task in self.dependencies(first)["dependents"]], [waiting], "A task lists the tasks that wait for it.")
         self.assertIsNone(self.assert_success(self.call_cli("task", "get", waiting)[0]).get("dependenciesMetAt"))
@@ -70,6 +72,7 @@ class BridgeTestCases37:
         self.assertIn("Fixture task description.", self.fixture_user_prompts(executable), "The task starts with its saved description.")
         self.assertIsNotNone(finished.get("dependenciesMetAt"), "The task records when its dependencies were met.")
         self.assertEqual(finished["dependencyIDs"], [first, second], "A started task keeps its dependencies listed.")
+        self.assertEqual(len(self.dependencies(waiting)["dependencies"]), 2)
         self.assertFalse(self.dependencies(waiting)["waiting"])
         again = self.assert_success(self.call_cli("task", "dependency", "start-ready", extra_environment=environment)[0])
         self.assertEqual(again["startedTaskIDs"], [], "A task starts after its dependencies once.")

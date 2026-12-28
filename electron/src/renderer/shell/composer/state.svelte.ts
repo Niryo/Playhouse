@@ -10,6 +10,7 @@
  * (including the ones this composer sends); a send shows its prompt at once as a local message
  * and the send's own stream only reports when the turn starts, its questions and how it ended.
  */
+import { SvelteSet } from 'svelte/reactivity'
 import type {
   ConversationMode, ConversationOperation, Effort, Goal, MentionCatalog, MentionItem, ModelOption, Outcome, PromptSuggestion,
   Provider, ProviderCapabilities, ProviderInstall, QueuedMessage, SlashMenu, SlashOutcome, Task, TurnResult, UserInputRequest
@@ -79,6 +80,20 @@ export function mentionSuggestions(catalog: MentionCatalog | undefined, query: s
 
 type Answer = { choice?: string; other: string; text: string }
 
+/**
+ * How a send that carried extras ended: `sent` (the turn ran, or the reader stopped it), `recorded`
+ * (the prompt reached the conversation, then the turn failed) or `failed` (it never got there).
+ */
+export type SendOutcome = 'sent' | 'recorded' | 'failed'
+/** What one send carries beside its typed text: the message to deliver, the chat's page context, and how it settles. */
+export type SendExtras = { message: string; contextPages?: string[]; newPage?: boolean; settle(outcome: SendOutcome): void }
+/**
+ * The send's extras the composer's host supplies (sendMessage's annotationPrompt, contextPageIDs and
+ * startsNewChatPage): the unsent review comments, which make a send possible on their own, and in
+ * the standalone chat the pages the message carries and whether it starts a new page.
+ */
+export type SendContext = { hasComments(): boolean; take(text: string): SendExtras }
+
 /** Foundation's reference date (2001-01-01 UTC) in Unix milliseconds: the store's draft revisions count seconds from it. */
 const referenceDate = 978_307_200_000
 
@@ -87,6 +102,13 @@ async function call<T>(operation: ConversationOperation): Promise<Outcome<T>> {
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+/** The chat's page choices with the pages a send's comments quote first (contextPageIDs), each once. */
+function withExtras(pages: { contextPages?: string[]; newPage?: boolean } | undefined, extras: SendExtras | undefined) {
+  const contextPages = [...new Set([...(extras?.contextPages ?? []), ...(pages?.contextPages ?? [])])]
+  const newPage = pages?.newPage === true || extras?.newPage === true
+  return { ...(contextPages.length ? { contextPages } : {}), ...(newPage ? { newPage: true } : {}) }
+}
 
 export class ComposerState {
   /** The editor's text and the images attached with it. */
@@ -98,6 +120,7 @@ export class ComposerState {
   private revision: number | undefined
   private autosave?: ReturnType<typeof setTimeout>
   private writes: Promise<void> = Promise.resolve()
+  private savedReads = 0
   /** Draft writes queued or running: a record read before they land is older than the composer. */
   private pendingWrites = 0
 
@@ -136,6 +159,8 @@ export class ComposerState {
   focusRequest = $state(0)
   edit = $state<EditorEdit | undefined>()
   caret = $state<number | undefined>()
+  /** The editor's selection (its start and length in UTF-16 units, as NSRange counts them). */
+  selection = $state({ location: 0, length: 0 })
   focused = $state(false)
 
   mentions = $state.raw<MentionCatalog | undefined>()
@@ -145,7 +170,7 @@ export class ComposerState {
   slashSelection = $state(0)
   private slashRead = 0
   private dismissedSlash: number | undefined
-  private listCommands = new Set<string>()
+  private listCommands = new SvelteSet<string>()
   private sendPressedAt = 0
   private sendsInFlight = 0
   /** Stops the reader asked for, so a send can tell that it ended by the reader's interrupt. */
@@ -165,8 +190,12 @@ export class ComposerState {
   private editID = 0
   private disposed = false
 
+  /** The provider the task's record last named; only a record that names another one is a switch. */
+  private savedProvider: string | undefined
+
   constructor(readonly taskID: string, readonly transcript: TranscriptStore | undefined, task: Task | undefined, private readonly isNew: boolean) {
     this.provider = task?.provider ?? 'claude'
+    this.savedProvider = task?.provider
     const saved = globalThis.localStorage?.getItem(this.modeKey)
     if (saved === 'plan') this.mode = 'plan'
     if (task) this.restoreDraft(task)
@@ -188,6 +217,10 @@ export class ComposerState {
   }
   get historyLoading(): boolean { return !!this.transcript && !this.transcript.loaded }
   get hasContent(): boolean { return this.draft.trim() !== '' || this.images.length > 0 }
+  /** The send's comments and page context, which the host wires (Composer). */
+  sendContext?: SendContext
+  /** A comment alone is sendable (hasSubmittableDraft counts pending annotations). */
+  get hasComments(): boolean { return this.sendContext?.hasComments() === true }
   get hasMessages(): boolean { return (this.transcript?.messages.length ?? 0) > 0 }
   /** ConversationProvider.assistantLabel(modelName:) for the selected model, as the empty conversation names it. */
   get assistantLabel(): string {
@@ -330,6 +363,9 @@ export class ComposerState {
 
   /** The reader edited the text: a save follows once they pause (scheduleDraftAutosave). */
   typed(text: string, readOnly: boolean) {
+    // Escape dismisses the current token. Deleting its slash frees that
+    // position for a new command, even at the start of an empty draft.
+    if (this.dismissedSlash !== undefined && text[this.dismissedSlash] !== '/') this.dismissedSlash = undefined
     this.draft = text
     clearTimeout(this.autosave)
     this.autosave = undefined
@@ -479,24 +515,61 @@ export class ComposerState {
     release?.()
     this.switchingProvider = false
     if (!result.ok) { this.error = result.message; return }
+    this.transcript?.changed()
+    await this.showProvider(provider, !remembersDefault)
+    if (provider === this.provider) void this.loadProviderNotice()
+  }
+
+  /**
+   * A switch another client saved (the CLI, another window). The model goes with the provider, so
+   * the next send never asks the new provider for the old one's model. A record read before this
+   * window's own switch still names the provider it had before, which is no switch back.
+   */
+  followProvider(provider: string | undefined) {
+    if (!provider || provider === this.savedProvider) return
+    this.savedProvider = provider
+    if (this.switchingProvider || provider === this.provider || !(provider in providerNames)) return
+    void this.showProvider(provider, true)
+  }
+
+  /**
+   * The draft and provider another client saved, for a conversation no board record covers (the
+   * standalone chat): reopening a chat read before shows them without waiting for its history read.
+   * Only the newest read applies, after this window's own saves; one a save overtook reads again.
+   */
+  async readSavedTask(): Promise<void> {
+    const read = ++this.savedReads
+    await this.writes.catch(() => {})
+    const writes = this.writes
+    const saved = await window.playhouse.task(this.taskID).catch(() => null)
+    if (this.disposed || read !== this.savedReads) return
+    if (writes !== this.writes) return this.readSavedTask()
+    if (!saved) return
+    this.adopt(saved)
+    this.followProvider(saved.provider)
+  }
+
+  /** Shows the saved provider with its own model, effort, model list and goal. */
+  private async showProvider(provider: string, cachedOnly: boolean) {
     this.provider = provider
     this.goal = undefined
-    this.transcript?.changed()
     this.models = []
+    // Until the daemon answers, a send names no model and so runs the one saved for the provider.
+    this.modelID = undefined
     const [model, effort] = await Promise.all([
       call<string | null>({ op: 'model.get', taskID: this.taskID }),
       call<Effort | null>({ op: 'effort.get', taskID: this.taskID })
     ])
-    if (provider !== this.provider) return
+    if (this.disposed || provider !== this.provider) return
     if (model.ok) this.modelID = model.value ?? undefined
     if (effort.ok && effort.value) this.effort = effort.value
     void call<ModelOption[]>({ op: 'models.cached', taskID: this.taskID, provider }).then(cached => {
       if (provider === this.provider && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
     })
     // A switch the reader chose loads the new provider's live list (loadModels(cachedOnly: !remembersDefault)).
-    void this.loadModels(!remembersDefault)
+    void this.loadModels(cachedOnly)
+    this.providerNotice = ''
     await this.loadGoalSupport()
-    void this.loadProviderNotice()
     if (this.supportsGoals) void this.loadGoal()
   }
 
@@ -605,6 +678,10 @@ export class ComposerState {
     return actionID
   }
 
+  /** Whether a send has to ask for the Suggestions from folder first, and how it asks (the task view sets them). */
+  needsFolder?: () => Promise<boolean>
+  requestFolder?: () => void
+
   /** Return (or Send): a schedule, a steer while a turn runs, else a new turn (submitDraft). */
   submit(readOnly: boolean, schedule?: () => void, actionID?: string) {
     if (readOnly || this.preparing) return
@@ -628,11 +705,18 @@ export class ComposerState {
   async send(options: { override?: string; startsImplementation?: boolean } = {}) {
     const transcript = this.transcript
     if (this.responding || this.preparing || this.historyLoading || this.userInputRequest) return
+    // isRepositoryRootConfigured: a send that needs the Suggestions from folder asks for it instead,
+    // keeping the draft (SuggestionsFolderPrompt.request).
+    if (this.needsFolder && await this.needsFolder()) { this.requestFolder?.(); return }
+    // Pending comments take precedence over Goal entry: they go to the conversation as a message.
+    const commented = this.hasComments && options.override === undefined
+    if (commented && this.enteringGoal && !options.startsImplementation) this.enteringGoal = false
     if (this.enteringGoal && !options.override && !options.startsImplementation) {
       const objective = this.draft.trim()
       if (!objective || objective.length > 4000) { this.error = 'Goal text must contain 1 to 4,000 characters.'; return }
       if (this.provider !== 'claude') { await this.setCodexGoal(objective); return }
       this.enteringGoal = false
+      this.supersedeGoalReads()
       this.goal = { objective, status: 'active' }
       return this.run(`/goal ${objective}`, this.draft, this.images, 'default', transcript, true)
     }
@@ -642,7 +726,7 @@ export class ComposerState {
       this.setMode('default')
       return this.run(planHandoff(this.draft), this.draft, this.images, 'default', transcript)
     }
-    if (!this.hasContent) return
+    if (!this.hasContent && !commented) return
     return this.run(this.draft, this.draft, this.images, this.mode, transcript)
   }
 
@@ -667,6 +751,7 @@ export class ComposerState {
         return
       }
       if (result.value) this.transcript?.noteGoal(result.value)
+      this.supersedeGoalReads()
       this.goal = result.value ?? { objective, status: 'active' }
     } finally {
       this.endResponding()
@@ -678,6 +763,9 @@ export class ComposerState {
     transcript: TranscriptStore | undefined, goalSet = false) {
     clearTimeout(this.autosave)
     this.autosave = undefined
+    // A send from the typed draft takes the unsent comments (and the pages they quote) with it.
+    const extras = restorable !== undefined && !goalSet ? this.sendContext?.take(message) : undefined
+    if (extras) message = extras.message
     const anchor = transcript?.lastRecordedID
     const local = transcript?.showLocalMessage(message, images)
     if (transcript) transcript.localSends++
@@ -713,7 +801,8 @@ export class ComposerState {
     const result = await new Promise<TurnResult>(resolve => {
       window.playhouse.runTurn({
         op: 'send', taskID: this.taskID, message, images, mode, model: this.modelID,
-        submission: restorable !== undefined ? { text: restorable, draftRevision: revision } : undefined, actionID
+        submission: restorable !== undefined ? { text: restorable, draftRevision: revision } : undefined, actionID,
+        ...withExtras(this.chatPages?.(), extras)
       }, update => {
         if (update.type === 'turn_starting' || update.type === 'started') this.preparing = false
         if (update.type === 'user_input' && update.userInputRequest && transcript) transcript.userInputRequest = update.userInputRequest
@@ -726,30 +815,48 @@ export class ComposerState {
     this.preparing = false
     if (transcript) transcript.localSends = Math.max(0, transcript.localSends - 1)
     this.focusRequest++
-    if (result.ok) {
+    const succeeded = () => {
       this.settled = this.draft
       this.revision = undefined
       void transcript?.refresh()
       void this.refreshQueue()
       void this.loadSuggestion()
       if (goalSet || this.goal) void this.loadGoal()
+    }
+    if (result.ok) {
+      extras?.settle('sent')
+      succeeded()
       return
     }
     const stopped = result.code === 'turn_stopped'
     // A user interrupt ends the turn without a send error.
     if (!stopped && (this.pausing || this.stopsRequested > stopsAtStart)) {
+      extras?.settle('sent')
       void transcript?.refresh()
       return
     }
     // The prompt may have reached the conversation before the failure: keep it and show the error.
     if (!stopped) {
-      const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor })
+      const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor, includeTask: result.code === 'bridge_closed' })
       if (check.ok && check.value.submissionIsRecorded) {
+        extras?.settle('recorded')
+        // Recovery can finish before the replacement daemon gets a watcher (the native
+        // sendFinishedWhileDaemonWasDown). A turn the restart cut off leaves a status message or
+        // its prompt pending or back in the draft; one that finished leaves none, and has its reply.
+        const settled = check.value.task
+        if (result.code === 'bridge_closed' && generation === this.sendGeneration && settled &&
+            settled.status !== 'In Progress' && !settled.statusMessage && !settled.pendingSubmittedPrompt && !(settled.hasUnsentDraft && settled.savedPrompt === message)) {
+          const rows = check.value.messages
+          const prompt = rows.slice().reverse().find(row => row.role === 'user' && row.text === message)
+          if (prompt?.turnID && rows.slice(rows.indexOf(prompt) + 1).some(row =>
+            row.role === 'assistant' && row.turnID === prompt.turnID && row.phase !== 'commentary')) return succeeded()
+        }
         void transcript?.refresh()
         this.error = result.message
         return
       }
     }
+    extras?.settle('failed')
     if (local) transcript?.removeLocalMessage(local)
     if (goalSet) { this.enteringGoal = true; this.goal = undefined }
     if (restorable !== undefined) {
@@ -976,21 +1083,46 @@ export class ComposerState {
 
   // MARK: Goal and suggestion
 
+  /** The goal was met by a turn that was still running, whose end records the achievement. */
+  private goalMetInTurn = false
+  private goalMetTurnID?: string
+  private goalReads = 0
+  private goalReadApplied = 0
+
+  /** The window changed the goal itself: a read begun before that no longer says what it is. */
+  private supersedeGoalReads() {
+    this.goalReadApplied = ++this.goalReads
+    if (this.transcript) this.transcript.completedGoalTurnID = undefined
+  }
+
   /** The task's Goal; `activeOnly` (a turn starting) replaces what shows only with an active Goal. */
   async loadGoal(activeOnly = false) {
+    const read = ++this.goalReads
+    const endedBefore = this.transcript?.completedGoalTurnID
     const result = await call<Goal | null>({ op: 'goal', taskID: this.taskID, action: 'get' })
     if (this.disposed || !result.ok) return
     if (activeOnly && result.value?.status !== 'active') return
+    // Reads can overlap (a turn's end, its send's own end); one that a newer read overtook is stale.
+    if (read < this.goalReadApplied) return
+    this.goalReadApplied = read
     const goal = result.value ?? undefined
     const transcript = this.transcript
+    // An unmet goal wasn't met by a turn that had ended when this read began; one that ended since may have.
+    if (transcript && goal?.status !== 'complete' && transcript.completedGoalTurnID === endedBefore) transcript.completedGoalTurnID = undefined
     if (goal && transcript) {
       // A goal this window saw pursued and now finds met was met by the turn that just ended: its
       // row follows that turn's last recorded message (refreshGoalAfterTurn), once the history has
       // it. A goal already met when the conversation opens follows its objective's turn.
-      const metHere = goal.status === 'complete' && !!this.goal && this.goal.status !== 'complete'
-      if (metHere) await transcript.refresh()
-      if (this.disposed) return
-      transcript.noteGoal(goal, metHere ? transcript.timeline.latestTurnID : undefined)
+      const metHere = goal.status === 'complete' && (this.goalMetInTurn || (!!this.goal && this.goal.status !== 'complete'))
+      const waits = () => metHere && transcript.goalTurnPending(this.provider)
+      if (goal.status === 'complete' && !transcript.goalIsRecorded(goal) && !waits()) await transcript.refresh()
+      if (this.disposed || read < this.goalReadApplied) return
+      // Codex names the turn that ended, or (its end was missed) it is the one that ran when the goal
+      // was first seen met; a Claude goal was met by the newest one.
+      if (!metHere) this.goalMetTurnID = undefined
+      else if (waits()) this.goalMetTurnID ??= transcript.latestTurnID
+      const turnID = this.provider === 'codex' ? transcript.completedGoalTurnID ?? this.goalMetTurnID : metHere ? transcript.timeline.latestTurnID : undefined
+      this.goalMetInTurn = !transcript.noteGoal(goal, turnID, waits()) && metHere
     }
     this.goal = goal
   }
@@ -999,6 +1131,7 @@ export class ComposerState {
     const goal = this.goal
     if (!goal) return
     if (action === 'resume' && this.provider === 'claude') {
+      this.supersedeGoalReads()
       this.goal = { ...goal, status: 'active' }
       return this.run(`/goal ${goal.objective}`, undefined, [], 'default', this.transcript)
     }
@@ -1007,6 +1140,7 @@ export class ComposerState {
     const result = await call<Goal | null>({ op: 'goal', taskID: this.taskID, action })
     if (!result.ok) { this.error = result.message; return }
     if (action !== 'clear' && result.value) this.transcript?.noteGoal(result.value)
+    this.supersedeGoalReads()
     this.goal = action === 'clear' ? undefined : result.value ?? { ...goal, status: action === 'pause' ? 'paused' : 'active' }
   }
 
@@ -1072,6 +1206,31 @@ export class ComposerState {
     }
   }
 
+  /** The suggestion the reader asked to edit over typed text, until Keep Draft or Replace (suggestionAwaitingReplaceConfirmation). */
+  suggestionAwaitingReplace = $state.raw<PromptSuggestion | undefined>()
+
+  /**
+   * editPromptSuggestion: puts the suggestion in the composer for the reader to change and send
+   * themselves. Text they typed is replaced only after they confirm (PromptSuggestions.editReplacesDraft).
+   */
+  editSuggestion() {
+    const suggestion = this.suggestion
+    if (!suggestion) return
+    const typed = this.draft.trim()
+    if (typed && typed !== suggestion.text.trim()) {
+      this.suggestionAwaitingReplace = suggestion
+      return
+    }
+    this.putSuggestionInComposer(suggestion)
+  }
+
+  /** putPromptSuggestionInComposer: the composer's own edit path, autosaved as the task's draft like typing. */
+  putSuggestionInComposer(suggestion: PromptSuggestion) {
+    this.suggestionAwaitingReplace = undefined
+    this.typed(suggestion.text, false)
+    this.focusRequest++
+  }
+
   // MARK: Menus
 
   /** The `@` mention the caret is in, unless Escape dismissed the one at its location. */
@@ -1102,7 +1261,18 @@ export class ComposerState {
       void call<MentionCatalog>({ op: 'mentions', taskID: this.taskID }).then(result => { if (result.ok) this.mentions = result.value })
     } else if (mention?.query !== undefined) this.mentionSelection = Math.min(this.mentionSelection, Math.max(0, this.mentionItems.length - 1))
     const slash = this.slashMatch
-    if (!slash) { this.slash = undefined; return }
+    if (!slash) {
+      this.slash = undefined
+      // A first edit can contain both the command and its filter before the
+      // catalog has answered (fast typing or paste). Ask about the full query,
+      // but only show a list after the daemon recognizes the command.
+      const candidate = this.focused && slashQuery(this.draft, offset, () => true)
+      if (candidate && candidate.from !== this.dismissedSlash) {
+        this.slashSelection = 0
+        void this.readSlash(candidate.query)
+      } else this.slashRead++
+      return
+    }
     if (slash.query === slashBefore && this.slash) return
     this.slashSelection = 0
     void this.readSlash(slash.query)
@@ -1113,7 +1283,15 @@ export class ComposerState {
     const result = await call<SlashMenu>({ op: 'slash.list', taskID: this.taskID, query, draft: this.draft })
     if (read !== this.slashRead || !result.ok) return
     for (const command of result.value.commands) if (command.list) this.listCommands.add(command.name)
+    if (result.value.command && result.value.list) this.listCommands.add(result.value.command.name)
+    if (this.slashMatch?.query !== query) return
     this.slash = result.value
+    // A list still checking something slower (the MCP servers' sign-ins) is asked again in full,
+    // and replaces the quick one when it answers for the same query.
+    if (!result.value.list?.pending) return
+    const complete = await call<SlashMenu>({ op: 'slash.list', taskID: this.taskID, query, draft: this.draft, complete: true })
+    if (read !== this.slashRead || !complete.ok) return
+    this.slash = complete.value
   }
 
   /**
@@ -1128,6 +1306,11 @@ export class ComposerState {
     return { ...menu, commands: menu.commands.filter(command => command.name.startsWith(name)) }
   }
 
+  /** A bare slash offers no menu when every command plugin is disabled. */
+  get emptySlashCatalog() {
+    return this.slashMatch?.query === '' && this.slash?.commands.length === 0 && !this.slash.list
+  }
+
   get slashRows(): number {
     const menu = this.slashMenu
     if (!menu || !this.slashMatch) return 0
@@ -1136,7 +1319,7 @@ export class ComposerState {
 
   /** The open menu takes the arrows, Return, Tab and Escape before the editor (ChatEditorKey). */
   key(key: EditorKey): boolean {
-    if (this.slashMatch && this.slash) {
+    if (this.slashMatch && this.slash && !this.emptySlashCatalog) {
       const count = this.slashRows
       if (key === 'dismiss') { this.dismissedSlash = this.slashMatch.from; this.slash = undefined; return true }
       if (count === 0) return false
@@ -1175,7 +1358,7 @@ export class ComposerState {
     let item: string | undefined
     if (menu.list && menu.command) {
       const row = menu.list.items[index]
-      if (!row || row.disabled) return
+      if (!row || (row.disabled && !button)) return
       command = menu.command.name
       item = row.id
     } else {
@@ -1187,7 +1370,9 @@ export class ComposerState {
     this.slash = undefined
     this.dismissedSlash = match.from
     const draft = this.draft
-    const result = await call<SlashOutcome>({ op: 'slash.run', taskID: this.taskID, command, item, button, draft })
+    const result = await window.playhouse.conversation({
+      op: 'slash.run', taskID: this.taskID, command, item, button, draft
+    }, this.confirm) as Outcome<SlashOutcome>
     this.dismissedSlash = undefined
     if (!result.ok) {
       this.replace(match.from, match.to, '')
@@ -1195,7 +1380,36 @@ export class ComposerState {
       return
     }
     this.replace(match.from, match.to, result.value.text ?? '')
-    for (const call of result.value.hostCalls) this.hostCall(call)
+    for (const call of result.value.hostCalls) if (call.name !== 'confirm') this.hostCall(call)
+  }
+
+  /**
+   * The standalone chat's page choices a send carries (its Recalling chips and New page), read and
+   * cleared as the send starts; a task's composer has none.
+   */
+  chatPages: (() => { contextPages?: string[]; newPage?: boolean }) | undefined
+
+  /** Asks the user a command's ui.confirm question (the window's plugin alert). */
+  confirm: ((question: { title: string; message: string; confirm: string; destructive: boolean }) => Promise<boolean>) | undefined
+
+  /** The draft and selection a composer placement's plugin reads (PluginComposerContext). */
+  pluginContext() {
+    const location = Math.min(Math.max(0, this.selection.location), this.draft.length)
+    const length = Math.min(Math.max(0, this.selection.length), this.draft.length - location)
+    return { draft: this.draft, selection: { location, length, text: this.draft.slice(location, location + length) } }
+  }
+
+  /** A plugin's `Playhouse.ui.composer` edit, applied to the draft and its selection (applyPluginComposerEdit). */
+  pluginEdit(edit: { kind: string; text?: string }) {
+    const { selection: { location, length } } = this.pluginContext()
+    const text = edit.text ?? ''
+    switch (edit.kind) {
+      case 'setDraft': this.edit = { id: ++this.editID, from: 0, to: this.draft.length, text }; break
+      case 'insertText': this.edit = { id: ++this.editID, from: location + length, to: location + length, text }; break
+      case 'replaceSelection': this.edit = { id: ++this.editID, from: location, to: location + length, text, select: true }; break
+      default: break
+    }
+    this.focusRequest++
   }
 
   /** Window actions a command asked for (the headless host records them). */

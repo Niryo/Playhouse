@@ -5,6 +5,7 @@ import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { clickStop, openTask } from './support/transcript'
 import { exists, waitForFile } from './support/transcript-tools'
 import { taskRecord } from './support/transcript-turns'
+import { agentIsAlive, agentManifests } from './support/transcript-resume'
 
 /**
  * Stop with background work (Electron 09): a Claude turn whose tool started a child process asks
@@ -33,6 +34,16 @@ const backgroundWorkConfirmation = (page: Page) => page.getByRole('alertdialog',
 
 const CASE = 'test_claude_confirms_stop_of_background_process'
 
+/** assertMenuRowsUnique: every row of the open provider menu has its own identifier and title. */
+async function expectMenuRowsUnique(page: Page) {
+  const rows = await page.getByRole('menu').locator('[role^="menuitem"]').evaluateAll(items => items.map(item =>
+    ({ id: item.getAttribute('data-testid') ?? '', title: item.textContent?.trim() ?? '' })))
+  expect(rows.length, 'The menu lists its providers.').toBeGreaterThan(1)
+  expect(rows.every(row => row.id && row.title), `Every row is named: ${JSON.stringify(rows)}`).toBe(true)
+  expect(new Set(rows.map(row => row.id)).size, `Each row is listed once: ${JSON.stringify(rows)}`).toBe(rows.length)
+  expect(new Set(rows.map(row => row.title)).size, `Each row is titled once: ${JSON.stringify(rows)}`).toBe(rows.length)
+}
+
 // case-contract: test_claude_confirms_stop_of_background_process | Stopping a Claude turn with a running background process asks for confirmation. Declining keeps the turn and its process alive. Confirming stops the turn and kills its child even when the child is in a separate process group. A provider switch can then be saved, and a fresh task read keeps the selected provider and Waiting Response status.
 test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) => {
   test.setTimeout(120_000)
@@ -47,6 +58,7 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
   for (const path of [childMarker, ready, `${executable}.interrupt-received`, release, `${executable}.stop-ack-only`]) rmSync(path, { force: true })
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
 
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
@@ -91,8 +103,7 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
     await menu.click()
     const choice = page.getByTestId('conversation-provider-codex')
     await expect(choice).toBeVisible({ timeout: 5_000 })
-    // assertMenuRowsUnique
-    for (const id of ['codex', 'claude', 'opencode']) expect(await page.getByTestId(`conversation-provider-${id}`).count(), `The ${id} row appears at most once.`).toBeLessThanOrEqual(1)
+    await expectMenuRowsUnique(page)
     await choice.click()
     await expect.poll(() => taskRecord(playhouse, taskID).conversationProvider, {
       timeout: 15_000, message: 'Selecting a different provider should save after Stop even without a terminal event.'
@@ -106,5 +117,70 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
   } finally {
     if (exists(ready)) writeFileSync(release, 'acknowledge interrupt\n')
     if (pid > 0 && processIsAlive(pid)) { try { process.kill(pid, 'SIGKILL') } catch {} }
+  }
+})
+
+const CODEX_CASE = 'test_codex_confirms_stop_of_active_background_terminal'
+
+// case-contract: test_codex_confirms_stop_of_active_background_terminal | A running Codex turn with a background terminal requires confirmation before stopping. Declining keeps the terminal running. Confirming terminates that thread's terminal, settles the turn even if the interrupt is unanswered, and allows a switch to Claude while the shared Codex server stays alive.
+test('test_codex_confirms_stop_of_active_background_terminal', async ({ playhouse }) => {
+  test.setTimeout(120_000)
+  const title = 'Codex active background stop'
+  const taskID: string = playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt,
+    '--root', playhouse.repository('primary'), '--provider', 'codex').id
+  expect(taskID, 'The CLI should create the Codex task.').toBeTruthy()
+  const executable = playhouse.codexFixture('hold-interrupt')
+  for (const suffix of ['interrupt-ready', 'interrupt-received', 'background-state', 'history']) rmSync(`${executable}.${suffix}`, { force: true })
+  const terminalState = (): { running?: Record<string, unknown>; terminated?: string[] } => {
+    try { return JSON.parse(readFileSync(`${executable}.background-state`, 'utf8')) } catch { return {} }
+  }
+  const runningCount = () => Object.keys(terminalState().running ?? {}).length
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
+  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui')
+  const app = await playhouse.launch()
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  try {
+    await openTask(page, title)
+    await expect(composer(page)).toBeVisible({ timeout: 10_000 })
+    await typeInComposer(page, 'Hold until stopped with a Codex background command.')
+    await page.getByTestId('send-message-button').click()
+    const stop = page.getByTestId('pause-response-button')
+    await expect(stop, 'Stop should be enabled while the turn runs.').toBeEnabled({ timeout: 15_000 })
+    await expect.poll(runningCount, { timeout: 15_000, message: 'The Codex turn should start one background terminal.' }).toBe(1)
+    const server = agentManifests(playhouse).find(entry => entry.kind === 'codex' && agentIsAlive(entry.manifest.process))?.manifest.process
+    expect(server, 'A live shared Codex server is recorded.').toBeTruthy()
+
+    await clickStop(stop)
+    const confirmation = backgroundWorkConfirmation(page)
+    await expect(confirmation, 'Stopping a turn with a background terminal should ask for confirmation.').toBeVisible({ timeout: 5_000 })
+    await confirmation.getByRole('button', { name: 'Keep Running', exact: true }).click()
+    await expect(confirmation, 'Keep Running should close the confirmation.').toHaveCount(0, { timeout: 5_000 })
+    expect(taskRecord(playhouse, taskID).status, 'Keep Running should leave the task In Progress.').toBe('In Progress')
+    expect(runningCount(), 'Keep Running should leave the background terminal running.').toBe(1)
+
+    await clickStop(stop)
+    await expect(confirmation, 'Stopping again should ask again.').toBeVisible({ timeout: 5_000 })
+    await attachScreenshot(page, CODEX_CASE, 'Stop confirmation with a live Codex turn')
+    await attachElementScreenshot(confirmation, CODEX_CASE, 'Codex active turn confirmation choices')
+    await confirmation.getByRole('button', { name: 'Stop All', exact: true }).click()
+
+    // switchProviderAfterStop(taskID:provider: "claude")
+    const menu = page.getByTestId('conversation-provider-menu')
+    await expect(menu).toBeEnabled({ timeout: 5_000 })
+    await menu.click()
+    const choice = page.getByTestId('conversation-provider-claude')
+    await expect(choice).toBeVisible({ timeout: 5_000 })
+    await expectMenuRowsUnique(page)
+    await choice.click()
+    await expect.poll(() => taskRecord(playhouse, taskID).conversationProvider, {
+      timeout: 15_000, message: 'Selecting Claude should save after Stop even though the interrupt is unanswered.'
+    }).toBe('claude')
+    await attachScreenshot(page, CODEX_CASE, 'Switched to Claude after Stop All')
+
+    expect(terminalState().terminated, "Stop All should terminate the thread's background terminal.").toEqual(['49264'])
+    expect(agentIsAlive(server), 'The same shared Codex server stays alive.').toBe(true)
+  } finally {
+    if (exists(`${executable}.interrupt-ready`)) writeFileSync(`${executable}.interrupt-release`, 'acknowledge interrupt\n')
   }
 })

@@ -160,13 +160,26 @@ class BridgeTestHelpers01:
         # a fresh CLI read no longer implies a fresh provider. Stop this test's own
         # fixture provider (its path is unique to the test) so the next call
         # relaunches it and loads the thread again, as after a provider restart.
-        subprocess.run(["pkill", "-f", str(executable)], check=False)
+        # The daemon may relaunch it on its own at once, which is a fresh provider too, so only the
+        # processes running now have to go.
+        def running():
+            return set(subprocess.run(["pgrep", "-f", str(executable)], capture_output=True, text=True).stdout.split())
+
+        stopping = running()
+        if stopping:
+            subprocess.run(["kill", *stopping], check=False, capture_output=True)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if subprocess.run(["pgrep", "-f", str(executable)], capture_output=True).returncode != 0:
+            if not stopping & running():
                 return
             time.sleep(0.05)
-        self.fail(f"The fixture provider did not stop: {executable}")
+        survivors = []
+        for pid in sorted(stopping & running()):
+            listing = subprocess.run(["ps", "-o", "pid=,ppid=,pgid=,stat=,args=", "-p", pid], capture_output=True, text=True).stdout.strip()
+            status = Path(f"/proc/{pid}/status")
+            signals = [line for line in status.read_text().splitlines() if line.startswith(("State", "Sig", "ShdPnd"))] if status.exists() else []
+            survivors.append(f"{listing} {signals}")
+        self.fail(f"The fixture provider did not stop: {executable}: {survivors}")
     def assert_success(self, response):
         self.assertTrue(response.get("ok"), response.get("error"))
         return response.get("result")
@@ -373,6 +386,39 @@ class BridgeTestHelpers01:
         connection.settimeout(10)
         connection.connect(str(self.bridge_socket(service)))
         return connection
+
+    def subscribe_to_events(self, store_changes):
+        """Subscribes to the daemon's events, with storeChanges as a window that draws from the bridge."""
+        connection = self.open_bridge_connection(arguments.service_name)
+        payload = json.dumps({
+            "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe",
+            "arguments": {"storeChanges": True} if store_changes else {},
+            "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
+            "worktreeDirectory": str(self.worktree_directory),
+        }).encode("utf-8")
+        connection.sendall(struct.pack(">I", len(payload)) + payload)
+        return connection
+
+    @staticmethod
+    def bridge_event_types(connection, seconds):
+        """The types of the events a subscriber hears within the time, up to its first store_changed."""
+        connection.settimeout(0.2)
+        types, buffer, deadline = [], b"", time.monotonic() + seconds
+        while time.monotonic() < deadline and "store_changed" not in types:
+            try:
+                chunk = connection.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            buffer += chunk
+            while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
+                length = struct.unpack(">I", buffer[:4])[0]
+                message = json.loads(buffer[4:4 + length])
+                buffer = buffer[4 + length:]
+                if message.get("kind") == "event":
+                    types.append(message["value"].get("type"))
+        return types
 
     @staticmethod
     def daemon_log_pids(service):

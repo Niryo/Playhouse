@@ -98,18 +98,7 @@ package struct PluginSurfaceView: PHView {
     /// The app events a change of the plugin's context amounts to: its task
     /// moving to another column, and each of its saved values changing.
     package static func events(from old: [String: PluginValue], to new: [String: PluginValue]) -> [PluginEvent] {
-        var events: [PluginEvent] = []
-        if let task = new["task"]?.object, let id = task["id"]?.string, old["task"]?.object?["id"]?.string == id,
-           let from = old["task"]?.object?["status"]?.string, let to = task["status"]?.string, from != to {
-            events.append(.statusChanged(taskID: id, from: from, to: to))
-        }
-        let oldState = old["state"]?.object ?? [:], newState = new["state"]?.object ?? [:]
-        if let pluginID = new["plugin"]?.object?["id"]?.string {
-            for key in Set(oldState.keys).union(newState.keys).sorted() where oldState[key] != newState[key] {
-                events.append(.stateChanged(pluginID: pluginID, key: key, value: newState[key] ?? .null))
-            }
-        }
-        return events
+        PluginContext.changeEvents(from: old, to: new)
     }
 
     @PHViewBuilder

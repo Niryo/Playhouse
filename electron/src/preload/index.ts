@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   moveTask: (taskID, status, options) => ipcRenderer.invoke('move-task', taskID, status, options ?? {}),
   renameTask: (taskID, title) => ipcRenderer.invoke('rename-task', taskID, title),
   deleteTask: taskID => ipcRenderer.invoke('delete-task', taskID),
+  takeLifecycleResetNotice: () => ipcRenderer.invoke('take-lifecycle-reset-notice'),
   startTask: taskID => ipcRenderer.invoke('start-task', taskID),
   epics: () => ipcRenderer.invoke('epics'),
   labels: () => ipcRenderer.invoke('labels'),
@@ -57,9 +58,10 @@ contextBridge.exposeInMainWorld('playhouse', {
   openExternal: url => ipcRenderer.invoke('open-external', url),
   saveDraft: (taskID, prompt) => ipcRenderer.invoke('save-draft', taskID, prompt),
   discardIfEmpty: taskID => ipcRenderer.invoke('discard-if-empty', taskID),
-  windowInfo: () => ipcRenderer.invoke('window-info'),
+  windowInfo: (boardMounted) => ipcRenderer.invoke('window-info', boardMounted),
   windowControl: action => ipcRenderer.invoke('window-control', action),
   setMinimumWidth: width => ipcRenderer.invoke('minimum-width', width),
+  openPluginsMenu: () => ipcRenderer.invoke('open-plugins-menu'),
   openCatalog: () => ipcRenderer.invoke('open-catalog'),
   setHighlight: enabled => ipcRenderer.invoke('set-highlight', enabled),
   onCommand(callback) {
@@ -84,6 +86,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   },
   symbol: name => ipcRenderer.invoke('symbol', name),
   renderCatalog: (page, events) => ipcRenderer.invoke('render-catalog', page, events),
+  loadImage: url => ipcRenderer.invoke('load-image', url),
   highlight: () => ipcRenderer.invoke('highlight'),
   onSelectAll(callback) {
     const listener = () => callback()
@@ -93,6 +96,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   history: (taskID, request) => ipcRenderer.invoke('history', taskID, request ?? {}),
   messageImages: (taskID, messageIDs) => ipcRenderer.invoke('message-images', taskID, messageIDs),
   toolCalls: (taskID, group, offset) => ipcRenderer.invoke('tool-calls', taskID, group, offset),
+  subagentHistory: (taskID, activity) => ipcRenderer.invoke('subagent-history', taskID, activity),
   standaloneChat: () => ipcRenderer.invoke('standalone-chat'),
   cachedModels: (taskID, provider) => ipcRenderer.invoke('cached-models', taskID, provider),
   openLink: url => ipcRenderer.invoke('open-link', url),
@@ -151,7 +155,25 @@ contextBridge.exposeInMainWorld('playhouse', {
       void ipcRenderer.invoke('unwatch-conversation', token).catch(() => {})
     }
   },
-  conversation: operation => ipcRenderer.invoke('conversation', operation),
+  conversation: async (operation, confirm) => {
+    if (!confirm || operation.op !== 'slash.run') return ipcRenderer.invoke('conversation', operation)
+    const token = crypto.randomUUID()
+    const channel = 'slash-confirm-' + token
+    const ask = async (_event: Electron.IpcRendererEvent, id: string, args: Record<string, unknown>) => {
+      let answer = false
+      try {
+        answer = await confirm({
+          title: typeof args.title === 'string' ? args.title : '', message: typeof args.message === 'string' ? args.message : '',
+          confirm: typeof args.confirm === 'string' && args.confirm ? args.confirm : 'OK', destructive: args.destructive === true
+        })
+      } finally {
+        ipcRenderer.send('slash-answer', id, answer)
+      }
+    }
+    ipcRenderer.on(channel, ask)
+    try { return await ipcRenderer.invoke('conversation', operation, token) }
+    finally { ipcRenderer.removeListener(channel, ask) }
+  },
   recordDiagnostic: (diagnostic, actionID) => ipcRenderer.invoke('record-diagnostic', diagnostic, actionID),
   runTurn(request, event, ended) {
     const token = crypto.randomUUID()
@@ -179,6 +201,14 @@ contextBridge.exposeInMainWorld('playhouse', {
   chooseImages: () => ipcRenderer.invoke('choose-images'),
   encodeImages: files => ipcRenderer.invoke('encode-images', files),
   monitor: operation => ipcRenderer.invoke('monitor', operation),
+  skills: operation => ipcRenderer.invoke('skills', operation),
+  async mcpStatus(taskID, update) {
+    const token = crypto.randomUUID()
+    const listener = (_event: unknown, from: string, payload: any) => { if (from === token) update(payload) }
+    ipcRenderer.on('skills-mcp-status-update', listener)
+    try { return await ipcRenderer.invoke('skills-mcp-status', taskID, token) } finally { ipcRenderer.off('skills-mcp-status-update', listener) }
+  },
+  revealSkillPath: path => ipcRenderer.invoke('skills-reveal', path),
   onMonitorsChange(callback) {
     const listener = () => callback()
     ipcRenderer.on('monitors-changed', listener)
@@ -187,6 +217,13 @@ contextBridge.exposeInMainWorld('playhouse', {
   schedulerAgent: () => ipcRenderer.invoke('scheduler-agent'),
   openLoginItems: () => ipcRenderer.invoke('open-login-items'),
   homeDirectory: () => ipcRenderer.invoke('home-directory'),
+  updates: () => ipcRenderer.invoke('updates'),
+  onUpdates(callback) {
+    const listener = (_event: unknown, state: any) => callback(state)
+    ipcRenderer.on('updates', listener)
+    return () => { ipcRenderer.off('updates', listener) }
+  },
+  updateAction: action => ipcRenderer.invoke('update-action', action),
   onHighlight(callback) {
     const listener = (_event: unknown, enabled: unknown) => callback(enabled === true)
     ipcRenderer.on('highlight', listener)
@@ -200,5 +237,31 @@ contextBridge.exposeInMainWorld('playhouse', {
   },
   agentAccount: (action, provider) => ipcRenderer.invoke('agent-account', action, provider),
   agentsInfoPlugin: () => ipcRenderer.invoke('agents-info-plugin'),
-  setAgentsInfoCollapsed: collapsed => ipcRenderer.invoke('set-agents-info-collapsed', collapsed)
+  setAgentsInfoCollapsed: collapsed => ipcRenderer.invoke('set-agents-info-collapsed', collapsed),
+  pluginList: () => ipcRenderer.invoke('plugin-list'),
+  pluginMode: () => ipcRenderer.invoke('plugin-mode'),
+  onPluginsChange(callback) {
+    const listener = (_event: unknown, mode: any) => callback(mode)
+    ipcRenderer.on('plugins-changed', listener)
+    return () => { ipcRenderer.off('plugins-changed', listener) }
+  },
+  onAppFocus(callback) {
+    const listener = () => callback()
+    ipcRenderer.on('app-focus', listener)
+    return () => { ipcRenderer.off('app-focus', listener) }
+  },
+  pluginAction: action => ipcRenderer.invoke('plugin-action', action),
+  openPluginSurface: (token, spec) => ipcRenderer.invoke('open-plugin-surface', token, spec),
+  closePluginSurface: token => ipcRenderer.invoke('close-plugin-surface', token),
+  pluginSurface: (token, operation) => ipcRenderer.invoke('plugin-surface', token, operation),
+  onPluginSurface(callback) {
+    const listener = (_event: unknown, token: string, frame: any) => callback(token, frame)
+    ipcRenderer.on('plugin-surface-frame', listener)
+    return () => { ipcRenderer.off('plugin-surface-frame', listener) }
+  },
+  onPluginCommand(callback) {
+    const listener = (_event: unknown, command: any) => callback(command)
+    ipcRenderer.on('plugin-command', listener)
+    return () => { ipcRenderer.off('plugin-command', listener) }
+  }
 } satisfies Bridge)

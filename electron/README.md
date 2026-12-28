@@ -42,9 +42,7 @@ turn (the sent message, the reply, a question form) as soon as it is sent. Back 
 nobody added work to (`task delete --if-empty`), and returns.
 
 `shell/shortcuts.ts` mirrors `AppShortcut`. Every shell button with a shortcut names it in its
-hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The
-composer, Skills page and Settings show only their frames here; their ports fill them in. The Plugin Catalog stays a window on both platforms; the Linux
-app's catalog page over the board is left to the plugins port.
+hover hint, as `AtomShortcut.help` does ("Create a new task (⌘N)", "(Ctrl+N)" on Linux). The Plugin Catalog opens in a separate window on both platforms.
 
 ## Board and task lifecycle
 
@@ -303,7 +301,11 @@ The panels beside and over a conversation run the daemon commands the CLI runs, 
   handle unless locked (kept in `localStorage`), read the newest ten and older ones ten at a time,
   search by title, and jump to a page by reading only its window (`conversation history --page`,
   then `--after` as the reader scrolls), with Latest and Jump to bottom returning. The New page
-  plus, the New page and Recalling chips sit above the composer.
+  plus, the New page and Recalling chips sit above the composer. The chat's composer sends, steers
+  and stops through the task composer's `ComposerState` (Return sends; a send carries the
+  Recalling chips as `contextPages` and New page as `newPage`), its Stop shows while a turn runs or
+  a question waits (Send takes its place once the draft has text, except while a question waits),
+  and the agent's question form is the transcript's last row, as in a task's conversation.
 - **Parallel pages** (`shell/chat/ParallelBubbles.svelte`, `bubbles.svelte.ts`): Send in parallel
   asks on a new page in a bubble beside the chat (`chat bubble send`), which answers, opens in a
   panel, and closes back into the chat at its placeholder (`chat bubble close`), which can't happen
@@ -389,10 +391,73 @@ Default and Save. Every value goes through the daemon's `settings.*` commands, t
 the page shows, it rereads them every half second, as the native view polls, so a CLI change shows
 at once and a draft being edited is kept. Return saves a number field, and a refusal raises the
 native alert. Choosing a theme refetches the app's settings, which repaints the window. The
-Choose… panel is the system's (titled Suggestions from, with Use This Folder). The macOS-only
-Updates section belongs to the packaging port. The Suggestions from prompt (at launch, and for a
+Choose… panel is the system's (titled Suggestions from, with Use This Folder). The
+General tab also shows Updates. The Suggestions from prompt (at launch, and for a
 send or schedule without a folder) isn't ported yet; New Task and the composer work without a
 folder, and the picker's Change… opens the system folder panel, then reopens on the new folder.
+
+## Installed plugins
+
+The macOS application menu and Linux title bar share the Plugins menu built in
+`main/plugins-ipc.ts`. Add Plugin mode places the creation controls in the board,
+task and chat. The editor uses the daemon's authoring sessions, draft preview,
+publish, discard and restore operations. Reload Plugins runs `plugin.refresh`.
+The registry compares script digests as well as versions so editing an entry file
+replaces its running instance. Changes to saved state update props in place.
+
+Each mounted surface subscribes to a Swift `PluginRuntime` through the daemon.
+The renderer draws committed trees with the atom registry. It returns control
+events and answers window actions for that placement. Swift checks host permissions
+and handles storage, network and bridge calls. A handler error appears in its own
+surface. Subscribers close on unmount, with a short retention period for inline
+surfaces moving between the conversation sidebar and rail. Slash commands use
+the same command manager as the CLI. Each interactive confirmation resumes the
+pending handler once.
+
+## Skills, Rules & MCP
+
+`shell/SkillsPage.svelte` is TaskConversationComposerView's modal card: 403 points wide, at most
+760 tall, over a backdrop that makes the conversation inert. The task sidebar's Skills button
+(`open-skills-button`) or Shift-Command-K opens it. Its header comes from `skills/gallery.ts`'s
+`header`, the page's icon, then Skills | Rules | MCP (`skills-kind-picker`) and the close button.
+It shows one of three sections, each with its own atom trees built from shared helpers (search
+field, anchor bar, group header, card, badge):
+
+- `skills/SkillsSection.svelte`, with `gallery.ts` and SkillsPageModel ported as `model.ts`. This
+  is the same tree the catalog's SkillsPage.js draws.
+- `skills/RulesSection.svelte`, with `rules.ts`.
+- `skills/McpSection.svelte`, with `mcp.ts`.
+
+Each section reads the task's catalog through the daemon's `skills.*`, `rules.*` and `mcp.*`
+commands, the ones the CLI runs. They go through `window.playhouse.skills`, and
+`src/main/skills.ts` checks every command and argument against a whitelist. File skills are
+listed first; Claude Code's built-ins follow from the provider session.
+
+Rows show hover hints (Popover `hover`), provider marks, flags and an actions menu. They cover:
+
+- Use, Enable or Disable, Edit…, and Reveal in Finder (`skills-reveal`).
+- The moves between repository, global and private.
+- Make Available Outside Playhouse… and Remove Outside Link.
+- Delete…, which confirms through `Alert.svelte`.
+
+A press and hold starts selecting several skills; Fix and Delete then act on the selection.
+
+The editor and New panels slide up over the page (`skills/PanelLayer.svelte`). They put the
+document's text in a plain text area (`DocumentEditor.svelte`), reached through the stable
+`editor` slot, and offer an Edit | Preview picker (Markdown with a frontmatter table) and
+Command-S. Escape closes an open panel first, then ends a selection, then closes the page; an
+open alert or menu takes its own Escape.
+
+Fix with Agent creates the task through `*.fix`. The page leaves the task's prompt in
+`skills/fixPrompts.ts` and opens the task, whose composer sends that prompt once its empty
+conversation shows. Use puts the skill's command at the start of the composer's draft
+(`Composer.useSkill`).
+
+MCP sign-in status streams each provider's answer as it arrives (`mcpStatus`, the daemon's
+`mcp.status` with `progress`). In standalone chat, the composer opens the same gallery over the board
+beside the main sidebar. Use inserts the token into the chat draft. A main sidebar page
+can also toggle a companion using the standalone transcript, page history and composer.
+The companion closes with its page and accepts card text drops into the unsent draft.
 
 ## Agents info
 
@@ -458,14 +523,16 @@ again only on its `monitors-changed` event.
 Background work stays in the daemon and its login item (the scheduler agent), as natively, so a
 running Electron window adds no second scheduler, monitor runner or status sound. The native board
 registers the login item when it shows; the daemon also rechecks it after each schedule and
-monitor change, so a schedule set from this window runs while the app is closed. The popover
+monitor change, so a schedule set from this window runs while the app is closed. The packaged macOS app
+ships the agent's LaunchAgent plist (`electron-builder.cjs` runs `scripts/write-scheduler-agent.py`, as the
+native build does); development builds have no bundle to register it from. The popover
 reads `schedule agent` and, while macOS waits for the user to allow the login item, shows the
 native notice with Open Settings (Login Items). The Scheduled Tasks popover's copy of that notice
 comes from its plugin's `schedules.needsLoginItemsApproval` prop, with the plugin sidebar's port. The app holds a single-instance lock: a second
 launch quits and brings the existing board back (restored, shown and focused), and the Dock icon
 reopens a board when none is open. Native Playhouse registers no URL scheme and posts no system
-notifications, so neither does Electron; Check for Updates arrives with the updater port, and the
-Status sounds setting is on the Settings page (see Settings).
+notifications, so neither does Electron; Check for Updates is in the app menu (see "Packaging
+and updates") and the Status sounds setting is on the Settings page (see Settings).
 
 ## Design system and atoms
 
@@ -480,8 +547,8 @@ animation honors Reduce Motion) and `selection.ts` (Select All scoped like AppKi
 
 `src/renderer/atoms` draws every plugin atom (`Atom<Type>.svelte`, found by `registry.ts`) from
 the tree the daemon's plugin runtime renders; overlays and controls build on Bits UI. Plugins ▸
-Plugin Catalog opens the atom pages (the native catalog's JavaScript pages, rendered by
-`plugin render`), and Debug ▸ Highlight Native Atoms outlines each atom as a container (orange)
+Plugin Catalog opens the atom pages (the native catalog's JavaScript pages running live
+through `plugin.surface.subscribe`; snapshot capture uses `plugin render`), and Debug ▸ Highlight Native Atoms outlines each atom as a container (orange)
 or a leaf (green), persisted in the profile's `electron-preferences.json`.
 
 `capture-atoms.mjs <output>` captures every fixture of `scripts/atom-snapshots/catalog-fixtures.json`
@@ -500,12 +567,75 @@ separate Swift store, preferences, managed worktrees and a socket derived
 from the bridge service name.
 
 For packaging, point `PLAYHOUSE_BIN` at production binaries and run
-`pnpm pack` for an unpacked build or
+`pnpm run pack` for an unpacked build or
 `pnpm build && pnpm exec electron-builder --config electron-builder.cjs`
-for the configured platform target. Distribution signing is external.
-The packaged app ignores the development overrides. macOS uses the Swift
+for the configured platform target (see "Packaging and updates"). The
+packaged app ignores the development overrides. macOS uses the Swift
 worktree identity `we1ec700000000001` under Playhouse/Worktrees. Linux
 sets XDG_DATA_HOME to the app's dedicated Playhouse Electron folder.
+
+## Packaging and updates
+
+`electron-builder.cjs` bundles the Swift CLI and daemon from `PLAYHOUSE_BIN` (beside the
+executable in `Contents/MacOS` on macOS, in `resources/bin` on Linux), the daemon's plugin
+runtime (`Resources/PluginRuntime`) and node-pty's addon and spawn helper (unpacked from the
+asar). The environment picks the build: `PLAYHOUSE_VERSION` and `PLAYHOUSE_BUILD_NUMBER`,
+`PLAYHOUSE_GIT_COMMIT`, `PLAYHOUSE_RELEASE_CHANNEL=stable` for a release, the signing
+certificate in `PLAYHOUSE_ELECTRON_SIGNING_IDENTITY` (ad hoc otherwise) and
+`PLAYHOUSE_ELECTRON_TEST_ID` for a test build. It uses the installed `electron` runtime and
+node-pty's prebuilds, so packaging downloads and compiles nothing.
+
+The bundle is `Playhouse Electron.app` (`com.playhouse.electron`, the `playhouse-electron`
+package on Linux) and names itself Playhouse in the menu bar. It installs beside the native
+`Playhouse.app` and never replaces it: its own bundle identifier, its own data folder (the
+worktree identity above, so an existing native store is never opened or migrated by it) and its
+own release feed. `PlayhouseReleaseFeedAsset` in its Info.plist names `playhouse-electron-release.json`,
+which the daemon's UpdateManager reads instead of `playhouse-release.json`, so neither app is
+offered the other's archive. `scripts/release.sh --electron` packages it around the same signed
+Release CLI and daemon, checks it with its own `update verify-bundle`, and attaches
+`Playhouse-Electron-<version>.zip` and its signed manifest to the same GitHub release;
+`scripts/install-release.sh --electron` installs it.
+
+Updates stay the daemon's: `src/main/updates.ts` is the native UpdateController's loop over the
+same bridge commands (`update launched`, a launch check at every start, the hourly automatic
+check, `update download` with its progress, `update install` once agents are idle or right away
+for Restart now, and following the installer through `update status`), and `bridge.ts`
+`update()` sends a request refused as `daemon_exiting`, or one that finds no daemon while the
+installer swaps the bundle, again to the next daemon. Main sends each window the state; the
+title bar's update button and notice (`shell/updates/UpdatePill.svelte`, with What's new),
+Settings → Updates and, on Linux, the status bar under the title bar are built from atoms in
+`shell/updates/model.ts` with the native identifiers and texts. Check for Updates… in the app
+menu is enabled only on a release build that can check. The installer asks the running app to
+quit through the `com.playhouse.app.update.quit` notification naming its bundle (or SIGTERM on
+Linux); main quits on it, and the installer reopens the new version on the same data folder and
+bridge service. A test build (`PLAYHOUSE_ELECTRON_TEST_ID` with `.e2e.`) also keeps a test's
+profile, bridge service and socket, and opens the debugging port in
+`PLAYHOUSE_E2E_REMOTE_DEBUGGING_PORT`, so a test can drive the copy the installer reopened.
+
+The update cases (`tests/updates.spec.ts`, `tests/updates-own-app.spec.ts`) build that test
+build once per input digest (`tests/support/updates.ts`), install a stable 0.1.0 copy of it with
+`scripts/make-update-fixture.py` and serve its signed 0.2.0 feed with
+`scripts/serve-update-feed.py`.
+
+On Linux the release is the arm64 `playhouse-electron` Debian package (electron-builder's own
+Linux target is only an AppImage, which is not an update channel), built by
+`scripts/package-linux.sh --electron` (`scripts/linux/build-electron-deb.sh`, from the inputs
+`scripts/linux/electron-deb-inputs.sh` prepares on the Mac: Electron's checksum-verified
+linux-arm64 runtime, its Node headers for node-pty's addon, and `out/`). It installs in
+`/usr/lib/playhouse-electron` beside the native `/usr/lib/playhouse`, with the CLI, daemon and
+`playhouse-package-installer` in `resources/bin` and its own polkit action
+(`com.playhouse.electron.update`). The daemon tells the two packages apart by the folder it runs
+from (`LinuxPackageRelease.Package`), so each reads its own manifest
+(`playhouse-electron-linux-release.json` and `playhouse-linux-release.json`), accepts only its own
+archive name and package, and stages in its own root cache. The window plays the GTK app's
+LinuxUpdateController part (`src/main/linux-package.ts`): `update launched` names its main process
+(`desktopProcessID`), so the installer can quit it with SIGTERM and reopen it, and answers the
+installer's `PLAYHOUSE_UPDATE_HEALTH_MARKER` with the version that opened; when the daemon queues
+an install, the window starts its polkit authorization from its own session with
+`playhouse-cli update start-pending`. `scripts/test-linux-electron-update-docker.sh` (with the
+fixtures `scripts/build-linux-update-fixtures.sh --electron` builds) installs the 0.1.10 package in
+native arm64 Docker, updates it from the window's Update button to 0.1.11 through pkexec and APT
+with a task kept across the update, and rolls a 0.1.12 whose app cannot start back to 0.1.11.
 
 ## Recovery and verification
 
@@ -544,12 +674,12 @@ PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 \
 scripts/test-linux-remote.sh electron /tmp/electron-results [--case ID]
 ```
 
-The Linux runner downloads, installs and builds nothing for these runs. On the Mac,
+The Linux runner builds the Swift binaries and node-pty addon offline. On the Mac,
 `scripts/linux/electron-bundle.sh` runs `pnpm check` and `pnpm build` and sends the built `out/`
 with every run. It also prepares a dependencies archive (`node_modules` plus the
-checksum-verified Electron Linux x64 runtime), cached in `~/Library/Caches/Playhouse/electron-linux`
+checksum-verified Electron Linux x64 runtime and Node headers), cached in `~/Library/Caches/Playhouse/electron-linux`
 by lockfile and installed in a staging directory from the lockfile alone. The runner keeps
-that archive by content digest, so it is uploaded only when the lockfile changes. The app
+that archive by content digest, so it is uploaded only when its contents change. The app
 archive is byte-stable, so an unchanged rerun transfers nothing for either archive.
 Node, the libraries Electron loads, and PulseAudio (so status sounds are recorded as played
 at volume 0) come from the runner image.

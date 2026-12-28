@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, dragToDone, expectTaskIn } from './support/board'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { clickPointer, onScreenWindowCount } from './support/d-native-steps'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { appPID, bringToFront, movePointer, screenFrame } from './support/screen'
 
 /**
  * The Backlog's epics (PlayhouseUITests+Cases37: epics): grouping, progress, the epic lists,
@@ -21,7 +23,7 @@ async function openCardMenu(page: Page, testID: string) {
 
 const GROUPS = 'test_epic_groups_backlog_tasks_and_reports_progress'
 // case-contract: test_epic_groups_backlog_tasks_and_reports_progress | An epic groups board tasks under a title and can be renamed (in the window from its right-click menu): tasks join it at creation or later, a task added to another epic leaves its first one, and removed tasks stay on the board as ordinary tasks; every task record names its epic. The epic counts its tasks as waiting (Backlog), in progress (In Progress, Waiting Response, Review or Blocked) and done, keeps started and done tasks as members with their statuses (in the window its in progress and done counts list those titles, and a title opens its task), and saves whether it is open across fresh CLI reads (in the window, opening it from its header leaves the Backlog column where it was, and the header's help tag doesn't come back over the counts the click uncovered while the pointer stays on the header). It can be marked done only once every task is done, which takes it off the epic list (epic list --all still shows it); a task of it leaving Done, a task added to it, or reopening it returns it to the list. Blank titles, unknown epics, removing a task that isn't a member, and marking an unfinished or empty epic done are rejected without changing anything.
-test('test_epic_groups_backlog_tasks_and_reports_progress', async ({ playhouse }) => {
+test('test_epic_groups_backlog_tasks_and_reports_progress', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('status-transition-ui')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
@@ -79,9 +81,32 @@ test('test_epic_groups_backlog_tasks_and_reports_progress', async ({ playhouse }
   // The header opens the epic, and the choice is saved: its progress header counts the started
   // tasks as in progress, over its waiting task's card.
   const backlogLeft = (await backlog.boundingBox())!.x
-  await toggle.click()
+  // On macOS the system pointer clicks the header, since only it raises AppKit's help tag, a window
+  // of its own.
+  const system = process.platform === 'darwin'
+  const pid = await appPID(app)
+  let windowsAlone = 0
+  if (system) {
+    await bringToFront(app)
+    movePointer(4, 4)
+    await page.waitForTimeout(1_000)
+    windowsAlone = onScreenWindowCount(pid)
+    const header = await screenFrame(app, toggle)
+    const [x, y] = [Math.round(header.x + header.width / 2), Math.round(header.y + header.height / 2)]
+    for (const offset of [-12, -6, 0]) movePointer(x + offset, y)
+    await expect.poll(() => onScreenWindowCount(pid), { timeout: 10_000, message: "Resting on the header shows its help tag." }).toBeGreaterThan(windowsAlone)
+    clickPointer(x, y)
+  } else {
+    await toggle.click()
+  }
   await expect(insideEpic(2), 'Opening the epic shows its waiting task inside it.').toBeVisible({ timeout: 5_000 })
   expect(Math.abs((await backlog.boundingBox())!.x - backlogLeft), 'Opening the epic leaves the Backlog column where it was.').toBeLessThanOrEqual(1)
+  if (system) {
+    // The pointer rests on the header: its help tag, hidden by the click, stays away from the counts below it.
+    await page.waitForTimeout(2_500)
+    expect(onScreenWindowCount(pid), "The header's help tag doesn't come back over the epic's counts after the click.").toBe(windowsAlone)
+    movePointer(4, 4)
+  }
   await expect(toggle).toHaveAttribute('data-accessibility-value', 'Expanded')
   await expect.poll(() => epic(playhouse, epicID).isExpanded, { timeout: 5_000, message: 'Opening the epic is saved.' }).toBe(true)
   await expect(el(`epic-progress-${epicID}`), 'The open epic heads its tasks with its progress.').toBeVisible()

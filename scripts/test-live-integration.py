@@ -9,6 +9,7 @@ installed CLI and its existing sign-in; nothing is mocked.
 """
 
 import argparse
+import errno
 import fcntl
 import json
 import os
@@ -240,7 +241,22 @@ class LiveWorkspace:
             marker.is_file() and marker.read_text(encoding="utf-8") == MARKER_VALUE
             and worktree_marker.is_file() and worktree_marker.read_text(encoding="utf-8") == WORKTREE_MARKER_VALUE
         ):
-            shutil.rmtree(self.root)
+            # The daemon may still be writing its last records here, which can put a file back
+            # into a folder rmtree has just emptied; only that is retried, and only briefly.
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    shutil.rmtree(self.root)
+                    return
+                except FileNotFoundError:
+                    if not self.root.exists():
+                        return
+                    if time.monotonic() >= deadline:
+                        raise
+                except OSError as error:
+                    if error.errno != errno.ENOTEMPTY or time.monotonic() >= deadline:
+                        raise
+                time.sleep(0.2)
         else:
             raise RuntimeError(f"Refusing to remove integration workspace without valid workspace and worktree ownership markers: {self.root}")
 
@@ -279,7 +295,7 @@ def scenario_plan_edit_resume_and_reload(ws):
 
     first_history, first_events = ws.stream_turn(
         task_id,
-        f"Edit the committed baseline files in both selected repositories. In {first.name}, append exactly the line '{primary_marker}' to playhouse-primary.txt. In {second.name}, append exactly the line '{secondary_marker}' to playhouse-secondary.txt. Then run a shell command that prints PLAYHOUSE_FIRST_TURN_COMMAND_OK. Do not edit other files. Reply with a short summary.",
+        f"Edit the committed baseline files in this task's two selected folders, {first} and {second}, directly in place. In {first.name}, append exactly the line '{primary_marker}' to playhouse-primary.txt. In {second.name}, append exactly the line '{secondary_marker}' to playhouse-secondary.txt. Then run a shell command that prints PLAYHOUSE_FIRST_TURN_COMMAND_OK. Do not edit other files. Reply with a short summary.",
     )
     require(primary_marker in primary_file.read_text(encoding="utf-8"), "First turn did not change the primary repository file.")
     require(secondary_marker in secondary_file.read_text(encoding="utf-8"), "First turn did not change the secondary repository file.")
@@ -350,6 +366,15 @@ def scenario_steer_active_turn(ws):
     return "steer into an active turn"
 
 
+def stop_turn(ws, task_id):
+    # Claude reports a running command as background work, so Stop first asks for the confirmation the app shows.
+    stopped = ws.run_cli("conversation", "stop", task_id)
+    if stopped.get("confirmationID"):
+        require(stopped["interrupted"] is False, f"An unconfirmed Stop must leave the turn running: {stopped}")
+        stopped = ws.run_cli("conversation", "stop", task_id, "--confirm-background-work", stopped["confirmationID"])
+    return stopped
+
+
 def scenario_stop_active_turn(ws):
     task_id = ws.create_task(f"{ws.provider} stop integration")["id"]
     # The output token is built from pieces so it never appears in the command text itself.
@@ -357,7 +382,7 @@ def scenario_stop_active_turn(ws):
     try:
         turn.wait_for(lambda event: activity_is_running(event, "sleep 120"), 180, "the long command to start")
         stopped_at = time.monotonic()
-        stopped = ws.run_cli("conversation", "stop", task_id)
+        stopped = stop_turn(ws, task_id)
         require(stopped == {"interrupted": True}, f"Stop should reach the turn owned by another process: {stopped}")
     except BaseException:
         turn.process.terminate()
@@ -387,7 +412,7 @@ def scenario_stop_right_after_send(ws):
     try:
         wait_for_in_progress(ws, task_id)
         stopped_at = time.monotonic()
-        stopped = ws.run_cli("conversation", "stop", task_id)
+        stopped = stop_turn(ws, task_id)
         stop_seconds = time.monotonic() - stopped_at
         require(stopped == {"interrupted": True}, f"Stop right after send should take effect: {stopped}")
     except BaseException:
@@ -757,7 +782,12 @@ def scenario_cross_provider_handoff(ws):
     require(orders == sorted(orders), "The mixed transcript timeline is not ordered.")
     require(not any("<playhouse-handoff-context>" in message["text"] for message in final["messages"]), "Handoff context leaked into the visible transcript.")
     reopened = ws.run_cli("conversation", "history", task_id)
-    require([m["id"] for m in reopened["messages"]] == [m["id"] for m in final["messages"]], "A fresh connection reloaded a different mixed transcript.")
+    kept = reopened["messages"][:len(final["messages"])]
+    require([m["id"] for m in kept] == [m["id"] for m in final["messages"]], f"A fresh connection reloaded a different mixed transcript: {[m['id'] for m in final['messages']]} became {[m['id'] for m in reopened['messages']]}")
+    # Playhouse may have started its private outcome turn since the last reply; nothing else may follow it.
+    later = reopened["messages"][len(kept):]
+    require(not later or later[0]["role"] == "user" and later[0]["text"].startswith("Playhouse internal outcome nudge:")
+            and len({m["turnID"] for m in later}) == 1, f"Only Playhouse's outcome turn may follow the reply: {later}")
     return "Claude ⇄ Codex handoff"
 
 

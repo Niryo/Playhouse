@@ -39,7 +39,7 @@ const setClipboard = (app: ElectronApplication, text: string) => app.evaluate(({
 const press = (page: Page, key: string) => page.keyboard.press(`ControlOrMeta+${key}`)
 
 // case-contract: test_markdown_atom_renders_formatted_markdown | The Plugin Catalog lists the Markdown atom, whose page renders Markdown atoms into formatted native text with no plugin error: its skill sample shows its frontmatter as a table of its entries (release-notes) with no raw --- fences, a heading without its # marks that is taller than the body text, a paragraph whose bold, italic and inline code show without their markers, bullet and numbered list items, a quote with a leading bar, all in one selectable text view whose select-all copy takes the heading, list and quote together as shown text (no Markdown marks, frontmatter or code), while a Markdown without selectable lets nothing be selected or copied; a Swift code block card, a table with its cells and the text after a rule; a Markdown whose frontmatter is hide shows only its body, and a Markdown given raw string children renders them as Markdown (a heading without its ## marks). `plugin render` reports a Markdown atom from its text prop or from its string children with no errors and its props as given, including the raw quote marker in the catalog source, while a frontmatter other than table or hide, a mistyped size or selectable, an atom child, or an event the atom doesn't raise is reported in errors with exit 1.
-test('test_markdown_atom_renders_formatted_markdown', async ({ playhouse }) => {
+test('test_markdown_atom_renders_formatted_markdown', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const app = await playhouse.launch()
   await app.firstWindow()
   const catalog = await openCatalog(app)

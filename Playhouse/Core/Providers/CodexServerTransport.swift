@@ -199,9 +199,9 @@ extension CodexAppServerClient {
             modelID: modelID, cwd: workspace.cwd.path, roots: workspace.roots.map(\.path), developerInstructions: developerInstructions,
             mcpServers: workspace.mcpBridge?.codexServersJSON
         )
-        // Goal reads and writes don't change how the thread runs, so any loaded
-        // copy serves them. Resuming again would also fail for a thread started
-        // in this process that has no rollout yet.
+        // Goal calls take any loaded copy as it is, even one loaded with another model or
+        // instructions: the turns a Goal then runs on its own keep those until the next send.
+        // Resuming again would also fail for a thread started in this process that has no rollout yet.
         if let loaded = resumedThreadParameters[threadID], reusingLoadedThread || loaded == currentParameters,
            transportIsRunning, initialized {
             return

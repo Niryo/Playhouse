@@ -110,7 +110,7 @@
       {#if agents.length}
         <span class="heading">Agents used</span>
         {#if agents.length === 1}
-          <SubagentRow agent={agents[0]} />
+          <SubagentRow agent={agents[0]} {store} />
         {:else}
           {@const key = `group:${agentGroupID}`}
           <button type="button" class="group" data-testid={agentGroupID} aria-expanded={store.expanded.has(key)}
@@ -118,7 +118,7 @@
             <PHIcon name={store.expanded.has(key) ? 'chevron.down' : 'chevron.right'} size={9} /><span>{agents.length} agents</span>
           </button>
           {#if store.expanded.has(key)}
-            {#each agents as agent (agent.id)}<SubagentRow {agent} />{/each}
+            {#each agents as agent (agent.id)}<SubagentRow {agent} {store} />{/each}
           {/if}
         {/if}
       {/if}

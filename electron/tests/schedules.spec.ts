@@ -1,8 +1,12 @@
 import type { Page } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { holdLock } from './support/locks'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { packagedTestApp } from './support/updates'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * Scheduled and recurring tasks (PlayhouseUITests+Cases24: schedules): the composer's schedule
@@ -39,6 +43,7 @@ async function openTask(page: Page, title: string) {
   }
   await card(page, title).click()
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 async function replaceComposerText(page: Page, text: string) {
@@ -108,9 +113,38 @@ async function closeScheduleHintAndReturnToPage(page: Page) {
   await openScheduledTasksPopover(page)
 }
 
+/**
+ * Forgets one key of this profile's path-named preferences suite, as the native case runs
+ * `defaults delete`; Linux Foundation keeps the suite as <suite>.plist.
+ */
+function forgetPreference(playhouse: Playhouse, key: string) {
+  const suite = join(playhouse.root, 'preferences')
+  if (process.platform === 'darwin') {
+    spawnSync('/usr/bin/defaults', ['delete', suite, key])
+    return
+  }
+  const result = spawnSync('python3', ['-I', '-c', `
+import os, plistlib, sys, tempfile
+path = sys.argv[1] + ".plist"
+try:
+    with open(path, "rb") as source:
+        preferences = plistlib.load(source)
+except FileNotFoundError:
+    preferences = {}
+preferences.pop(sys.argv[2], None)
+staging = tempfile.NamedTemporaryFile(dir=os.path.dirname(path), delete=False)
+plistlib.dump(preferences, staging)
+staging.close()
+os.replace(staging.name, path)
+`, suite, key], { encoding: 'utf8' })
+  expect(result.status, result.stderr).toBe(0)
+}
+
 const ONCE = 'test_schedule_one_time_task_fires_when_due'
 // case-contract: test_schedule_one_time_task_fires_when_due | A task whose conversation hasn't started is scheduled once (the composer's schedule hint, or schedule set --once); scheduling saves the prompt as the schedule's own payload without starting a turn, keeps the task in Backlog with a clock badge, and lists it in schedule list. A task with its own title keeps it, while an untitled task scheduled once (from the composer or schedule set) shows Generating title… and is then named from its prompt by the provider's title turn, as a first send would, without starting a conversation turn. Removing the schedule in the hint before Send turns the clock button off and returns Send to sending. A time in the past or a blank prompt is rejected with invalid_argument. A tick before the time does nothing; a tick 30 minutes after it, inside the one-hour grace period, sends the scheduled prompt to the provider, clears the schedule, and the task follows the ordinary board lifecycle. A second tick doesn't run it again. An existing conversation still shows scheduling, offers one-time messages only, preserves its lifecycle state, keeps the scheduled message in the composer as its unsent draft while Send returns to sending, and sends the due message, including edits made to that draft since it was scheduled, to that same task and conversation, preserving its Claude session or Codex thread identifier; once it is sent, the draft is cleared from storage and from the open composer. The app bundle carries the scheduler LaunchAgent (<bundle-id>.scheduler.plist running playhouse-cli schedule tick every 60 seconds), and a plain tick on the real clock fires a schedule that has come due.
 test('test_schedule_one_time_task_fires_when_due', async ({ playhouse }) => {
+  // The packaged test build is made here when no earlier case made it.
+  test.setTimeout(900_000)
   const claude = playhouse.claudeFixture('claude-fixture-ui-schedule-once')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = claude
   const app = await playhouse.launch()
@@ -220,16 +254,38 @@ test('test_schedule_one_time_task_fires_when_due', async ({ playhouse }) => {
   await expect(el('schedule-task-button')).toHaveAttribute('data-accessibility-value', 'On')
   await attachScreenshot(page, ONCE, 'existing-conversation-with-a-scheduled-follow-up')
   await attachElementScreenshot(composer, ONCE, 'scheduled-follow-up-waits-in-the-composer')
-  // The draft's autosave (an edit made after scheduling is what gets sent), the transcript and
-  // the composer clearing once the message is sent belong to the conversation ports (outstanding).
+  // The message waits in the composer, so an edit made there is what gets sent.
+  await replaceComposerText(page, 'Send an edited scheduled follow-up.')
+  await expect.poll(() => record(playhouse, taskID).savedPrompt, { timeout: 10_000, message: 'The edit is saved as the draft.' }).toBe('Send an edited scheduled follow-up.')
   const followUpAt = new Date(followUpSchedule.scheduledAt!)
   expect(tick(playhouse, new Date(followUpAt.getTime() + 600_000)).fired.map(run => run.taskID), 'The message runs in the original conversation.').toEqual([taskID])
-  await expect.poll(() => playhouse.claudePrompts(claude).includes('Send a scheduled follow-up.'), { timeout: 30_000, message: 'The scheduled message is sent.' }).toBe(true)
+  await expect.poll(() => playhouse.claudePrompts(claude).includes('Send an edited scheduled follow-up.'), { timeout: 30_000, message: 'The edited message is sent.' }).toBe(true)
+  expect(playhouse.claudePrompts(claude), "The text from before the edit isn't sent.").not.toContain('Send a scheduled follow-up.')
   const delivered = record(playhouse, taskID)
   expect(delivered.claudeSessionID, 'The follow-up stays in the original Claude session.').toBe(originalSessionID)
+  await expect(page.locator('[data-testid^="user-message-"]').and(page.getByRole('group', { name: 'Send an edited scheduled follow-up.', exact: true })).first(),
+    'The scheduled follow-up appears in the existing conversation transcript.').toBeAttached({ timeout: 10_000 })
   expect(delivered.schedule, 'The one-time schedule clears after it fires.').toBeUndefined()
+  await expect(composer, 'Sending the scheduled message clears it from the composer.').toHaveText('', { timeout: 10_000 })
   await expect.poll(() => record(playhouse, taskID).hasUnsentDraft, { timeout: 10_000, message: 'The sent message is no longer a draft.' }).toBe(false)
   await attachScreenshot(page, ONCE, 'scheduled-follow-up-delivered-in-the-existing-conversation')
+  await attachElementScreenshot(composer, ONCE, 'composer-empty-after-the-scheduled-message-was-sent')
+  // The packaged app carries the scheduler LaunchAgent, which fires schedules while it is closed. It is macOS's; Linux uses a systemd timer.
+  if (process.platform === 'darwin') {
+    const contents = join(packagedTestApp(), 'Contents')
+    const property = (path: string) => {
+      const read = spawnSync('plutil', ['-convert', 'json', '-o', '-', path], { encoding: 'utf8' })
+      expect(read.status, `${path} is a readable property list: ${read.stderr}`).toBe(0)
+      return JSON.parse(read.stdout)
+    }
+    const bundleIdentifier = property(join(contents, 'Info.plist')).CFBundleIdentifier
+    const agent = property(join(contents, `Library/LaunchAgents/${bundleIdentifier}.scheduler.plist`))
+    expect(agent.Label).toBe(`${bundleIdentifier}.scheduler`)
+    expect(agent.BundleProgram).toBe('Contents/MacOS/playhouse-cli')
+    expect(agent.ProgramArguments).toEqual(['playhouse-cli', 'schedule', 'tick'])
+    expect(agent.StartInterval, 'The agent ticks every minute while the app is closed.').toBe(60)
+    expect(existsSync(join(contents, agent.BundleProgram.replace('Contents/', ''))), 'The agent runs the bundled CLI.').toBe(true)
+  }
 
   const soonID = createClaudeTask(playhouse, 'Due on the real clock')
   const soon = new Date(Date.now() + 3_000)
@@ -341,6 +397,8 @@ test('test_schedule_recurring_template_hidden_and_spawns_runs', async ({ playhou
   const surface = el('plugin-surface-scheduled-tasks')
   expect(Math.abs((await surface.boundingBox())!.width - 400), 'Scheduled Tasks is a popover, not a page over the board.').toBeLessThanOrEqual(30)
   await expect(el('board-title'), 'The board stays in view behind the popover.').toBeVisible()
+  // isHittable: the popover doesn't cover the board's title (trial checks it without pressing).
+  await el('board-title').click({ trial: true, timeout: 5_000 })
   const row = el(`scheduled-task-row-${templateID}`)
   await expect(row).toBeVisible({ timeout: 10_000 })
   await expect(el(`scheduled-task-title-${templateID}`)).toHaveText('Daily standup')
@@ -364,6 +422,15 @@ test('test_schedule_recurring_template_hidden_and_spawns_runs', async ({ playhou
   expect(playhouse.claudePrompts(claude)).toContain('Tell me a story.')
   expect(savedMode(runID), 'A run saves no mode of its own.').toBeUndefined()
   await expect.poll(() => reviewModes(runID), { timeout: 15_000, message: "The run reached Review in its schedule's Manual mode." }).toEqual(['manual'])
+  // Saving PR for the tasks saved while PR was the default (the bridge's once-only pass, which
+  // runs again once its flag is forgotten) leaves a run whose schedule exists inheriting its
+  // schedule's mode.
+  const pinPasses = () => playhouse.diagnostics().filter(event => event.event === 'plugin.pull_request_mode.pinned').length
+  const pinPassesBefore = pinPasses()
+  forgetPreference(playhouse, 'existingTaskPullRequestModesPinned')
+  expect(savedMode(runID), 'A run whose schedule exists keeps no mode of its own.').toBeUndefined()
+  expect(savedMode(templateID), "A schedule's chosen mode is kept.").toBe('manual')
+  await expect.poll(pinPasses, { timeout: 5_000, message: 'Saving PR for existing tasks ran again once its flag was forgotten.' }).toBe(pinPassesBefore + 1)
   // task pr mode reads a run's mode through its schedule's, and saves a choice for the run,
   // Manual included, as the run's own, so it overrides its schedule's.
   const cliMode = (taskID: string) => playhouse.cli<{ mode: string }>('task', 'pr', 'mode', taskID).mode
@@ -437,6 +504,10 @@ test('test_schedule_recurring_template_hidden_and_spawns_runs', async ({ playhou
   await expect(el(`task-card-${templateID}`), 'Clearing the schedule puts the task on the board.').toBeVisible({ timeout: 10_000 })
   expect(playhouse.cli<{ deleted: boolean }>('task', 'delete', templateID).deleted).toBe(true)
   await expect(el(`task-card-${templateID}`), 'The deleted schedule leaves the board.').toHaveCount(0, { timeout: 10_000 })
+  // A run whose schedule is gone was in PR mode while PR was the default, so it gets PR saved as its own.
+  forgetPreference(playhouse, 'existingTaskPullRequestModesPinned')
+  expect(savedMode(runID), 'A run whose schedule was deleted gets PR saved as its own.').toBe('pr')
+  await expect.poll(pinPasses, { timeout: 5_000, message: 'Saving PR for existing tasks ran again once its flag was forgotten.' }).toBe(pinPassesBefore + 2)
 })
 
 const EDIT = 'test_scheduled_task_edit_and_page_management'
@@ -552,6 +623,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await el('scheduled-tasks-empty-new-task-button').click()
   await expect(el('schedule-hint'), 'The empty-state New Task still opens the schedule hint on an empty popover.').toBeVisible({ timeout: 10_000 })
   await expect(el('schedule-title-field'), 'The empty-state New Task starts on Recurring after a deletion too.').toBeVisible({ timeout: 5_000 })
+  await attachScreenshot(page, EDIT, 'empty-popover-new-task-after-deleting-the-schedule')
   await closeScheduleHintAndReturnToPage(page)
   await el('scheduled-new-task-button').click()
   await expect(el('schedule-hint'), 'The header New Task still opens the schedule hint on an empty popover.').toBeVisible({ timeout: 10_000 })
@@ -621,6 +693,7 @@ test('test_scheduled_task_edit_and_page_management', async ({ playhouse }) => {
   await attachScreenshot(page, EDIT, 'reopened-conversation-with-a-scheduled-message-still-sends')
   await attachElementScreenshot(el('schedule-task-button'), EDIT, 'clock-on-for-the-scheduled-message')
   await attachElementScreenshot(composer, EDIT, 'scheduled-message-waits-in-the-reopened-composer')
+  await attachElementScreenshot(send, EDIT, 'send-still-sends')
   const movedFollowUp = await moveScheduledTimeInHint(page)
   await el('schedule-done-button').click()
   await expect(el('schedule-hint')).toHaveCount(0)

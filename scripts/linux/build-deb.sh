@@ -22,6 +22,8 @@ if [[ ! "$version" =~ ^[0-9][0-9A-Za-z.+~-]*$ ]]; then
 fi
 architecture="$(dpkg --print-architecture)"
 case "${PLAYHOUSE_LINUX_AMD64_DESKTOP_TEST:-0}:$architecture:$channel" in
+  0:amd64:stable)
+    [[ "${PLAYHOUSE_AMD64_FIXTURE:-}:$commit:$(uname -m)" == 1:local-update-fixture:x86_64 ]] ;;
   0:arm64:*) ;;
   1:amd64:development)
     [[ "$version" == *+desktoptest* ]] || {

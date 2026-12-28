@@ -5,7 +5,7 @@ From a test build of Playhouse it makes, under --root (outside the repository):
 
   Installed/Playhouse.app   a stable copy at --installed, the app the update replaces
                             (with --apps, a claimed app in the staged pool instead)
-  feed/playhouse-release.json and feed/Playhouse-<release>.zip
+  feed/<manifest> and feed/Playhouse-<release>.zip
                             a signed release at --release, served from --base-url
                             (scripts/serve-update-feed.py serving feed/ over HTTP)
   feed/api-latest.json      the release's asset list, shaped like GitHub's latest
@@ -35,6 +35,9 @@ runs --stage-apps DIR first, outside the sandbox: it signs one release app per k
 a move from inside the sandbox quarantines it), and zips the staged release app, so
 neither app is written from inside the sandbox.
 
+The manifest is named for the source app's feed (PlayhouseReleaseFeedAsset, which the
+Electron app sets; playhouse-release.json otherwise), as the release listing names it.
+
 Prints {"installedApp", "feed", "feedURL", "releaseAPIURL", "publicKey", "archive", "release"}
 as JSON; "feed" is the feed folder.
 """
@@ -44,6 +47,7 @@ import hashlib
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -67,13 +71,18 @@ def prepare_root(root):
     marker.write_text(MARKER, encoding="utf-8")
 
 
-def stamp(app, version, build):
+def stamp(app, version, build, identifier=None):
     info_path = app / "Contents" / "Info.plist"
     with info_path.open("rb") as handle:
         info = plistlib.load(handle)
     info["CFBundleShortVersionString"] = version
     info["CFBundleVersion"] = build
     info["PlayhouseReleaseChannel"] = "stable"
+    if identifier:
+        # The installer stops the daemon of the installed app's identity, so a copy standing in
+        # for an app with another identity carries that identity.
+        info["CFBundleIdentifier"] = identifier
+        info["PlayhouseApplicationBundleIdentifier"] = identifier
     with info_path.open("wb") as handle:
         plistlib.dump(info, handle)
 
@@ -86,14 +95,23 @@ def sign(app):
     run("codesign", "--verify", "--strict", "--deep", app)
 
 
-def copy_app(source, destination, version, build):
+def manifest_asset(app):
+    """The manifest a build updates from: its PlayhouseReleaseFeedAsset (the Electron app's own
+    feed), or the native playhouse-release.json, as PlayhouseRelease.manifestAssetName(of:) reads it."""
+    with (app / "Contents" / "Info.plist").open("rb") as handle:
+        name = plistlib.load(handle).get("PlayhouseReleaseFeedAsset", "")
+    valid = isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,100}\.json", name)
+    return name if valid else "playhouse-release.json"
+
+
+def copy_app(source, destination, version, build, identifier=None):
     destination.parent.mkdir(parents=True, exist_ok=True)
     run("ditto", source, destination)
-    stamp(destination, version, build)
+    stamp(destination, version, build, identifier)
 
 
-def build_release(source, built, release, tamper):
-    copy_app(source, built, release, "200")
+def build_release(source, built, release, tamper, identifier=None):
+    copy_app(source, built, release, "200", identifier)
     if tamper in ("broken", "installer"):
         name = "playhouse-daemon" if tamper == "broken" else "playhouse-cli"
         executable = built / "Contents" / "MacOS" / name
@@ -144,12 +162,15 @@ def main():
     parser.add_argument("--architecture", default="arm64")
     parser.add_argument("--minimum-system", default="14.0")
     parser.add_argument("--base-url", help="where the feed folder is served, such as http://127.0.0.1:PORT/")
+    parser.add_argument("--bundle-identifier", help="give the installed and release copies this app identity")
     options = parser.parse_args()
     if options.stage_apps:
         stage_apps(options.source_app, options.stage_apps.absolute(), options.installed, options.release, options.count)
         return
     if not options.root or not options.base_url:
         parser.error("--root and --base-url are required unless --stage-apps is given")
+    if options.apps and options.bundle_identifier:
+        parser.error("--bundle-identifier applies to copied apps, not staged ones")
 
     root = options.root.absolute()
     if str(root).startswith(str(Path(__file__).resolve().parent.parent)):
@@ -162,10 +183,10 @@ def main():
         kind = options.tamper if options.tamper in ("broken", "installer") else "normal"
         built = options.apps.absolute() / "release" / kind / "Playhouse.app"
     else:
-        copy_app(options.source_app, installed, options.installed, "100")
+        copy_app(options.source_app, installed, options.installed, "100", options.bundle_identifier)
         sign(installed)
         built = root / "build" / "Playhouse.app"
-        build_release(options.source_app, built, options.release, options.tamper)
+        build_release(options.source_app, built, options.release, options.tamper, options.bundle_identifier)
 
     feed = root / "feed"
     feed.mkdir()
@@ -196,7 +217,8 @@ def main():
     if options.tamper == "signature":
         signing_key = json.loads(run(RELEASE_TOOL, "keygen").stdout)["privateKey"]
     manifest = run(RELEASE_TOOL, "sign", info_path, env={**os.environ, "PLAYHOUSE_RELEASE_PRIVATE_KEY": signing_key}).stdout
-    (feed / "playhouse-release.json").write_text(manifest, encoding="utf-8")
+    manifest_name = manifest_asset(options.source_app)
+    (feed / manifest_name).write_text(manifest, encoding="utf-8")
 
     if options.tamper == "archive":
         with archive.open("ab") as handle:
@@ -206,7 +228,6 @@ def main():
         tampered[len(tampered) // 2] ^= 0xFF
         archive.write_bytes(bytes(tampered))
 
-    manifest_name = "playhouse-release.json"
     (feed / "api-latest.json").write_text(json.dumps({
         "tag_name": "v" + options.release,
         "assets": [{"name": name, "browser_download_url": base_url + name} for name in (manifest_name, archive.name)],

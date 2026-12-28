@@ -3,10 +3,64 @@ import Foundation
 
 /// The installed Debian package and the signed archive used to update it.
 package enum LinuxPackageRelease {
-    package static let packageName = "playhouse"
+    /// One of the two Debian packages Playhouse ships: the native GTK app (`playhouse`) and the
+    /// Electron app (`playhouse-electron`, electron/README.md "Packaging and updates"). Each has
+    /// its own install folder, release manifest, archive name and root cache, so neither offers,
+    /// verifies or installs the other's archive, and the two install side by side.
+    package struct Package: Equatable, Sendable {
+        /// The Debian package name, which `dpkg-query` and the archive's control file report.
+        package let name: String
+        /// The package's root folder, holding `release.json`.
+        package let installDirectory: URL
+        /// The folder with playhouse-cli, playhouse-daemon and playhouse-package-installer.
+        package let binaryDirectory: URL
+        /// The desktop executable the installer stops before and reopens after an update.
+        package let application: URL
+        /// The signed manifest each release attaches for this package.
+        package let manifestAssetName: String
+        /// The root-owned folder the privileged installer stages both archives in.
+        package let cacheDirectory: URL
+
+        package var installer: URL { binaryDirectory.appendingPathComponent("playhouse-package-installer") }
+
+        package func archiveName(version: String) -> String { "\(name)_\(version)_\(architecture).deb" }
+
+        package static let native: Self = {
+            let root = URL(fileURLWithPath: "/usr/lib/playhouse", isDirectory: true)
+            return Self(
+                name: "playhouse", installDirectory: root, binaryDirectory: root,
+                application: root.appendingPathComponent("playhouse"),
+                manifestAssetName: "playhouse-linux-release.json",
+                cacheDirectory: URL(fileURLWithPath: "/var/cache/playhouse", isDirectory: true)
+            )
+        }()
+
+        package static let electron: Self = {
+            let root = URL(fileURLWithPath: "/usr/lib/playhouse-electron", isDirectory: true)
+            return Self(
+                name: "playhouse-electron", installDirectory: root,
+                binaryDirectory: root.appendingPathComponent("resources/bin", isDirectory: true),
+                application: root.appendingPathComponent("playhouse-electron"),
+                manifestAssetName: "playhouse-electron-linux-release.json",
+                cacheDirectory: URL(fileURLWithPath: "/var/cache/playhouse-electron", isDirectory: true)
+            )
+        }()
+
+        /// The package this process runs from, by the folder of its own executable, which only
+        /// the package manager writes (the privileged installer trusts it for the same reason).
+        /// Any other location, such as a development build, reads as the native package, whose
+        /// `InstalledBuild.current` then finds no installation.
+        package static let current: Self = {
+            let folder = POSIX.currentExecutablePath().map { URL(fileURLWithPath: $0).deletingLastPathComponent().standardizedFileURL }
+            return [native, electron].first { $0.binaryDirectory.standardizedFileURL == folder } ?? native
+        }()
+    }
+
+    package static var package: Package { Package.current }
+    package static var packageName: String { package.name }
     package static let architecture = "arm64"
-    package static let manifestAssetName = "playhouse-linux-release.json"
-    package static let installDirectory = URL(fileURLWithPath: "/usr/lib/playhouse", isDirectory: true)
+    package static var manifestAssetName: String { package.manifestAssetName }
+    package static var installDirectory: URL { package.installDirectory }
 
     package struct InstalledBuild: Codable, Equatable {
         package var version: String
@@ -16,7 +70,8 @@ package enum LinuxPackageRelease {
 
         package static var current: Self? {
             guard let executable = POSIX.currentExecutablePath(),
-                  URL(fileURLWithPath: executable).deletingLastPathComponent() == installDirectory,
+                  URL(fileURLWithPath: executable).deletingLastPathComponent().standardizedFileURL
+                    == package.binaryDirectory.standardizedFileURL,
                   let data = try? Data(contentsOf: installDirectory.appendingPathComponent("release.json")),
                   let build = try? JSONDecoder().decode(Self.self, from: data),
                   PlayhouseVersion(build.version) != nil else { return nil }
@@ -39,7 +94,7 @@ package enum LinuxPackageRelease {
     package static func supports(_ release: ReleaseInfo) -> Bool {
         guard release.architecture == architecture,
               ReleaseInfo.machineArchitecture == architecture,
-              release.asset.name == "playhouse_\(release.version)_arm64.deb",
+              release.asset.name == package.archiveName(version: release.version),
               let installed = distributionVersion() else { return false }
         guard let minimum = release.minimumSystemVersion else { return true }
         guard let actual = PlayhouseVersion(installed) ?? PlayhouseVersion(installed + ".0"),
@@ -49,7 +104,7 @@ package enum LinuxPackageRelease {
 
     package static func verifyArchive(at archive: URL, release: ReleaseInfo) throws {
         guard supports(release) else {
-            throw ReleaseVerificationError.rejected("This release is not an Ubuntu arm64 Playhouse package.")
+            throw ReleaseVerificationError.rejected("This release is not an Ubuntu arm64 \(packageName) package.")
         }
         let values = try archive.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
