@@ -699,6 +699,79 @@ extension PlayhouseUITests {
         XCTAssertEqual(agentFinished?["result"] as? String, "OpenCode fixture answered in build mode with fixture/fast.")
     }
 
+    // case-contract: test_opencode_retried_request_decides_the_turn | An OpenCode turn whose model request fails on a rate limit, is retried by OpenCode, fails again on a lost connection and is retried once more ends as its last request did. When that request answers, the send succeeds, the answer is recorded once with no error, and the task waits for the user with no usage limit or automatic continue. The same holds when the daemon is killed after those failures: the next daemon rebuilds the turn from the session's messages, follows it, and records its answer. When the last request loses its connection too, the turn fails with that connection error and the task is Blocked on it, not on the earlier request's usage limit. A last request that hits the usage limit while no daemon follows the turn is read back by the next daemon, which leaves the task Blocked with an automatic continue a minute after the reset, counted from when the request failed. In the window each recovered answer shows with no error, and the failed turns show the connection error and when the task continues.
+    func test_opencode_retried_request_decides_the_turn() throws {
+        _ = try installOpenCodeFixture(named: "opencode-fixture-ui-retry")
+        let executable = try XCTUnwrap(openCodeFixtureExecutable)
+        let environment = restartServiceEnvironment()
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        let task = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "OpenCode retry", "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "opencode",
+        ], extraEnvironment: environment)["result"] as? [String: Any])
+        let taskID = try XCTUnwrap(task["id"] as? String)
+        XCTAssertTrue(app.buttons["OpenCode retry"].waitToExist(timeout: 10))
+        openTask(named: "OpenCode retry")
+        let error = element("codex-chat-error")
+        // Every read goes to this case's own service, whose daemon follows its turns.
+        func record() throws -> [String: Any] {
+            try XCTUnwrap(try runCLI(["task", "get", taskID], extraEnvironment: environment)["result"] as? [String: Any])
+        }
+        let answered = "OpenCode fixture answered in build mode with fixture/fast."
+
+        sendFromComposer("[[retry]] Answer me.")
+        XCTAssertTrue(transcriptMessage(answered).waitToExist(timeout: 30), "The window shows the answer OpenCode's retry gave.")
+        XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment), "The recovered turn waits for the user.")
+        XCTAssertFalse(error.exists, "A request OpenCode retried shows no error.")
+        XCTAssertNil(try record()["limitContinueAt"] as? String, "A rate limit OpenCode got past sets no automatic continue.")
+        XCTAssertEqual(try historyTexts(taskID: taskID, environment: environment).filter { $0 == answered }.count, 1)
+        attachScreenshot(named: "opencode-retry-1-recovered")
+
+        sendFromComposer("[[retry]] [[hold]] [[step]] Survive a restart.")
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".hold-ready") }, timeout: 20))
+        XCTAssertTrue(transcriptMessage("Holding the OpenCode turn.").waitToExist(timeout: 10))
+        try killDaemon(environment: environment)
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment), "The next daemon carries the turn on.")
+        touch(executable + ".hold-release")
+        XCTAssertTrue(transcriptMessage("Released the OpenCode turn.").waitToExist(timeout: 30), "The window shows the answer given after the restart.")
+        XCTAssertTrue(waitForStatus(taskID, "Waiting Response", environment: environment), "The reattached turn ends as its last request did.")
+        XCTAssertFalse(error.exists, "The requests that failed before the restart show no error.")
+
+        sendFromComposer("[[retry]] [[retry-fails]] Try again.")
+        XCTAssertTrue(waitUntil({ error.exists && error.label.contains("Connection lost while reading the response") }, timeout: 30),
+                      "The failed turn shows its last request's error: \(error.exists ? error.label : "no error")")
+        XCTAssertTrue(waitForStatus(taskID, "Blocked", environment: environment))
+        XCTAssertNil(try record()["limitContinueAt"] as? String, "The last failure isn't the earlier request's rate limit.")
+        attachScreenshot(named: "opencode-retry-2-connection-error")
+
+        // The last request fails with no window or daemon following the turn.
+        try FileManager.default.removeItem(atPath: executable + ".hold-ready")
+        replaceComposerText(with: "[[hold]] [[step]] [[limit-fails]] Hit the limit.")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: executable + ".hold-ready") }, timeout: 20))
+        let session = try XCTUnwrap(try record()["openCodeSessionID"] as? String)
+        app.terminate()
+        XCTAssertTrue(waitUntil({ self.app.state == .notRunning }, timeout: 12))
+        try killDaemon(environment: environment)
+        touch(executable + ".hold-release")
+        func messages() -> [[String: Any]] {
+            let sessions = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: executable + ".sessions.json")))) as? [String: Any]
+            return (sessions?[session] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+        }
+        XCTAssertTrue(waitUntil({ messages().last?["outcome"] as? String == "failed" }, timeout: 20), "The turn fails with no daemon running.")
+        let failedAt = try XCTUnwrap((messages().dropLast().last?["time"] as? [String: Any])?["completed"] as? NSNumber).doubleValue / 1000
+        launchAppWithOpen(environmentOverrides: environment)
+        waitForBoardOrAbortSuite()
+        XCTAssertTrue(waitForStatus(taskID, "Blocked", environment: environment), "The next daemon reads the failure back.")
+        let continueAt = try XCTUnwrap(scheduleDate(try record()["limitContinueAt"] as? String), "The task holds its automatic continue.")
+        XCTAssertEqual(continueAt.timeIntervalSince1970, failedAt + 2 * 3600 + 60, accuracy: 2,
+                       "The continue is a minute after the reset, counted from when the request failed.")
+        openTask(named: "OpenCode retry")
+        let status = element("task-status-message")
+        XCTAssertTrue(waitUntil({ status.exists && self.accessibleLabelOrValue(of: status) == self.usageLimitStatus(continueAt) }, timeout: 15),
+                      "The Blocked header says when the task continues.")
+        attachScreenshot(named: "opencode-retry-3-usage-limit-after-restart")
+    }
+
     // case-contract: test_opencode_turn_survives_daemon_restart | An OpenCode turn runs on a shared server that outlives a daemon killed mid-turn and records the running turn in its manifest; the next daemon reconnects to the same server, rebuilds the turn from the session's messages and follows it live, and records the answer OpenCode gives after the restart exactly once, without repeating what was recorded before. The session's messages reach the token map's log while the turn runs, once a model request ends, and the reattached turn writes the rest when it finishes, so the map holds both of its requests. The finished turn leaves its server with no turn recorded, and the adopted server stops once it has been idle for the idle timeout, removing its manifest. In the window the answer given after the restart appears once in the conversation and the task leaves In Progress.
     func test_opencode_turn_survives_daemon_restart() throws {
         _ = try installOpenCodeFixture(named: "opencode-fixture-ui-reattach")
