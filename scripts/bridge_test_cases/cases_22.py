@@ -502,7 +502,7 @@ Playhouse.render(h(Target));
     # case-contract: test_plugin_page_shows_task_chat | A mainSidebar page plugin shows one native chat beside its content: Playhouse.ui.showChat shows the main chat, or the chat of the task whose ID it is given, and hideChat hides it. Playhouse.props.chat holds whether the chat is visible and its task's ID (null for the main chat), starts hidden, and follows each call. A call for another task replaces the shown chat, a repeated call changes nothing, calls made together apply in order, and toggleChat still hides a visible chat and shows the main chat when none is. A taskID that is not a UUID is invalid_argument, a task that does not exist or was deleted is not_found, and either leaves the shown chat as it is. A board popover and a conversation sidebar plugin get unavailable and no props.chat. A message sent to a shown Codex or Claude task arrives in that task only. In the window, the pane's header shows Main chat or the task's live title, with buttons that return to the main chat, open the full task and hide the pane, and props.chat follows them. A task's chat has no task sidebar, Back button, New chat or History, each chat keeps its own unsent draft, and a Card's dragText drops into the shown one. Closing the expanded task returns to the page with the same chat, and deleting the shown task returns the pane to the main chat. A task the board doesn't list, a recurring schedule, shows, follows a rename and gives way to the main chat the same way.
     def test_plugin_page_shows_task_chat(self):
         fixtures = {
-            "PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(self.install_provider_fixture("codex", "codex-fixture-page-task-chat")),
+            "PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(self.install_provider_fixture("codex", "codex-fixture-page-task-chat-success")),
             "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(self.install_provider_fixture("claude", "claude-fixture-page-task-chat")),
         }
         codex = self.create_task("Codex item", provider="codex")["id"].upper()
@@ -572,11 +572,14 @@ Playhouse.render(h(Items));
         # Each provider's task takes its own message.
         def asked(task_id):
             history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=fixtures)[0])
-            return [message["text"] for message in history["messages"] if message["role"] == "user"]
+            # A turn that reports no outcome gets Playhouse's own nudge as a user message.
+            return [message["text"] for message in history["messages"]
+                    if message["role"] == "user" and not message["text"].startswith("Playhouse internal outcome nudge:")]
         self.assert_success(self.call_cli("conversation", "send", codex, "--message", "Tell me a story.", extra_environment=fixtures)[0])
         self.assertEqual((asked(codex), asked(claude)), (["Tell me a story."], []))
         self.assert_success(self.call_cli("conversation", "send", claude, "--message", "Tell me a story.", extra_environment=fixtures)[0])
         self.assertEqual((asked(codex), asked(claude)), (["Tell me a story."], ["Tell me a story."]))
+        self.assertEqual([self.task_for(task_id, fixtures)["status"] for task_id in (codex, claude)], ["Waiting Response", "Review"], "Each turn ends.")
 
         self.assertTrue(self.assert_success(self.call_cli("task", "delete", codex)[0])["deleted"])
         self.assertEqual(render("item-codex"), ("hidden", "not_found", [("showChat", False, "not_found")]))

@@ -34,7 +34,7 @@ const CASE = 'test_plugin_page_shows_task_chat'
 // case-contract: test_plugin_page_shows_task_chat | A mainSidebar page plugin shows one native chat beside its content: Playhouse.ui.showChat shows the main chat, or the chat of the task whose ID it is given, and hideChat hides it. Playhouse.props.chat holds whether the chat is visible and its task's ID (null for the main chat), starts hidden, and follows each call. A call for another task replaces the shown chat, a repeated call changes nothing, calls made together apply in order, and toggleChat still hides a visible chat and shows the main chat when none is. A taskID that is not a UUID is invalid_argument, a task that does not exist or was deleted is not_found, and either leaves the shown chat as it is. A board popover and a conversation sidebar plugin get unavailable and no props.chat. A message sent to a shown Codex or Claude task arrives in that task only. In the window, the pane's header shows Main chat or the task's live title, with buttons that return to the main chat, open the full task and hide the pane, and props.chat follows them. A task's chat has no task sidebar, Back button, New chat or History, each chat keeps its own unsent draft, and a Card's dragText drops into the shown one. Closing the expanded task returns to the page with the same chat, and deleting the shown task returns the pane to the main chat. A task the board doesn't list, a recurring schedule, shows, follows a rename and gives way to the main chat the same way.
 test('test_plugin_page_shows_task_chat', async ({ playhouse }) => {
   test.setTimeout(240_000)
-  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('page-task-chat')
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('page-task-chat-success')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-page-task-chat')
   const create = (title: string, provider: string): string => playhouse.cli('task', 'create', '--title', title,
     '--prompt', fixtureTaskPrompt, '--root', playhouse.repository('primary'), '--provider', provider).id.toUpperCase()
@@ -64,7 +64,8 @@ test('test_plugin_page_shows_task_chat', async ({ playhouse }) => {
   }
   const expectDraft = (text: string, message: string) => expect.poll(() => draftOf(pane), { timeout: 10_000, message }).toBe(text)
   const asked = (id: string): string[] => playhouse.cli<{ messages: { role: string; text: string }[] }>('conversation', 'history', id).messages
-    .filter(message => message.role === 'user').map(message => message.text)
+    // A turn that reports no outcome gets Playhouse's own nudge as a user message.
+    .filter(message => message.role === 'user' && !message.text.startsWith('Playhouse internal outcome nudge:')).map(message => message.text)
 
   await press('plugin-entry-items-popover')
   await expect(el('items-main')).toBeVisible({ timeout: 10_000 })

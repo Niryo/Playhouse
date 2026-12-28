@@ -1170,7 +1170,7 @@ extension PlayhouseUITests {
 
     // case-contract: test_plugin_page_shows_task_chat | A mainSidebar page plugin shows one native chat beside its content: Playhouse.ui.showChat shows the main chat, or the chat of the task whose ID it is given, and hideChat hides it. Playhouse.props.chat holds whether the chat is visible and its task's ID (null for the main chat), starts hidden, and follows each call. A call for another task replaces the shown chat, a repeated call changes nothing, calls made together apply in order, and toggleChat still hides a visible chat and shows the main chat when none is. A taskID that is not a UUID is invalid_argument, a task that does not exist or was deleted is not_found, and either leaves the shown chat as it is. A board popover and a conversation sidebar plugin get unavailable and no props.chat. A message sent to a shown Codex or Claude task arrives in that task only. In the window, the pane's header shows Main chat or the task's live title, with buttons that return to the main chat, open the full task and hide the pane, and props.chat follows them. A task's chat has no task sidebar, Back button, New chat or History, each chat keeps its own unsent draft, and a Card's dragText drops into the shown one. Closing the expanded task returns to the page with the same chat, and deleting the shown task returns the pane to the main chat. A task the board doesn't list, a recurring schedule, shows, follows a rename and gives way to the main chat the same way.
     func test_plugin_page_shows_task_chat() throws {
-        codexFixtureExecutable = try XCTUnwrap(installCodexFixture(named: "codex-fixture-page-task-chat")["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
+        codexFixtureExecutable = try XCTUnwrap(installCodexFixture(named: "codex-fixture-page-task-chat-success")["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
         claudeFixtureExecutable = try installClaudeFixtureExecutable(named: "claude-fixture-page-task-chat").path
         func create(_ title: String, provider: String) throws -> String {
             let task = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", provider])["result"] as? [String: Any]
@@ -1265,7 +1265,9 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: codex)?["status"] as? String) == "Waiting Response" }, timeout: 30), "The Codex turn ends.")
         func asked(_ id: String) throws -> [String] {
             let messages = (try runCLI(["conversation", "history", id])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+            // A turn that reports no outcome gets Playhouse's own nudge as a user message.
             return messages.filter { $0["role"] as? String == "user" }.compactMap { $0["text"] as? String }
+                .filter { !$0.hasPrefix("Playhouse internal outcome nudge:") }
         }
         XCTAssertEqual(try asked(codex), ["Tell me a story."])
         XCTAssertEqual(try asked(claude), [], "The message arrives in the shown task only.")
