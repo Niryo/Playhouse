@@ -1408,13 +1408,15 @@ extension PlayhouseCLI {
                 let arguments: [String: BridgeValue] = ["taskID": .string(tail[1])]
                 switch tail[0] {
                 case "begin":
-                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format"])
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format", "--url"])
                     guard let title = flags["--title"]?.first, let format = flags["--format"]?.first else {
                         throw CLIError.usage("Artifact declarations require --title and --format.")
                     }
-                    return BridgeRequest(command: "conversation.artifact.begin", arguments: [
-                        "taskID": .string(tail[1]), "title": .string(title), "format": .string(format)
-                    ])
+                    var declaration = arguments
+                    declaration["title"] = .string(title)
+                    declaration["format"] = .string(format)
+                    if let url = flags["--url"]?.first { declaration["sourceURL"] = .string(url) }
+                    return BridgeRequest(command: "conversation.artifact.begin", arguments: declaration)
                 case "publish" where tail.count == 3:
                     return BridgeRequest(command: "conversation.artifact.publish", arguments: [
                         "taskID": .string(tail[1]), "artifactID": .string(tail[2])

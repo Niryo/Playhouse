@@ -228,15 +228,15 @@ struct MonitorStepRunner: Sendable {
         if let openCodePrompt {
             let result: Result<Bool, Error>
             do {
-                let answer = try await withTaskCancellationHandler {
+                let answer = try await withTaskCancellationHandler(operation: {
                     try await MonitorOpenCodeStep.run(process: process, output: stdout, scratch: scratch,
                                                       cwd: configuration.workingDirectory, executable: launch.executable,
                                                       password: openCodePrompt.password, prompt: openCodePrompt.text,
                                                       model: isStop ? nil : configuration.model,
                                                       effort: isStop ? nil : configuration.effort)
-                } onCancel: {
+                }, onCancel: {
                     Self.kill(process)
-                }
+                }, isolation: #isolation)
                 if isStop {
                     guard let decision = try? JSONDecoder().decode(Stop.self, from: Data(answer.utf8)) else {
                         throw Failure.invalidStop
@@ -253,11 +253,11 @@ struct MonitorStepRunner: Sendable {
             try await recordProcess(nil)
             return try result.get()
         }
-        let status = await withTaskCancellationHandler {
+        let status = await withTaskCancellationHandler(operation: {
             await AgentRunHost.waitForChildExitCode(process.pid)
-        } onCancel: {
+        }, onCancel: {
             Self.kill(process)
-        }
+        }, isolation: #isolation)
         try await recordProcess(nil)
         try Task.checkCancellation()
 
