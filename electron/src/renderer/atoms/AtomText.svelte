@@ -27,7 +27,8 @@
       const size = prop.size ?? 13
       out.push(`letter-spacing:${(prop.tracking + (prop.design === 'monospaced' ? 0 : tracking(size, prop.weight))).toFixed(3)}px`)
     }
-    if (typeof prop.lineSpacing === 'number' && prop.lineSpacing) out.push(`line-height:calc(round(up, 1.193em, 1px) + ${prop.lineSpacing}px)`)
+    if (typeof prop.lineSpacing === 'number' && prop.lineSpacing)
+      out.push(`--ph-line-spacing:${prop.lineSpacing}px;line-height:calc(var(--ph-line-height) + ${prop.lineSpacing}px)`)
     if (prop.align === 'center' || prop.align === 'trailing') out.push(`text-align:${prop.align === 'center' ? 'center' : 'end'}`)
     if (prop.strikethrough === true) out.push('text-decoration:line-through')
     if (prop.selectable === true) out.push('user-select:text;-webkit-user-select:text;cursor:text')
@@ -38,6 +39,9 @@
     if (limit === 1 && prop.truncation === 'middle') out.push('position:relative')
     return css(...out)
   })
+
+  /** Whether line spacing is trimmed outside the lines; a line-clamped box can't hold the trimming boxes. */
+  const spaced = $derived(typeof prop.lineSpacing === 'number' && prop.lineSpacing !== 0 && typeof prop.lineLimit !== 'number')
 
   // A middle cut: an invisible copy of the whole text sizes the frame as the whole text would (but
   // lets the layout shorten it), and the shown text is the longest head…tail that fits the width
@@ -84,7 +88,7 @@
   }
 </script>
 
-<span class="ph-atom text" data-atom="Text" data-selectable-region={prop.selectable === true ? '' : undefined} bind:this={element}
+<span class="ph-atom text" class:spaced data-atom="Text" data-selectable-region={prop.selectable === true ? '' : undefined} bind:this={element}
   aria-label={middle ? string : undefined} data-shown-text={middle ? fitted ?? string : undefined} {...accessibility(prop)} style={css(style, frameStyle(prop, { axis }))}
   >{#if prop.truncation === 'head' && prop.lineLimit === 1}<bdi>{string}</bdi>{:else if middle}<span class="sizer" data-text={string} aria-hidden="true"></span
   ><span class="fitted" data-text={fitted ?? string} aria-hidden="true"></span><span class="whole">{string}</span>{:else}{string}{/if}<AtomOutline atom="Text" /></span>
@@ -94,6 +98,11 @@
     display: block; white-space: pre-wrap; overflow-wrap: break-word; line-height: var(--ph-line-height);
     user-select: none; -webkit-user-select: none; cursor: default;
   }
+  /* SwiftUI spaces only between lines; CSS puts half of the spacing above and below every line, so
+     empty boxes at both ends take the outer halves back. */
+  .spaced::before, .spaced::after { content: ''; display: table; }
+  .spaced::before { margin-bottom: calc(var(--ph-line-spacing) / -2); }
+  .spaced::after { margin-top: calc(var(--ph-line-spacing) / -2); }
   /* A middle cut draws its text from attributes, so the element's text stays the whole text (its
      accessible name and what a copy reads). The frame's intrinsic sizes come from the sizer alone:
      as wide as the whole text at most, and narrow at the least (it may wrap anywhere), so the

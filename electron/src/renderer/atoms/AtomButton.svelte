@@ -15,6 +15,7 @@
   import AtomOutline from './AtomOutline.svelte'
   import { accessibility, css, frameStyle, getDispatch, parentAxis, setParentAxis } from './common'
   import { helpNamingShortcut, splitFrame, useShortcut } from './controls/control'
+  import { lineHeight } from '../design/typography'
   import type { PluginNode } from './types'
 
   let { node }: { node: PluginNode } = $props()
@@ -33,15 +34,15 @@
   const emphasis = $derived(typeof prop.emphasis === 'number' ? prop.emphasis : undefined)
   const overhangs = $derived(prop.overhang === true && !fixed)
 
-  /** The bezel's height, horizontal inset and corner radius per control size (AppKit's push button). */
+  /** The bezel's least height (a regular 13-point title makes it 24, a 12-point one 23), horizontal inset and corner radius per control size (AppKit's push button). */
   const bezelStyle = $derived.by(() => {
     if (!bezel) return size === 'large' ? 'padding:4px 0' : ''
-    const height = { mini: 16, small: 20, regular: 24, large: 28 }[size]
+    const height = { mini: 16, small: 20, regular: 23, large: 28 }[size]
     const inset = size === 'mini' ? 8 : size === 'small' ? 10 : size === 'large' ? 14 : 12
     const radius = size === 'large' ? height / 2 : size === 'mini' ? 4 : 6
     const font = { mini: 9, small: 11, regular: 13, large: 13 }[size]
-    const vertical = Math.max(0, Math.floor((height - 16) / 2))
-    return `min-height:${height}px;padding:${vertical}px ${inset}px;border-radius:${radius}px;font-size:${font}px`
+    const vertical = { mini: 0, small: 2, regular: 4, large: 6 }[size]
+    return `min-height:${height}px;padding:${vertical}px ${inset}px;border-radius:${radius}px;font-size:${font}px;--ph-line-height:${lineHeight(font)}`
   })
 
   const overhang = $derived(overhangs && emphasis != null

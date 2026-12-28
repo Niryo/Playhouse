@@ -103,8 +103,36 @@ enum MacAtomSnapshots {
             bytesPerRow: 0, bitsPerPixel: 0
         ) else { return nil }
         bitmap.size = size
-        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        // Drawing a view into a bitmap offsets its layers' shadows in the bitmap's own direction,
+        // whichever way up the view is: upright, a card's shadow rises above it while its window
+        // casts it below. So a fixture with offset shadows is drawn upside down and turned over.
+        // The others stay upright, as AppKit's text views rasterize differently upside down.
+        guard fixture.offsetShadows == true else {
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            return bitmap.cgImage
+        }
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        context.cgContext.translateBy(x: 0, y: size.height)
+        context.cgContext.scaleBy(x: 1, y: -1)
+        hosting.displayIgnoringOpacity(hosting.bounds, in: context)
+        context.flushGraphics()
+        guard turnOver(bitmap) else { return nil }
         return bitmap.cgImage
+    }
+
+    /// Reverses the order of a bitmap's rows.
+    private static func turnOver(_ bitmap: NSBitmapImageRep) -> Bool {
+        guard let pixels = bitmap.bitmapData else { return false }
+        let row = bitmap.bytesPerRow
+        for upper in 0..<(bitmap.pixelsHigh / 2) {
+            let lower = bitmap.pixelsHigh - 1 - upper
+            for byte in 0..<row {
+                let kept = pixels[upper * row + byte]
+                pixels[upper * row + byte] = pixels[lower * row + byte]
+                pixels[lower * row + byte] = kept
+            }
+        }
+        return true
     }
 
     @MainActor

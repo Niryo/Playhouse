@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { openCatalog, selectAtom } from './support/catalog'
+import { openCatalog, selectAtom, showInCatalog } from './support/catalog'
 import { expect, test } from './support/playhouse'
 import { pluginText } from './support/plugins'
 
@@ -14,6 +14,11 @@ type Box = { x: number; y: number; width: number; height: number }
 
 /** The element's box once its open/slide animation has settled (two equal reads 80 ms apart). */
 async function settledBox(locator: Locator): Promise<Box> {
+  // A busy renderer can hold the opening animation at one frame across two reads, so let it finish first.
+  await locator.evaluate(async element => {
+    const opening = document.getAnimations().filter(animation => (animation.effect as KeyframeEffect | null)?.target?.contains(element))
+    await Promise.all(opening.map(animation => animation.finished.catch(() => undefined)))
+  })
   let previous: Box | null = null
   for (let attempt = 0; attempt < 40; attempt++) {
     const box = await locator.boundingBox()
@@ -171,7 +176,11 @@ test('test_plugin_presentation_atoms_open_modal_page_and_side_panel', async ({ p
   expect(near(pageBox.height, baseBox.height, 1), "The page covers the view's height.").toBe(true)
   expect(near(pageBox.y, baseBox.y, 1)).toBe(true)
   expect(await hittable(catalog.getByTestId('page-open')), 'The page covers the view it slid over.').toBe(false)
+  await expect(page, 'The page casts its shadow toward the leading edge.').toHaveCSS('box-shadow', /rgba\(0, 0, 0, 0\.25\) -4px 0px 30\.2px 0px/)
   await attachScreenshot(catalog, CASE, 'Page atom: page over its view')
+  await showInCatalog(catalog, catalog.getByTestId('page-last'))
+  expect(await hittable(catalog.getByTestId('page-last')), 'The Last: open readout stays in view, uncovered by the page.').toBe(true)
+  await attachScreenshot(catalog, CASE, 'Page atom: Last: open under the open page')
   await catalog.getByTestId('page-back').click()
   await expect(page, 'Back closes the page.').toHaveCount(0, { timeout: 5_000 })
   await expect.poll(() => last('page-last'), { timeout: 5_000 }).toBe('Last: back')
@@ -216,6 +225,8 @@ test('test_plugin_presentation_atoms_open_modal_page_and_side_panel', async ({ p
   const panelBaseBox = (await panelBase.boundingBox())!
   expect(near(panelBaseBox.width, 480, 1) && near(panelBaseBox.height, 240, 1), `The view is 480 by 240: ${JSON.stringify(panelBaseBox)}`).toBe(true)
   await expect(panel, 'The panel starts closed.').toHaveCount(0)
+  const bezel = (await catalog.getByTestId('side-panel-open-trailing').boundingBox())!
+  expect(near(bezel.height, 23, 0.5), `A bordered Button's bezel is 8 points taller than its 12-point title's 15-point line: ${bezel.height}`).toBe(true)
   await catalog.getByTestId('side-panel-open-trailing').click()
   await expect(catalog.getByTestId('side-panel-title'), 'Open trailing slides the panel in.').toBeVisible({ timeout: 5_000 })
   await expect.poll(() => last('side-panel-last'), { timeout: 5_000 }).toBe('Last: open trailing')
@@ -224,6 +235,7 @@ test('test_plugin_presentation_atoms_open_modal_page_and_side_panel', async ({ p
   expect(near(trailingBox.width, 200, 1), 'The panel is its 200-point width.').toBe(true)
   expect(near(trailingBox.height, panelBaseBox.height, 1), 'The panel is as tall as the view.').toBe(true)
   expect(near(trailingBox.y, panelBaseBox.y, 1)).toBe(true)
+  await expect(panel, "The panel's shadow falls toward the view it covers.").toHaveCSS('box-shadow', /rgba\(0, 0, 0, 0\.16\) -6px 0px 34px 0px/)
   await attachScreenshot(catalog, CASE, 'SidePanel atom: trailing panel')
   await pressPanelClose(catalog)
   await expect(panel, 'The close button closes the panel.').toHaveCount(0, { timeout: 5_000 })
@@ -234,6 +246,7 @@ test('test_plugin_presentation_atoms_open_modal_page_and_side_panel', async ({ p
   const leadingBox = await settledBox(panel)
   expect(near(leadingBox.x, panelBaseBox.x, 1), "The panel rests along the view's leading edge.").toBe(true)
   expect(near(leadingBox.width, 200, 1)).toBe(true)
+  await expect(panel, "The leading panel's shadow falls the other way.").toHaveCSS('box-shadow', /rgba\(0, 0, 0, 0\.16\) 6px 0px 34px 0px/)
   await attachScreenshot(catalog, CASE, 'SidePanel atom: leading panel')
   await pressPanelClose(catalog)
   await expect(panel, 'The close button closes the leading panel too.').toHaveCount(0, { timeout: 5_000 })

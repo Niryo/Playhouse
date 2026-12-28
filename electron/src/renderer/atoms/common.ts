@@ -109,6 +109,13 @@ export function accessibility(props: Record<string, any> = {}): Record<string, s
   return attributes
 }
 
+/**
+ * The CSS blur that draws as SwiftUI's shadow of `radius`: a CSS blur is twice the Gaussian's
+ * standard deviation, and SwiftUI's is a little under its radius (0.945 of it, fitted to the
+ * native shadows of radius 8 and 18).
+ */
+export function shadowBlur(radius: number): number { return +(1.89 * radius).toFixed(1) }
+
 /** Joins CSS declaration strings, skipping empty ones. */
 export function css(...parts: (string | false | undefined | null)[]): string {
   return parts.filter(Boolean).join(';')
