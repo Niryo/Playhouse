@@ -4,9 +4,9 @@ import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
-import { noTurnIsRunning, scrollTranscriptUntilExists } from './support/transcript-history'
+import { scrollTranscriptUntilExists } from './support/transcript-history'
 import { selectMessageText, sendSideChatMessage, waitForSideChatBubble } from './support/sideChats'
-import { waitForStableFrame } from './support/transcript-live'
+import { waitForStableFrame, noTurnIsRunning } from './support/transcript-live'
 import { fixtureHistory, transcriptContains, transcriptMessage, visibleText } from './support/transcript-live'
 import { revealAllMessages } from './support/transcript-tools'
 import { conversationTurnLock, isLockHeld } from './support/locks'
@@ -246,13 +246,13 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
 
   /** The fixture's latest recorded turn that matches, once recorded. */
   /** The newest recorded turn that matches, once more than `earlier` turns match (a repeated prompt matches its earlier turns too). */
-  async function historyTurn(matches: (turn: Record<string, any>) => boolean, message: string, earlier = 0) {
+  async function historyTurn(matches: (turn: Record<string, any>) => boolean, message: string, earlier = 0, timeout = 30_000) {
     let turn: Record<string, any> | undefined
     await expect.poll(() => {
       const found = fixtureTurns(executable).filter(matches)
       turn = found.length > earlier ? found.at(-1) : undefined
       return turn !== undefined
-    }, { timeout: 30_000, message }).toBe(true)
+    }, { timeout, message }).toBe(true)
     return turn!
   }
   async function sendIn(title: string, text: string) {
@@ -262,7 +262,7 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
     const earlier = fixtureTurns(executable).filter(sent).length
     await sendFromComposer(page, text)
     const turn = await historyTurn(sent, `The Claude turn "${text}" should run.`, earlier)
-    await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000, message: `The Claude turn "${text}" should run and finish.` }).toBe(true)
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000, message: `The Claude turn "${text}" should run and finish.` }).toBe(true)
     return turn
   }
   function createRootlessClaudeTask(title: string) {
@@ -288,10 +288,10 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
   const selection = await selectMessageText(page, replyText, story)
   await waitForSideChatBubble(page, CASE, selection.bounds)
   await sendSideChatMessage(page, 'Why a dog?', 1, 'Side chat about')
-  const fork = await historyTurn(turn => turn.forkedFrom === first.sessionID, 'The side chat turn should be recorded.')
+  const fork = await historyTurn(turn => turn.forkedFrom === first.sessionID, 'The side chat turn should be recorded.', 0, 10_000)
   expect(resolved(fork.cwd), 'A side chat forks a rootless session in its recorded folder.').toBe(resolved(parent))
   await sendSideChatMessage(page, 'And then?', 3, 'Side chat follow-up 2 on')
-  const followUp = await historyTurn(turn => String(turn.userText ?? '').includes('And then?'), 'The side chat follow-up should be recorded.')
+  const followUp = await historyTurn(turn => String(turn.userText ?? '').includes('And then?'), 'The side chat follow-up should be recorded.', 0, 10_000)
   expect(followUp.sessionID).toBe(fork.sessionID)
   expect(followUp.resumed).toBe(true)
   expect(resolved(followUp.cwd), "A continued side chat resumes in its fork's recorded folder.").toBe(resolved(parent))
@@ -380,7 +380,7 @@ test('test_claude_resume_recovers_visible_history', async ({ playhouse }) => {
   await expect.poll(() => fixtureTurns(executable).some(turn => String(turn.userText ?? '').endsWith('What happened earlier?')), {
     timeout: 20_000, message: 'Claude should complete after rebuilding its session from saved history.'
   }).toBe(true)
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000, message: 'The recovered turn and its status nudges should finish.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000, message: 'The recovered turn and its status nudges should finish.' }).toBe(true)
   // No turn runs for a moment between the recovered turn and its nudge, so wait for where the
   // nudges leave the task: neither reply reports an outcome.
   await expect.poll(() => String(task().statusMessage ?? ''), { timeout: 30_000, message: 'The unanswered status nudges should leave the task Blocked.' })
@@ -534,7 +534,7 @@ test('test_conversation_transcript_reopens_from_local_store', async ({ playhouse
   // A message's group carries its whole text as the label.
   const storyText = () => page.locator(`[role="group"][aria-label^=${JSON.stringify(storyStart)}]`).first()
   await expect(storyText(), 'The Claude reply streams into the transcript.').toBeAttached({ timeout: 20_000 })
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The Claude turn settles.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 20_000, message: 'The Claude turn settles.' }).toBe(true)
   await attachScreenshot(page, CASE, 'Codex and Claude turns in one transcript')
   const beforeMessages: any[] = playhouse.cli('conversation', 'history', taskID).messages
 

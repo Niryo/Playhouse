@@ -99,7 +99,7 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   expect(playhouse.cli('task', 'get', waitingTaskID).statusMessage ?? null).toBeNull()
   await expect.poll(() => existsSync(worktree), { timeout: 10_000, message: 'Done removes the task\'s clean Playhouse worktree as it does from Review.' }).toBe(false)
   await expect(waitingCard, 'The Done task leaves the board.').toHaveCount(0, { timeout: 10_000 })
-  await expect(doneRejection).toHaveCount(0)
+  await expect(page.getByRole('alertdialog'), 'The move asks and reports nothing.').toHaveCount(0)
 
   // Blocked -> Review clears the blocked reason and plays the Review sound.
   const reviewTaskID = blockedTask('Direct blocked review')

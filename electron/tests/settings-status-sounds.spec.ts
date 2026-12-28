@@ -61,6 +61,7 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
   expect(sounds(mutedID, 'task.status_sound.played'), 'A muted task reaching Review plays no sound.').toEqual([])
   // The fixture turn asks a question first, so the task waits for a response (Ping) before settling in Review (Glass).
   await expect.poll(() => sounds(mutedID, 'task.status_sound.muted'), { timeout: 10_000 }).toEqual(['Ping', 'Glass'])
+  expect(sounds(mutedID, 'task.status_sound.played'), 'Nor does it once both sounds were muted.').toEqual([])
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
 
   await soundsToggle()

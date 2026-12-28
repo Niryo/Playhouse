@@ -3,8 +3,7 @@ import type { Page } from '@playwright/test'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import { box, exists, labelOf, newestTurnAtEnd, openChat, refreshStandaloneChatSidebar, revealWholeChat, until } from './support/chatPages'
-import { noTurnIsRunning } from './support/transcript-history'
-import { fixtureTurnCount } from './support/transcript-live'
+import { fixtureTurnCount, noTurnIsRunning } from './support/transcript-live'
 
 /**
  * The "Recalling <page title>" line a standalone chat's turn shows for each earlier page its agent
@@ -39,7 +38,8 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
     const composer = page.getByTestId('chat-sidebar').getByTestId('message-composer')
     await expect(composer, 'The chat shows its composer.').toBeVisible({ timeout: 10_000 })
     await composer.click()
-    await composer.fill(prompt)
+    await page.keyboard.type(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
     const button = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
     await expect(button, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await button.click()
@@ -50,7 +50,7 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
   const prompt = 'recall-earlier-pages ' + pageIDs.map(id => `page-id:${id}`).join(' ')
   await send(prompt)
   expect(await until(() => existsSync(ready), 30_000), 'The recalling turn should be held open after its reads.').toBe(true)
-  expect(noTurnIsRunning(playhouse), 'The turn is still running while the lines are checked.').toBe(false)
+  expect(await noTurnIsRunning(playhouse, page), 'The turn is still running while the lines are checked.').toBe(false)
   for (const [index, title] of titles.entries()) {
     expect(await waitForRecallLabel(index, title), `A Recalling line for ${title} should render the moment its read is seen, while the turn runs.`).toBe(true)
   }
@@ -60,7 +60,7 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
     'The line stands on its own rather than inside the work disclosure.').toBe(0)
   await attachScreenshot(page, CASE, 'standalone-chat-recalling-lines-live')
   writeFileSync(release, '')
-  expect(await until(() => fixtureTurnCount(executable, 'recall-earlier-pages') > 0 && noTurnIsRunning(playhouse), 30_000),
+  expect(await until(async () => fixtureTurnCount(executable, 'recall-earlier-pages') > 0 && await noTurnIsRunning(playhouse, page), 30_000),
     'The recalling turn should finish.').toBe(true)
   for (const [index, title] of titles.entries()) {
     expect(await waitForRecallLabel(index, title), `The line for ${title} stays once the turn settles.`).toBe(true)
@@ -73,7 +73,7 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
   await attachScreenshot(page, CASE, 'standalone-chat-recalling-lines')
 
   await send('recall-earlier-pages')
-  expect(await until(() => fixtureTurnCount(executable, 'recall-earlier-pages') > 1 && noTurnIsRunning(playhouse), 30_000),
+  expect(await until(async () => fixtureTurnCount(executable, 'recall-earlier-pages') > 1 && await noTurnIsRunning(playhouse, page), 30_000),
     'A later turn should finish.').toBe(true)
   // The later turn is short: at the chat's end its question stays at the top of the transcript with
   // room held under it (TranscriptLayout's latest-turn filler), as in a task's conversation.
@@ -83,14 +83,14 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
     return !!newest && newest.text.startsWith('recall-earlier-pages') && newest.fits && newest.holds
   }, 10_000), `The short newest turn keeps its question at the top of the chat with room under it; ${JSON.stringify(newest)}.`).toBe(true)
   await attachScreenshot(page, CASE, 'standalone-chat-short-newest-turn-at-top')
-  expect(await revealWholeChat(page), 'The earlier turn should load as the reader scrolls up.').toBe(true)
+  expect(await revealWholeChat(page, 20_000), 'The earlier turn should load as the reader scrolls up.').toBe(true)
   for (const [index, title] of titles.entries()) {
     expect(await waitForRecallLabel(index, title), `The Recalling line for ${title} should stay after a later turn.`).toBe(true)
   }
   await attachScreenshot(page, CASE, 'standalone-chat-recalling-lines-after-later-turn')
 
   ;({ app, page } = await refreshStandaloneChatSidebar(playhouse, app))
-  expect(await revealWholeChat(page), 'The reopened chat should load its earlier turn as the reader scrolls up.').toBe(true)
+  expect(await revealWholeChat(page, 20_000), 'The reopened chat should load its earlier turn as the reader scrolls up.').toBe(true)
   for (const [index, title] of titles.entries()) {
     expect(await waitForRecallLabel(index, title), `The Recalling line for ${title} should survive reopening the chat.`).toBe(true)
   }

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn, statusSounds } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
-import { openTask } from './support/transcript'
+import { openTask, returnToBoard } from './support/transcript'
 import { transcriptContains } from './support/transcript-live'
 import { restartProvider } from './support/transcript-resume'
 
@@ -250,7 +250,7 @@ test('test_task_progress_reports_publish_persist_and_clear', async ({ playhouse 
   await relaunch()
   await openTask(page, 'Progress reports')
   await sendFromComposer(page, 'Finish this task from the app.')
-  await expect.poll(() => existsSync(active), { timeout: 15_000, intervals: [20], message: 'The composer turn should hold the fixture turn open.' }).toBe(true)
+  await expect.poll(() => existsSync(active), { timeout: 10_000, intervals: [20], message: 'The composer turn should hold the fixture turn open.' }).toBe(true)
   const composerBridgeEnvironment = JSON.parse(readFileSync(`${executable}.bridge-environment`, 'utf8')) as Record<string, string>
   expect(composerBridgeEnvironment, 'The provider process should receive the bridge service name and store directory.').toBeTruthy()
   expect(composerBridgeEnvironment.PLAYHOUSE_BRIDGE_SERVICE_NAME).toBe(playhouse.env.PLAYHOUSE_BRIDGE_SERVICE_NAME)
@@ -260,6 +260,8 @@ test('test_task_progress_reports_publish_persist_and_clear', async ({ playhouse 
   await expect.poll(() => playhouse.cli('task', 'get', taskID).status, {
     timeout: 15_000, message: "An outcome reported with the provider's inherited environment should move the app-started turn to Review."
   }).toBe('Review')
+  await returnToBoard(page)
+  await openTask(page, 'Progress reports')
   // The reopened window starts at the newest question, so earlier nudges sit above it: check the history that feeds it.
   const laterNudges = playhouse.cli('conversation', 'history', taskID).messages as any[]
   expect(laterNudges.some(message => message.role === 'user' && String(message.text ?? '').includes('ended without reporting a task outcome')),

@@ -62,7 +62,8 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   async function sendInChat(prompt: string, expecting: string[]) {
     await expect(composer, 'The main chat composer should be visible.').toBeVisible({ timeout: 15_000 })
     await composer.click()
-    await composer.fill(prompt)
+    await page.keyboard.type(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
     const send = chatElement(page, 'send-message-button')
     await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await send.click()
@@ -123,6 +124,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   const saladID = listed.id
   const saladPlaceholder = placeholder(page, saladPrompt)
   await expect(saladPlaceholder, "The chat shows the bubble's placeholder.").toBeAttached({ timeout: 10_000 })
+  await expect(saladPlaceholder.getByTestId('parallel-chat-placeholder-prompt'), "The placeholder shows the bubble's question.").toHaveText(saladPrompt)
   await expect.poll(() => placeholderAbove(saladPlaceholder, jupiterPrompt), { timeout: 10_000, message: "The placeholder sits above the chat's current page, where the bubble's page will return." }).toBe(true)
   await revealInChat(page, saladPlaceholder)
   expect(await insideChat(page, saladPlaceholder), 'The placeholder is visible after scrolling to it.').toBe(true)

@@ -183,8 +183,7 @@ export async function revealWholeChat(page: Page, timeout = 90_000): Promise<boo
   while (Date.now() < deadline) {
     const counts = (await chatValue(page)).match(/(\d+) of (\d+)/)
     if (counts && counts[1] === counts[2]) return true
-    await chatScroll(page).evaluate(pane => { pane.scrollTop = 0 })
-    await chatWheel(page, -400)
+    await chatWheel(page, -40_000)
   }
   return false
 }

@@ -23,12 +23,13 @@ package enum WorkspaceSettings {
     package static let defaultTokenUsageColorMax = TokenUsageHeatmap.defaultColorMax
     package static let cpuUsageColorMaxKey = "cpuUsageColorMax"
     package static let defaultCPUUsageColorMax = CPUUsageHeatmap.defaultColorMax
-    /// Whether a task moving to Review or Waiting Response plays its sound; on unless turned off.
-    #if os(Linux)
+    /// Posted by the daemon after a request changes a setting. A window that reads its settings
+    /// from the bridge follows it with `storeChanges`, as the native views follow the preferences.
     package static func changeSignal(storeURL: URL) -> StoreChangeSignal {
         StoreChangeSignal(storeURL: storeURL.deletingLastPathComponent().appendingPathComponent("WorkspaceSettings"))
     }
 
+    #if os(Linux)
     /// Linux Foundation keeps this process's copy of the preferences in memory and, unlike
     /// cfprefsd on macOS, never reloads what another Playhouse process wrote. On the daemon's
     /// signal this reloads its changes and tells defaults observers (the preferences store
@@ -83,10 +84,14 @@ package enum WorkspaceSettings {
             return suite
         }
     }
+    #endif
 
     /// Whether two preference snapshots hold the same values. Linux Foundation's `NSDictionary`
     /// compares the Swift values it boxes by identity, so it never finds two snapshots equal.
     package static func samePreferences(_ lhs: Any, _ rhs: Any) -> Bool {
+        #if !os(Linux)
+        return (lhs as AnyObject).isEqual(rhs)
+        #else
         switch (lhs, rhs) {
         case let (lhs as [String: Any], rhs as [String: Any]):
             return lhs.count == rhs.count && lhs.allSatisfy { key, value in rhs[key].map { samePreferences(value, $0) } ?? false }
@@ -97,9 +102,10 @@ package enum WorkspaceSettings {
         default:
             return false
         }
+        #endif
     }
-    #endif
 
+    /// Whether a task moving to Review or Waiting Response plays its sound; on unless turned off.
     package static let statusSoundsEnabledKey = "statusSoundsEnabled"
 
     package static func statusSoundsEnabled(in defaults: UserDefaults) -> Bool {

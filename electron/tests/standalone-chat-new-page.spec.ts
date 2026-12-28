@@ -6,7 +6,7 @@ import { expect, test } from './support/playhouse'
 import {
   attachRegionScreenshot, box, chatPageSeparatorIsVisible, chatScroll, chatShowsBelowPage, exists, fixtureTurns, midX, midY, openChat, separators, until
 } from './support/chatPages'
-import { noTurnIsRunning } from './support/transcript-history'
+import { noTurnIsRunning } from './support/transcript-live'
 
 /**
  * A standalone chat's New page (the plus on the line between the chat and its composer, and the
@@ -50,7 +50,8 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   /** Types `prompt` into the chat's composer and presses Send. */
   const submit = async (prompt: string) => {
     await composer.click()
-    await composer.fill(prompt)
+    await page.keyboard.type(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
     const sendButton = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
     await expect(sendButton, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await sendButton.click()
@@ -59,7 +60,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   const send = async (prompt: string) => {
     const before = fixtureTurns(executable, prompt).length
     await submit(prompt)
-    expect(await until(() => fixtureTurns(executable, prompt).length > before && noTurnIsRunning(playhouse), 30_000),
+    expect(await until(async () => fixtureTurns(executable, prompt).length > before && await noTurnIsRunning(playhouse, page), 30_000),
       `The chat turn ${prompt} should finish.`).toBe(true)
   }
 
@@ -183,7 +184,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   await attachScreenshot(page, CASE, 'standalone-chat-new-page-turn-running')
   await attachRegionScreenshot(page, CASE, [runningSeparator, (await newestSentMessage())?.locator ?? sentMessages().last()], 'standalone-chat-new-page-turn-running-close-up')
   writeFileSync(release, 'Release the New page turn.\n')
-  expect(await until(() => fixtureTurns(executable, newPagePrompt).length > before && noTurnIsRunning(playhouse), 30_000), 'The New page turn should finish.').toBe(true)
+  expect(await until(async () => fixtureTurns(executable, newPagePrompt).length > before && await noTurnIsRunning(playhouse, page), 30_000), 'The New page turn should finish.').toBe(true)
   const fresh = fixtureTurns(executable, newPagePrompt).at(-1)!
   const freshText = String(fresh.userText ?? '')
   expect(fresh.resumed, "A New page message never resumes the last page's session.").toBe(false)
@@ -216,10 +217,10 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   const beforeFollowUp = fixtureTurns(executable, newPagePrompt).length
   await submit(newPagePrompt)
   expect(await until(() => existsSync(active), 30_000), 'The plain turn is held.').toBe(true)
-  expect(await until(async () => !(await exists(button)), 10_000), 'No New page button while a plain turn runs.').toBe(true)
+  expect(await until(async () => !(await exists(button)), 1_000), 'No New page button while a plain turn runs.').toBe(true)
   expect(await exists(separator), 'A plain turn starts no new page.').toBe(false)
   writeFileSync(release, 'Release the plain turn.\n')
-  expect(await until(() => fixtureTurns(executable, newPagePrompt).length > beforeFollowUp && noTurnIsRunning(playhouse), 30_000), 'The plain turn should finish.').toBe(true)
+  expect(await until(async () => fixtureTurns(executable, newPagePrompt).length > beforeFollowUp && await noTurnIsRunning(playhouse, page), 30_000), 'The plain turn should finish.').toBe(true)
   const followUp = fixtureTurns(executable, newPagePrompt).at(-1)!
   expect(followUp.resumed).toBe(true)
   expect(followUp.sessionID).toBe(fresh.sessionID)

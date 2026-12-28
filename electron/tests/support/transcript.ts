@@ -10,7 +10,8 @@ import { expect, fixtureTaskPrompt, type Playhouse } from './playhouse'
  * diagnostics, the conversation store's rows, scrolling like a reader and checking what is in view.
  */
 
-export const scrollView = (page: Page) => page.getByTestId('conversation-scroll-view')
+/** The transcript being read: a chat left open on the board stays mounted, hidden, under a task. */
+export const scrollView = (page: Page) => page.locator('[data-testid="conversation-scroll-view"]:not([aria-hidden="true"] *)')
 
 /** The scroll view's accessibility value (TaskConversationTranscriptView). */
 export const scrollValue = async (page: Page) => (await scrollView(page).getAttribute('data-accessibility-value')) ?? ''
@@ -32,6 +33,8 @@ export async function openTask(page: Page, title: string, { promptCleared = true
   await expect(page.getByTestId('task-conversation')).toBeVisible()
   await expect(page.getByTestId('task-view-title')).toHaveText(title)
   if (promptCleared) await settleFixturePrompt(page)
+  await expect(scrollView(page), `${title} loads its conversation history.`)
+    .not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
 }
 
 /**
@@ -161,8 +164,7 @@ export async function revealWholeTranscript(page: Page, timeout = 90_000) {
     const value = await scrollValue(page)
     const match = value.match(/(\d+) of (\d+)/)
     if (match && match[1] === match[2]) return
-    await scrollView(page).evaluate(element => { element.scrollTop = 0 })
-    await wheel(page, -400)
+    await wheel(page, -40_000)
   }
   throw Error(`The whole transcript should load; it shows ${await scrollValue(page)}`)
 }

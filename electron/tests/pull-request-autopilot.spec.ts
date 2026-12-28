@@ -1,4 +1,5 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { activateOtherAppThenReturn } from './support/screen'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, expectTaskIn } from './support/board'
@@ -76,6 +77,7 @@ async function openTask(page: Page, title: string) {
   await backToBoard(page)
   await card(page, title).click({ position: OVER_TITLE })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await expect(page.getByTestId('conversation-scroll-view')).not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
 }
 
 const pill = (page: Page, taskID: string) => page.getByTestId(`task-pr-mode-${taskID}`)
@@ -107,23 +109,6 @@ async function selectMode(page: Page, taskID: string, mode: string) {
   await expect.poll(() => pillValue(page, taskID), { timeout: 5_000, message: `The pill should fold back onto ${mode}.` }).toBe(mode)
 }
 
-/** activateOtherAppThenReturn: the window loses focus to no window of the app's own and comes back. */
-async function leaveAndReturn(app: ElectronApplication) {
-  const left = await app.evaluate(async ({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0]
-    window.minimize()
-    const deadline = Date.now() + 5_000
-    while (BrowserWindow.getFocusedWindow() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
-    const unfocused = BrowserWindow.getFocusedWindow() === null
-    await new Promise(resolve => setTimeout(resolve, 200))
-    window.restore()
-    window.show()
-    window.focus()
-    return unfocused
-  })
-  expect(left, 'Another app comes to the front.').toBe(true)
-}
-
 /** The Codex fixture's held-turn files (makeCodexFixture's `.hold-release`, `.turn-active`, `.turn-release`). */
 function heldTurns(executable: string) {
   const holdRelease = `${executable}.hold-release`, turnActive = `${executable}.turn-active`, turnRelease = `${executable}.turn-release`
@@ -138,7 +123,7 @@ function heldTurns(executable: string) {
 
 const AUTOPILOT = 'test_task_pr_autopilot_fixes_red_pull_request_until_green'
 // case-contract: test_task_pr_autopilot_fixes_red_pull_request_until_green | `task pr status` reports each linked PR's check state, failing check names, and a green, red, or pending health, and reads unresolved review threads only when asked (`--review-threads`, as every autopilot pass does), so a PR-mode card's probe never reads them; the board colours each linked PR number green, red, or blue by that health and keeps the mode pill beside linked PRs. `task pr autopilot` is one pass of the pull-request-mode plugin's Green mode, which the plugin runs for its Green tasks when they reach Review, when Green is chosen for a task in Review, and on focus; a pass leaves a task inactive unless it sits in Review with a linked pull request. With checks still running it sends no turn, and the plugin re-probes only those Green PRs on a slow poll until they settle. When checks fail or review threads are unresolved it sends one visible Playhouse autopilot fix turn through the task's provider that names the failing checks and unresolved threads, asks the model to judge every comment critically and to reply to and resolve each thread whether or not it changes code, states outside the editable Green prompt that an unresolved review thread keeps the pull request red until it is resolved on GitHub (a pull request without threads gets no such line), and allows waiting-response for blockers it cannot fix (such as a GitHub outage or a Jira ticket the user must add); the task is In Progress during that turn and returns to Review when it reports completed. Once the PR is green autopilot sends nothing, never merges it, and resets its loop guard, so the same red state returning later (picked up by the focus probe) is fixed again. A fix turn that reports waiting-response stops the loop until the user sends the task back to Review, after which autopilot may try the red PR once more; a red state unchanged since the last fix moves the task to Waiting Response with a reason instead of being sent again, and the CLI case also drives the five-attempt cap to its Waiting Response stop after a fresh set of attempts (`--reset-attempts`, as choosing the mode again passes). A check rerun counts only by its latest run, as on GitHub: a failure followed by a newer success reads green with no failing checks, a success followed by a newer failure reads red naming the check, and same-named checks from different workflows stay separate (one failing workflow still reads red, failing names listed once), as do commit status contexts by context and untimed entries by rollup order. The pull-request-mode plugin's service runs these passes itself and records each follow: when Green is chosen for a task in Review, when a Green task reaches Review, on the slow poll while checks run, and on focus through its throttle (the CLI case counts three focus events within the cooldown as one follow at once and one when it ends); each pass records its result, and a pass skipped because the turn that moved the task to Review still holds it is looked at again on the poll. A pass the plugin started (`--confirm-with pull-request-mode`) asks it again right before merging or sending a fix turn, so a Green task's `--merge` pass merges nothing and reports inactive, and `--confirm-with` with no plugin id is invalid_argument. A shared status probe (`task pr status --shared`, as the card's plugins probe) shares a probe already running, so two at once ask GitHub once, and reuses its answer for a few seconds, while an explicit read always asks GitHub and leaves the shared answer alone; creating a task's pull requests or running a pass forgets the shared answer, and a failed probe is not kept.
-test('test_task_pr_autopilot_fixes_red_pull_request_until_green', async ({ playhouse }) => {
+test('test_task_pr_autopilot_fixes_red_pull_request_until_green', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(420_000)
   const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   playhouse.ghFixture([])
@@ -284,7 +269,7 @@ test('test_task_pr_autopilot_fixes_red_pull_request_until_green', async ({ playh
     await expect.poll(threadReads, { timeout: 15_000, message: "Green should run the plugin's pass that resets the loop guard." }).toBeGreaterThanOrEqual(readsBeforeGreen + 1)
     setPullRequest('failure', 2)
     const focusFollows = follows('focus')
-    await leaveAndReturn(app)
+    expect(await activateOtherAppThenReturn(app), 'Another app comes to the front and Playhouse returns.').toBe(true)
     await expect.poll(() => follows('focus'), { timeout: 15_000, message: 'Coming back to the app makes the plugin follow its Green task in Review.' }).toBeGreaterThan(focusFollows)
     await driveFixTurn('waiting-response', () => {
       expect(lastUserMessage(playhouse, taskID).startsWith('Playhouse autopilot:')).toBe(true)
@@ -432,7 +417,7 @@ test('test_green_mode_fixes_pull_request_conflicts_with_custom_prompts', async (
 
 const CONFLICTS = 'test_task_pr_conflicts_detect_without_mutation'
 // case-contract: test_task_pr_conflicts_detect_without_mutation | The real Git CLI detects merge conflicts without mutation, and PR creation still publishes the task branch and reaches the normal GitHub CLI path; conflicts do not block PR creation. PR creation writes its description with the task's provider, sending the Pull request description prompt, changed in Settings here, followed by the task title and the conversation. CLI/XPC resolves staged conflicts locally without pushing and commits and pushes a staged resolution without changing the target. The paired UI confirms PR creation proceeds for a conflicted branch, and once the conflicting PR is linked its number shows red with no separate conflict action beside it.
-test('test_task_pr_conflicts_detect_without_mutation', async ({ playhouse }) => {
+test('test_task_pr_conflicts_detect_without_mutation', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(300_000)
   const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // The fixture gh fails the first create, so the click reaches the normal GitHub CLI failure
@@ -517,7 +502,7 @@ test('test_task_pr_conflicts_detect_without_mutation', async ({ playhouse }) => 
   expect(worktrees(playhouse, taskID)[0].pullRequestNumber).toBe(501)
   await expect.poll(async () => {
     if (await linkedPR.getAttribute('data-accessibility-value') === 'red') return true
-    await leaveAndReturn(app)
+    expect(await activateOtherAppThenReturn(app), 'Another app comes to the front and Playhouse returns.').toBe(true)
     const deadline = Date.now() + cooldown + 1_000
     while (Date.now() < deadline) {
       if (await linkedPR.getAttribute('data-accessibility-value') === 'red') return true

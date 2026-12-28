@@ -6,8 +6,7 @@ import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { conversationTurnLock } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { clickStop, openTask } from './support/transcript'
-import { noTurnIsRunning } from './support/transcript-history'
-import { transcriptMessage } from './support/transcript-live'
+import { transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 import {
   agentIsAlive, agentManifest, agentManifests, assistantRows, daemonLogPIDs, daemonPID, expectSettledTurnShowsOnce, historyTexts, jsonLines,
   killDaemon, occurrences, processRunning, streamedEvents, streamedText, touch, TurnLockWaiter, waitForStatus
@@ -123,7 +122,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   expect(jsonLines(executable + '.reattach-replies').filter(reply => reply?.id === 'question-foreign'),
     'No client should reply to a question it does not own.').toEqual([])
   touch(executable + '.reattach-release')
-  await expect.poll(async () => await stopControl(page).count() === 0 && noTurnIsRunning(playhouse), {
+  await expect.poll(async () => await stopControl(page).count() === 0 && await noTurnIsRunning(playhouse, page), {
     timeout: 20_000, message: 'The window follows the reattached turn to its end.'
   }).toBe(true)
   await waitForStatus(playhouse, taskID, 'Waiting Response')

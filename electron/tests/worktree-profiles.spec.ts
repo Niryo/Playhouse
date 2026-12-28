@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { attachScreenshot, card } from './support/board'
 import { captureDirectory, electronRoot, expect, openProfile, repositoryRoot, test, type Playhouse } from './support/playhouse'
-import { repositoryFixture } from './support/repositories'
+import { chooseRepositorySuggestion, openNewTaskConversation, repositoryFixture, saveNewTaskPromptAndReturnToBoard } from './support/repositories'
 
 // The Electron part of the native case, migrated from smoke.mjs: two concurrent isolated
 // profiles, each with two windows on its own real store; then the primary and linked source
@@ -36,18 +36,12 @@ async function isolatedProfile(playhouse: Playhouse, name: string) {
   const create = (title: string) => playhouse.cli('task', 'create', '--title', title, '--prompt', title)
   const card = (page: typeof first) => page.getByRole('button', { name, exact: true })
   // New Task opens the new pending task; Back saves its composer draft as the task's unsent prompt.
-  // saveNewTaskPromptAndReturnToBoard("Worktree profile", …): the task is named first, so Back
-  // doesn't start naming the Untitled task from its draft (task draft-title).
   const title = 'Worktree profile'
   const draft = 'Keep this draft after restart.'
-  await first.getByRole('button', { name: /New Task/ }).click()
-  await expect(first.getByTestId('empty-conversation'), 'New Task opens the new task.').toBeVisible({ timeout: 10_000 })
-  const untitled = playhouse.tasks().find(task => task.title === 'Untitled task')
-  expect(untitled, 'New Task creates an Untitled task.').toBeTruthy()
-  playhouse.cli('task', 'rename', untitled!.id, '--title', title)
-  await first.getByTestId('message-composer').fill(draft)
-  await expect.poll(() => playhouse.cli('task', 'get', untitled!.id).savedPrompt, { timeout: 10_000, message: 'The draft saves as it is typed.' }).toBe(draft)
-  await first.getByTestId('back-to-board-button').click()
+  playhouse.cli('settings', 'set-parent', repositoryFixture(playhouse).parent)
+  await openNewTaskConversation(first)
+  await chooseRepositorySuggestion(first, 'primary')
+  await saveNewTaskPromptAndReturnToBoard(playhouse, first, title, draft)
   await second.getByText(title).waitFor({ timeout: 6000 })
   expect(playhouse.tasks().find(task => task.title === title)?.status).toBe('Backlog')
   create(name)

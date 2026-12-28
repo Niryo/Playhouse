@@ -678,44 +678,14 @@ class BridgeTestCases06:
 
             # A window that draws the board from the bridge (the Electron app) subscribes with
             # storeChanges and hears a report, which no domain event names; others don't.
-            def subscribe(store_changes):
-                connection = self.open_bridge_connection(arguments.service_name)
-                payload = json.dumps({
-                    "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe",
-                    "arguments": {"storeChanges": True} if store_changes else {},
-                    "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
-                    "worktreeDirectory": str(self.worktree_directory),
-                }).encode("utf-8")
-                connection.sendall(struct.pack(">I", len(payload)) + payload)
-                return connection
-
-            def event_types(connection, seconds):
-                connection.settimeout(0.2)
-                types, buffer, deadline = [], b"", time.monotonic() + seconds
-                while time.monotonic() < deadline and "store_changed" not in types:
-                    try:
-                        chunk = connection.recv(65536)
-                    except socket.timeout:
-                        continue
-                    if not chunk:
-                        break
-                    buffer += chunk
-                    while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
-                        length = struct.unpack(">I", buffer[:4])[0]
-                        message = json.loads(buffer[4:4 + length])
-                        buffer = buffer[4 + length:]
-                        if message.get("kind") == "event":
-                            types.append(message["value"].get("type"))
-                return types
-
-            watching, plain = subscribe(True), subscribe(False)
+            watching, plain = self.subscribe_to_events(True), self.subscribe_to_events(False)
             try:
                 time.sleep(0.3)
                 self.assert_success(self.call_cli(
                     "task", "progress", "publish", task_id, "--type", "building", "--detail", "Compiling the app")[0])
-                self.assertIn("store_changed", event_types(watching, 5),
+                self.assertIn("store_changed", self.bridge_event_types(watching, 5),
                               "A storeChanges subscriber should hear the progress report's store write.")
-                self.assertNotIn("store_changed", event_types(plain, 1),
+                self.assertNotIn("store_changed", self.bridge_event_types(plain, 1),
                                  "A plain event subscriber should hear only domain events.")
             finally:
                 watching.close()

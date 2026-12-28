@@ -24,6 +24,8 @@
 
   const pageSize = 40
   let search = $state('')
+  /** Clear gives the keyboard back to the search field, which natively keeps it. */
+  let searchFocus = $state(0)
   const query = $derived(search.trim())
   let tasks: Task[] = $state([])
   let hasMore = $state(true)
@@ -128,10 +130,10 @@
       b.keyed('archive-search-row', 'Stack', { axis: 'v', fillWidth: true, padding: 12 }, [
         b.keyed('archive-search-box', 'Stack', { axis: 'h', spacing: 8, fill: 'primary', fillOpacity: 0.045, cornerRadius: 9, fillWidth: true, padding: 10 }, [
           b.node('Icon', { name: 'magnifyingglass', color: 'secondary' }),
-          b.keyed('archive-search', 'TextField', { text: search, placeholder: 'Search tasks and conversations', style: 'plain', testID: 'done-archive-search' }, [],
+          b.keyed('archive-search', 'TextField', { text: search, placeholder: 'Search tasks and conversations', style: 'plain', focusRequest: searchFocus, testID: 'done-archive-search' }, [],
             (event, value) => { if (event === 'onChange') search = value ?? '' }, ['onChange']),
           ...(search ? [b.node('Button', { testID: 'clear-archive-search-button', label: 'Clear archive search', help: 'Clear archive search' },
-            [b.node('Icon', { name: 'xmark.circle.fill', color: 'secondary' })], press(() => { search = '' }), ['onPress'])] : [])
+            [b.node('Icon', { name: 'xmark.circle.fill', color: 'secondary' })], press(() => { search = ''; searchFocus += 1 }), ['onPress'])] : [])
         ])
       ])
     ]

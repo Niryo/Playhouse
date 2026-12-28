@@ -2,7 +2,7 @@
   A board card (TaskCardView): the task's atom-built card (model.ts cardTree) wired to the board,
   with its epic's tag (outside the epic) and its labels' tags, and its pull request row (the mode
   pill and the pull request controls, pullRequests.ts), which probes the task's pull requests when
-  the card appears, when its task or pull requests change and when the window comes to the front.
+  the card appears, when its task or pull requests change and when the app comes to the front.
   An In Progress card's working time ticks only when its text changes. Review, Waiting Response
   and Blocked cards can be dragged; the board learns when their drag starts and ends.
 -->
@@ -41,9 +41,8 @@
     if (modes.linksEnabled) untrack(() => void probe(task, current, alert))
   })
   $effect(() => {
-    const focused = () => { if (modes.linksEnabled) void probe(task, current, alert) }
-    window.addEventListener('focus', focused)
-    return () => window.removeEventListener('focus', focused)
+    // Coming back to the app, not moving between its windows (`.phOnAppActivation` natively).
+    return window.playhouse.onAppFocus(() => { if (modes.linksEnabled) void probe(task, current, alert) })
   })
 
   let hovering = $state(false)

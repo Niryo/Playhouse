@@ -4,8 +4,7 @@ import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { openTask, scrollView } from './support/transcript'
 import { frame, scrollTranscriptUntilExists } from './support/transcript-history'
-import { transcriptContains, transcriptMessage, waitForStableFrame } from './support/transcript-live'
-import { noTurnIsRunning } from './support/transcript-tools'
+import { transcriptContains, transcriptMessage, waitForStableFrame, noTurnIsRunning } from './support/transcript-live'
 import { useDefaultParent } from './support/panels'
 import { sendFromComposer } from './support/turns'
 
@@ -44,7 +43,7 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   await expect(card(), 'A task with no todos shows no todo list.').toHaveCount(0)
 
   // The window's Stop is gone too, so the next message starts a turn rather than steering this one.
-  const settled = async () => noTurnIsRunning(playhouse) && (await page.getByTestId('pause-response-button').count()) === 0
+  const settled = () => noTurnIsRunning(playhouse, page)
   async function send(text: string) {
     await sendFromComposer(page, text)
     await expect.poll(async () => input(text) !== undefined && await settled(), {

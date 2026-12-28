@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { clickMenuItem } from './catalog'
 import { electronRoot, repositoryRoot, type Playhouse } from './playhouse'
 
 /**
@@ -251,5 +252,5 @@ export async function checkForUpdatesItem(app: ElectronApplication): Promise<{ l
 }
 
 export async function clickCheckForUpdates(app: ElectronApplication) {
-  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('check-for-updates')?.click())
+  await clickMenuItem(app, 'check-for-updates')
 }

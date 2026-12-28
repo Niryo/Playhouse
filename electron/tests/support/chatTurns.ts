@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'no
 import { basename, dirname, join } from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { expect, type Playhouse } from './playhouse'
-import { noTurnIsRunning } from './transcript-history'
+import { noTurnIsRunning } from './transcript-live'
 import { agentManifest, jsonLines, relaunch } from './transcript-resume'
 
 /**
@@ -120,7 +120,7 @@ export function appendedSystemPrompt(turn: Record<string, any>): string {
 const chatStop = (page: Page) => chatSidebar(page).getByTestId('pause-response-button')
 
 /** noTurnIsRunning: the daemon runs no turn and the chat's composer shows no Stop button. */
-export const chatIsIdle = async (page: Page, playhouse: Playhouse) => noTurnIsRunning(playhouse) && await chatStop(page).count() === 0
+export const chatIsIdle = async (page: Page, playhouse: Playhouse) => await noTurnIsRunning(playhouse, page) && await chatStop(page).count() === 0
 
 /**
  * sendFromComposer for the chat: once its history has loaded and no turn runs in the window (typed

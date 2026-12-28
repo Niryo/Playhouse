@@ -1,10 +1,12 @@
 /**
  * The Plugins menu as the plugin authoring and management cases read and drive it
  * (PlayhouseUITestSupport01's clickInstalledPluginAction and the cases' menu assertions). The
- * Electron menu is the app's real application menu, read and clicked through the main process.
+ * Electron menu is the app's real application menu, read through the main process and clicked in the
+ * menu bar by a case that holds the app-focus lock, or else through the main process too.
  */
 import type { ElectronApplication } from '@playwright/test'
 import { expect, type Playhouse } from './playhouse'
+import { chooseMenuItem, ownsMenuBar } from './screen'
 
 export type MenuRow = { id?: string; label: string; enabled: boolean; checked: boolean; separator: boolean; submenu?: MenuRow[] }
 
@@ -46,6 +48,7 @@ export async function clickPluginAction(app: ElectronApplication, row: string, a
   const item = found.submenu?.find(entry => entry.label === action)
   expect(item, `The ${row} submenu offers ${action}.`).toBeTruthy()
   expect(item!.enabled, `${action} in the ${row} submenu is enabled.`).toBe(true)
+  if (ownsMenuBar()) return chooseMenuItem(app, ['Plugins', row, action])
   await app.evaluate(({ BrowserWindow, Menu }, { row, action }) => {
     const plugins = Menu.getApplicationMenu()?.items.find(item => item.label === 'Plugins')?.submenu
     const entry = plugins?.items.find(item => item.label === row)?.submenu?.items.find(item => item.label === action)

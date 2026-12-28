@@ -189,3 +189,8 @@ export function rawCLI(playhouse: Playhouse, ...args: string[]): { status: numbe
   try { response = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') } catch {}
   return { status: result.status, response }
 }
+
+/** XCTAssertFalse(waitUntil(exists)): the element stays absent for the whole period, not just at its end. */
+export async function expectStaysAbsent(element: Locator, ms: number, message: string) {
+  expect(await until(async () => await element.count() > 0, ms), message).toBe(false)
+}

@@ -87,7 +87,7 @@ async function shellColumns(page: Page, terminal: Locator, tag: string): Promise
 
 const OPENS = 'test_task_terminal_opens_shell_in_task_worktree'
 // case-contract: test_task_terminal_opens_shell_in_task_worktree | Each task's sidebar ends in a command row whose buttons sit at its right edge; it holds a terminal button. Above the row, the Changes section fills the column, so its empty notice sits centred between the section's header and the row. The terminal only ever opens in the task's created repository worktree, never in its source repository or a context folder, and never creates a worktree itself: while the task's worktree is still pending, or the task has no repository, the button is disabled and the CLI reports terminal_unavailable without creating the worktree, and the button enables in the open conversation once the worktree is created. The CLI reports how the terminal starts: the account's executable login shell with -l in that worktree, with TERM=xterm-256color and PLAYHOUSE_TASK_ID set, and the same answer on a fresh CLI/XPC connection; running that shell in that folder prints the worktree path and the task ID. Clicking the button slides a terminal panel in from the window's right edge, floating over the conversation's right side without moving or resizing the conversation, whose shell runs in the task's worktree with the task ID in its environment and which uses macOS Terminal's Clear Dark ANSI palette (such as its blue, distinct from the emulator's own default) on a solid black background, switching to the Clear Light profile's white background and blue when the app's appearance turns light and back when it returns to dark; hiding the panel keeps the same shell, so reopening it reaches the same process. Hovering the panel's left border shows the left-right resize cursor, and dragging it resizes the panel against the right edge, between a 320-point minimum and leaving 260 points of conversation uncovered, without resizing the conversation, and reopening the panel keeps the dragged width. Typing exit shows that the shell exited, and Restart starts a new shell, with a different process, in the same worktree. A task whose worktree no longer exists reports terminal_unavailable from the CLI, and the panel shows that error with a Try Again action that opens the shell once the worktree is back; an unknown task ID and the standalone chat's ID are not_found, and the standalone chat offers no terminal button.
-test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) => {
+test('test_task_terminal_opens_shell_in_task_worktree', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const source = repository(playhouse, 'terminal-repository')
   const second = repository(playhouse, 'terminal-second-repository')
 
@@ -206,8 +206,8 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   await attachElementScreenshot(panel, OPENS, 'The terminal panel in Clear Dark')
 
   playhouse.cli('settings', 'set-appearance', 'light')
-  // The window re-reads the saved appearance when it becomes visible, as the other ported cases prompt it.
-  const theme = () => page.evaluate(() => { window.dispatchEvent(new Event('visibilitychange')); return document.documentElement.dataset.theme })
+  // The open window follows the change by itself: the daemon tells it a setting changed.
+  const theme = () => page.evaluate(() => document.documentElement.dataset.theme)
   await expect.poll(theme, { timeout: 10_000, message: 'The window turns light.' }).toBe('light')
   await expect.poll(() => contains(terminal, [0x56, 0x85, 0xA8]), { timeout: 10_000, message: "Light appearance draws ANSI blue in Clear Light's blue." })
     .toBe(true).finally(() => attachElementScreenshot(panel, OPENS, 'The terminal panel in Clear Light'))

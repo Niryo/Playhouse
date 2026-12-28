@@ -53,38 +53,52 @@ package final class PlayhouseBridgeRuntime {
         #endif
     }
 
-    /// Calls `changed` after writes to the store this request names, from any process, at most
-    /// once per 150 milliseconds (the store's own change signal, which the native views observe).
-    /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
-    /// native Monitors sidebar observes). The returned signal stops when it is released.
-    /// Store writes for a live plugin surface's props, as `events.subscribe` hears them.
-    static func observePluginSurfaceStore(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> StoreChangeSignal? {
+    /// Store writes for a live plugin surface's props.
+    static func observePluginSurfaceStore(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> [StoreChangeSignal] {
         observeStoreChanges(request, changed: changed)
     }
 
+    /// The commands that save a value a window draws in the preferences. `plugin.refresh` and the
+    /// plugin authoring commands only bump the plugins revision, which a window polls.
+    private static let preferenceCommands: Set<String> = [
+        "settings.set-auto-compaction", "settings.set-token-usage-color-max", "settings.set-cpu-usage-color-max",
+        "settings.set-status-sounds", "settings.set-prompt-suggestions", "settings.set-default-provider",
+        "settings.set-appearance", "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
+        "settings.set-prompt", "settings.reset-prompt", "task.pr.mode.set",
+        "plugin.mode", "plugin.enable", "plugin.disable", "plugin.state.set"
+    ]
+
+    /// Calls `changed` after writes to the store this request names, from any process, at most
+    /// once per 150 milliseconds (the store's own change signal, which the native views observe).
+    /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
+    /// native Monitors sidebar observes); with `settings`, a changed setting counts too. The
+    /// returned signals stop when they are released.
     private static func observeStoreChanges(
-        _ request: BridgeRequest, monitors: Bool = false, changed: @escaping @Sendable () -> Void
-    ) -> StoreChangeSignal? {
+        _ request: BridgeRequest, monitors: Bool = false, settings: Bool = false, changed: @escaping @Sendable () -> Void
+    ) -> [StoreChangeSignal] {
         #if DEBUG
         let dataDirectory = request.dataDirectory
         #else
         let dataDirectory: String? = nil
         #endif
-        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return nil }
-        // The container posts to the store's resolved path, so observe the same name.
-        let signal = monitors ? MonitorChanges.signal(for: storeURL)
-            : StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
+        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return [] }
+        // The container posts to the store's resolved path, so observe the same names.
+        let resolved = storeURL.resolvingSymlinksInPath()
+        let signals = monitors ? [MonitorChanges.signal(for: storeURL)]
+            : [StoreChangeSignal(storeURL: resolved)] + (settings ? [WorkspaceSettings.changeSignal(storeURL: resolved)] : [])
         let coalescer = StoreChangeCoalescer()
-        // The signal calls back on the main queue, which alone reads and writes `pending`.
-        signal.observe {
-            guard !coalescer.pending else { return }
-            coalescer.pending = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-                coalescer.pending = false
-                changed()
+        // The signals call back on the main queue, which alone reads and writes `pending`.
+        for signal in signals {
+            signal.observe {
+                guard !coalescer.pending else { return }
+                coalescer.pending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    coalescer.pending = false
+                    changed()
+                }
             }
         }
-        return signal
+        return signals
     }
 
     private final class StoreChangeCoalescer: @unchecked Sendable {
@@ -134,13 +148,14 @@ package final class PlayhouseBridgeRuntime {
             }
             // A subscriber that draws the board from the bridge (the Electron window) also hears
             // store writes no domain event names, such as a progress report or a status message,
-            // as the native views observe the store. A burst of writes is one `store_changed`.
+            // or a changed setting, as the native views observe the store and the preferences.
+            // A burst of writes is one `store_changed`.
             let storeChanges = request.arguments["storeChanges"]?.bool == true
-                ? Self.observeStoreChanges(request) { continuation.yield(("store_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, settings: true) { continuation.yield(("store_changed", .null)) } : []
             // And with `monitorChanges`, a `monitors_changed` after each burst of monitor changes
             // (a run, a notification, an edit), so the Monitors popover rereads its list only then.
             let monitorChanges = request.arguments["monitorChanges"]?.bool == true
-                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : []
             defer {
                 forward?.cancel()
                 withExtendedLifetime(storeChanges) {}
@@ -186,16 +201,24 @@ package final class PlayhouseBridgeRuntime {
             // Linux Foundation caches preference suites in this process. Refresh
             // values written by other Playhouse processes before using the suite.
             _ = preferences.synchronize()
-            // Nor do the app's copies reload on their own, so a request that changes a preference
-            // signals the app to reload them (cfprefsd shares every write on macOS).
-            let preferencesBefore = preferences.dictionaryRepresentation()
+            #endif
+            // A request that changes a preference signals it, so a `storeChanges` window rereads
+            // it. Linux apps also reload their own copies then, so there every request counts;
+            // cfprefsd shares every write on macOS, where only a command that saves one compares.
+            #if os(Linux)
+            let signalsPreferences = true
+            #else
+            let signalsPreferences = Self.preferenceCommands.contains(request.command)
+            #endif
+            let preferencesBefore = signalsPreferences ? preferences.dictionaryRepresentation() : [:]
             defer {
+                #if os(Linux)
                 _ = preferences.synchronize()
-                if !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
-                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
+                #endif
+                if signalsPreferences, !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
+                    WorkspaceSettings.changeSignal(storeURL: container.storeURL.resolvingSymlinksInPath()).post()
                 }
             }
-            #endif
             let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)

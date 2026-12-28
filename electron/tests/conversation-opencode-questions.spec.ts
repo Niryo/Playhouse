@@ -46,6 +46,7 @@ test('test_opencode_answers_questions_and_side_chat_stays_read_only', async ({ p
   expect(await transcriptContains(page, 'Playhouse denied it'), 'A question is not an approval Playhouse denied.').toBe(false)
   await attachScreenshot(page, CASE, 'opencode-4-question')
   await page.getByTestId('ai-question-option-question-1-Blue').click()
+  await expect(page.getByTestId('ai-question-option-question-1-Blue'), 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
   await page.getByTestId('submit-ai-answers-button').click()
   const asked = await waitForOpenCodeTurn(playhouse, page, executable, '[[question]]')
   expect(asked.formReply, 'The answer goes through OpenCode\'s form.').toEqual({ q0: 'Blue' })

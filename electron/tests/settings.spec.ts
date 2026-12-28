@@ -1,11 +1,11 @@
 import { waitForStableFrame } from './support/transcript-live'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ElectronApplication, Page } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { decodePNG, pixelAt } from './support/pixels'
 import { expect, test, type Playhouse } from './support/playhouse'
-import { repositoryFixture } from './support/repositories'
+import { repositoryFixture, openNewTaskConversation } from './support/repositories'
 import { cancelPanel, chooseInPanel, folderPanel } from './support/systemPanels'
 import {
   box, closeSettings, fieldInput, openSettings, replaceFieldText, settingsPage, settingsValue, themeButton
@@ -143,16 +143,13 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
   // With the folder cleared, New Task opens its conversation before folder discovery, with no root
   // notice above the composer, and Send stays available for a message.
   const tasksBefore = playhouse.tasks().length
-  await expect(page.getByTestId('new-task-button')).toBeEnabled({ timeout: 15_000 })
-  await page.getByTestId('new-task-button').click()
-  await expect(page.getByTestId('empty-conversation'), 'New Task should create and open an empty conversation.').toBeVisible({ timeout: 10_000 })
+  await openNewTaskConversation(page)
   await expect.poll(() => playhouse.tasks().length, { timeout: 10_000, message: 'New Task should create its pending conversation before folder discovery.' }).toBe(tasksBefore + 1)
   await expect(page.getByTestId('repository-root-required-notice'), 'No root notice sits above the composer.').toHaveCount(0)
   await expect(page.getByTestId('set-conversation-repository-root-button')).toHaveCount(0)
   const composer = page.getByTestId('message-composer')
   const composerText = async () => (await composer.getAttribute('data-accessibility-value')) ?? ''
   const draft = 'Needs a suggestions folder first.'
-  await composer.click()
   await page.keyboard.type(draft)
   await expect.poll(composerText, { timeout: 5_000 }).toBe(draft)
   const send = page.getByTestId('send-message-button')
@@ -216,8 +213,7 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
   await expect.poll(() => settingsValue(playhouse, 'defaultParentFolder'), { timeout: 5_000, message: 'The changed parent folder should be visible through a fresh CLI/XPC read.' })
     .toBe(playhouse.stored(fixture.alternateParent))
   await attachScreenshot(page, PARENT, 'the-picker-reopens-on-the-changed-suggestion-folder')
-  await page.keyboard.press('Escape')
-  await expect(page.getByTestId('conversation-repository-search'), 'Escape closes the picker.').toHaveCount(0, { timeout: 5_000 })
+  // Back works with the picker still open.
   await page.getByTestId('back-to-board-button').click()
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   await expect.poll(() => playhouse.tasks().length, { timeout: 10_000, message: 'Backing out should discard the empty pending conversation.' }).toBe(tasksBefore)

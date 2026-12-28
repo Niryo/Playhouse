@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, 
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragToDone } from './support/board'
 import { git } from './support/git'
+import { activateOtherAppThenReturn } from './support/screen'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
 
@@ -65,13 +66,6 @@ async function openTask(page: Page, id: string, title: string) {
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
 }
 
-/** activateOtherAppThenReturn for the board's probes: the window loses focus and gets it back. */
-async function refocus(page: Page) {
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('blur'))
-    window.dispatchEvent(new Event('focus'))
-  })
-}
 
 /** frame.insetBy(dx: -1, dy: -1).contains(other) */
 async function contains(outer: Locator, inner: Locator): Promise<boolean> {
@@ -357,7 +351,7 @@ const settledAfterTurn = ['Review', 'Waiting Response']
 
 const DEPENDENCIES = 'test_task_dependencies_start_after_all_pull_requests_merge'
 // case-contract: test_task_dependencies_start_after_all_pull_requests_merge | A task waits in Backlog while any linked pull request on its prerequisite remains unmerged, even after another pull request has merged. Refreshing the final merge starts the dependent exactly once with its saved description and persists its dependency claim while the prerequisite stays in Review. The board refresh shows the green checkmark on the prerequisite and the dependent leaves Backlog without clicking the checkmark. A closed unmerged pull request still prevents readiness and the checkmark, even if the prerequisite is moved to Done.
-test('test_task_dependencies_start_after_all_pull_requests_merge', async ({ playhouse }) => {
+test('test_task_dependencies_start_after_all_pull_requests_merge', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.ghFixture([])
   const claude = playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui-merge-dependency')
@@ -366,7 +360,7 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', async ({ play
   writeState(playhouse, heads)
   const primary = playhouse.repository('primary')
   playhouse.cli('settings', 'set-parent', dirname(primary))
-  const { page } = await launch(playhouse)
+  const { app, page } = await launch(playhouse)
   const el = (id: string) => page.getByTestId(id)
   const createClaudeTask = (title: string) => playhouse.cli<{ id: string }>(
     'task', 'create', '--title', title, '--prompt', dependentTaskPrompt, '--root', primary, '--provider', 'claude').id
@@ -384,7 +378,7 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', async ({ play
   await expect(dependentCard).toBeVisible({ timeout: 10_000 })
   const refresh = async (first: string, second: string) => {
     writeState(playhouse, heads + `731=${first}\n732=${second}\n`)
-    await refocus(page)
+    await activateOtherAppThenReturn(app)
   }
 
   await refresh('merged', 'unmerged')
@@ -425,7 +419,7 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', async ({ play
 
 const MISSING = 'test_task_pr_status_survives_missing_worktree'
 // case-contract: test_task_pr_status_survives_missing_worktree | A task in Review whose linked pull request's worktree folder vanishes while a probe reads from it, whose worktree Git later lost track of, and whose worktree folder was then deleted by hand, still reads its pull request: a probe that loses its folder midway is retried once from the repository, `task pr status` runs GitHub CLI from the repository instead of the broken or missing folder and returns the pull request with the worktree's path, and once the pull request merged the task moves to Done. In the window the card keeps its pull request link and no pull request alert appears when the folder vanishes during a probe or is missing; when every probe fails the same way, the alert shows once and a later probe that fails the same way doesn't show it again.
-test('test_task_pr_status_survives_missing_worktree', async ({ playhouse }) => {
+test('test_task_pr_status_survives_missing_worktree', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   playhouse.ghFixture([])
@@ -433,7 +427,7 @@ test('test_task_pr_status_survives_missing_worktree', async ({ playhouse }) => {
   const callCount = () => readLog(playhouse.env.PLAYHOUSE_E2E_GH_CALL_LOG).split('\n').filter(Boolean).length
   const primary = playhouse.repository('primary')
   playhouse.cli('settings', 'set-parent', dirname(primary))
-  const { page } = await launch(playhouse)
+  const { app, page } = await launch(playhouse)
   const el = (id: string) => page.getByTestId(id)
   const taskID = playhouse.cli('task', 'create', '--title', 'Missing worktree PR UI', '--prompt', 'Fixture task description.', '--repo', primary).id as string
   setSavedMode(playhouse, taskID, 'manual')
@@ -451,7 +445,7 @@ test('test_task_pr_status_survives_missing_worktree', async ({ playhouse }) => {
   const probeAgain = async (message: string) => {
     const before = callCount()
     await sleep(cooldown + 200)
-    await refocus(page)
+    await activateOtherAppThenReturn(app)
     await expect.poll(callCount, { timeout: 15_000, message }).toBeGreaterThan(before)
   }
   const noAlertFor = (ms: number) => staysFalse(async () => await alert.count() > 0, ms)

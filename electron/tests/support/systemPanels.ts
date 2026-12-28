@@ -9,7 +9,7 @@ import { expect, type ElectronApplication } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { appPID, bringToFront, pressEscape, sheetCount, systemUI } from './screen'
+import { appPID, bringToFront, sheetCount, systemUI } from './screen'
 
 export type SystemPanel = { title: string; confirm: string }
 export const folderPanel: SystemPanel = { title: 'Suggestions from', confirm: 'Use This Folder' }
@@ -35,6 +35,7 @@ async function openPanel(app: ElectronApplication, panel: SystemPanel, open: () 
   if (mac) await bringToFront(app)
   await open()
   await expect.poll(() => isOpen(pid, panel), { timeout: 10_000, message: `The ${panel.title} panel opens.` }).toBe(true)
+  if (mac) expect(sheetCount(pid), 'One panel opens over the window.').toBe(1)
   return pid
 }
 
@@ -75,10 +76,12 @@ export async function chooseInPanel(app: ElectronApplication, panel: SystemPanel
   await expectClosed(pid, panel)
 }
 
-/** Opens the panel and dismisses it with Escape. */
+/** Opens the panel and dismisses it with its Cancel button (Escape in the GTK dialog). */
 export async function cancelPanel(app: ElectronApplication, panel: SystemPanel, open: () => Promise<unknown>) {
   const pid = await openPanel(app, panel, open)
-  if (mac) pressEscape()
+  if (mac) {
+    await expect.poll(() => systemUI<boolean>('panel-confirm', pid, 'Cancel'), { timeout: 5_000, message: `The ${panel.title} panel cancels.` }).toBe(true)
+  }
   else {
     xdotool(['windowactivate', '--sync', dialogWindow(panel)])
     xdotool(['key', '--clearmodifiers', 'Escape'])

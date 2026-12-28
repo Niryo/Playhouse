@@ -3,17 +3,23 @@ import { clickMenuItem } from './catalog'
 import { accentShare, decodePNG } from './pixels'
 import { expect, type Playhouse } from './playhouse'
 import { repositoryFixture } from './repositories'
-import { appPID, bringToFront, captureScreen, changedBox, contentBounds, pressEscape, sheetCount, type Rect } from './screen'
+import { appPID, bringToFront, captureScreen, changedBox, contentBounds, ownsMenuBar, pressCommandKey, sheetCount, systemUI, type Rect } from './screen'
 
 /**
  * The Settings page's helpers: opening and closing it as the native cases open the Settings
- * window (Command-comma) and close it (Command-W), and reading its controls.
+ * window (Command-comma) and close it, and reading its controls. Settings is a page of the board's
+ * window here, so its Back button closes it: Command-W would close the board.
  */
 
 export const settingsPage = (page: Page) => page.getByTestId('workspace-settings-page')
 
 export async function openSettings(app: ElectronApplication, page: Page) {
-  await clickMenuItem(app, 'settings')
+  if (process.platform === 'darwin') {
+    const shortcut = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('settings')?.accelerator)
+    expect(shortcut, 'Command-comma opens Settings.').toBe('Cmd+,')
+  }
+  if (ownsMenuBar()) await pressCommandKey(app, ',')
+  else await clickMenuItem(app, 'settings')
   await expect(settingsPage(page), 'Workspace Settings did not open.').toBeVisible({ timeout: 10_000 })
 }
 
@@ -89,11 +95,11 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   const folder = settingsValue(playhouse, 'defaultParentFolder')
   await bringToFront(app)
   await choose.click()
-  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Change… opens the folder chooser over the window.' }).toBeGreaterThan(0)
+  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Change… opens the folder chooser over the window.' }).toBe(1)
   await waitForStableScreen(await contentBounds(app))
   await captureSheet('settings-folder-sheet')
-  pressEscape()
-  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Escape cancels the folder chooser.' }).toBe(0)
+  await expect.poll(() => systemUI<boolean>('panel-confirm', pid, 'Cancel'), { timeout: 5_000, message: 'The folder chooser has a Cancel button.' }).toBe(true)
+  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Cancel closes the folder chooser.' }).toBe(0)
   expect(settingsValue(playhouse, 'defaultParentFolder'), 'Cancelling the folder chooser keeps the folder.').toBe(folder)
   await closeSettings(page)
 }

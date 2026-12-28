@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import type { Locator, Page } from '@playwright/test'
 import { attachScreenshot } from './board'
+import { selectText } from './comments'
 import { expect, type Playhouse } from './playhouse'
 import { decodePNG, pixel } from './pixels'
 import { openTask, ordinaryMessages, scrollView } from './transcript'
@@ -10,20 +11,18 @@ import { waitForStableFrame } from './transcript-live'
 /**
  * The native side chat helpers (openSideChatOnReply, waitForSelectionActionsPill,
  * waitForSideChatBubble, sendSideChatMessage, clickHighlightedText, purplePixelCount) for the
- * Electron transcript's comment layer (CommentLayer, SideChatBubble). A selection is a real mouse
- * drag over the message's text, which the layer reads on mouseup as NSTextView reports it.
+ * Electron transcript's comment layer (CommentLayer, SideChatBubble).
  */
 
 export type Box = { x: number; y: number; width: number; height: number }
-type Geometry = { text: string; bounds: Box; first: Box; last: Box; selected: string }
+type Geometry = { text: string; bounds: Box; first: Box; last: Box }
 
 /**
  * The geometry of `phrase` (by default the whole shown text) inside a message's text element,
- * list markers left out as comments.ts measures them; with `select`, also makes it the document's
- * selection and reports the mouseup the layer reads it on.
+ * list markers left out as comments.ts measures them.
  */
-async function phrase(element: Locator, text: string | undefined, select: boolean): Promise<Geometry | undefined> {
-  return element.evaluate((root, [phrase, select]) => {
+async function phrase(element: Locator, text: string | undefined): Promise<Geometry | undefined> {
+  return element.evaluate((root, phrase) => {
     const nodes: Text[] = []
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: node => (node.parentElement?.closest('[data-md-marker]') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT)
@@ -64,39 +63,24 @@ async function phrase(element: Locator, text: string | undefined, select: boolea
     lastCharacter.setEnd(before.node, before.offset + 1)
     const firstRects = firstCharacter.getClientRects(), lastRects = lastCharacter.getClientRects()
     if (!firstRects.length || !lastRects.length) return undefined
-    if (select) {
-      const selection = getSelection()!
-      selection.removeAllRanges()
-      selection.addRange(range)
-      root.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
-    }
     return {
       text: range.toString(), bounds: box(range.getBoundingClientRect()),
-      first: box(firstRects[0]), last: box(lastRects[lastRects.length - 1]), selected: getSelection()?.toString() ?? ''
+      first: box(firstRects[0]), last: box(lastRects[lastRects.length - 1])
     }
-  }, [text, select] as const)
+  }, text)
 }
 
-const selectedText = (page: Page) => page.evaluate(() => getSelection()?.toString() ?? '')
-
 /**
- * Selects `text` (by default all of the element's shown text) in a message with a mouse drag from
- * its first character to its last, as a reader selects it, and returns the selection's text and
- * bounds. Should the drag land a glyph off (the selection then names other text), the selection
- * is set on exactly that text and the mouseup the layer reads it on reported again.
+ * Selects `text` in a message with a mouse drag from its first character to its last, as a reader
+ * selects it, or without it all of the message's text with a click in it and Select All
+ * (comments.ts selectText); returns the selection's text and bounds.
  */
 export async function selectMessageText(page: Page, element: Locator, text?: string): Promise<{ text: string; bounds: Box }> {
   expect(await revealInConversation(page, element), 'The text to select should be in view.').toBe(true)
   expect(await waitForStableFrame(element), 'The text should settle before it is selected.').toBe(true)
-  const geometry = await phrase(element, text, false)
+  await selectText(page, element, text)
+  const geometry = await phrase(element, text)
   expect(geometry, `The message should show ${text ?? 'its text'}.`).toBeTruthy()
-  const { first, last } = geometry!
-  await page.mouse.move(first.x + 1, first.y + first.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(last.x + last.width - 1, last.y + last.height / 2, { steps: 10 })
-  await page.mouse.up()
-  if ((await selectedText(page)).trim() !== geometry!.text.trim()) await phrase(element, text, true)
-  expect((await selectedText(page)).trim(), 'The selection should be exactly the chosen text.').toBe(geometry!.text.trim())
   return { text: geometry!.text, bounds: geometry!.bounds }
 }
 
@@ -109,7 +93,7 @@ export async function clickHighlightedText(page: Page, element: Locator) {
   expect(await scrollTranscriptUntilExists(page, element), 'The highlighted text should scroll into view.').toBe(true)
   expect(await revealInConversation(page, element)).toBe(true)
   await waitForStableFrame(element)
-  const geometry = await phrase(element, undefined, false)
+  const geometry = await phrase(element, undefined)
   expect(geometry, 'The highlighted text should be shown.').toBeTruthy()
   const { first } = geometry!
   await page.mouse.click(first.x + first.width / 2, first.y + first.height / 2)
@@ -137,18 +121,35 @@ export async function waitForSelectionActionsPill(page: Page): Promise<{ pill: L
  * waitForSideChatBubble: with text selected, the pill shows above it and no bubble opens until its
  * Side chat is clicked; clicking it hides the pill and opens the bubble at the selection.
  */
-export async function waitForSideChatBubble(page: Page, caseID: string, selection: Box, hintScreenshot?: string): Promise<Locator> {
+export async function waitForSideChatBubble(page: Page, caseID: string, selection: Box, hintScreenshot?: string,
+  { userMessage = false, centered = false } = {}): Promise<Locator> {
   const { pill, comment, sideChat } = await waitForSelectionActionsPill(page)
   const bubble = page.getByTestId('side-chat-bubble')
   const hint = (await sideChat.boundingBox())!
   const transcript = (await scrollView(page).boundingBox())!
   expect(hint.y >= transcript.y && hint.y + hint.height <= transcript.y + transcript.height,
     `The Side chat hint should be inside the transcript (hint ${JSON.stringify(hint)}, transcript ${JSON.stringify(transcript)}).`).toBe(true)
-  // A reply's hint starts above its text, or just inside the transcript's top edge when the reply is scrolled above it.
-  expect(hint.y, `The Side chat hint should start above the selected text (hint ${JSON.stringify(hint)}, selection ${JSON.stringify(selection)}).`)
-    .toBeLessThanOrEqual(Math.max(selection.y + 4, transcript.y + 12))
+  const where = `(hint ${JSON.stringify(hint)}, selection ${JSON.stringify(selection)}, transcript ${JSON.stringify(transcript)})`
+  if (userMessage && selection.y - transcript.y < 57) {
+    // No room above a message at the transcript's top edge: the hint is pinned just inside that edge.
+    expect(hint.y, `The Side chat hint should be pinned inside the transcript's top edge ${where}.`).toBeLessThanOrEqual(transcript.y + 12)
+    expect(hint.height, `The pinned Side chat hint should not be clipped by the transcript's top edge ${where}.`).toBeGreaterThanOrEqual(28)
+    await sideChat.click({ trial: true, timeout: 2_000 })
+  } else if (userMessage) {
+    expect(hint.y + hint.height, `The Side chat hint should sit above the selected text ${where}.`).toBeLessThanOrEqual(selection.y + 8)
+  } else {
+    // A reply's hint starts above its text, or just inside the transcript's top edge when the reply is scrolled above it.
+    expect(hint.y, `The Side chat hint should start above the selected text ${where}.`).toBeLessThanOrEqual(Math.max(selection.y + 4, transcript.y + 12))
+  }
   expect(hint.x + hint.width > selection.x - 60 && hint.x < selection.x + selection.width + 60,
     `The Side chat hint should be over the selected text's columns (hint ${JSON.stringify(hint)}, selection ${JSON.stringify(selection)}).`).toBe(true)
+  if (centered) {
+    const comments = (await comment.boundingBox())!
+    const middle = (comments.x + hint.x + hint.width) / 2
+    expect(Math.abs(middle - selection.x - selection.width / 2), `The selection pill should be centred over the selection; its centre is ${middle} ${where}.`).toBeLessThan(70)
+    expect(hint.y >= selection.y - 60 && hint.y + hint.height <= selection.y + selection.height + 60,
+      `The Side chat hint should sit just above the selection or at its start ${where}.`).toBe(true)
+  }
   await page.waitForTimeout(800)
   await expect(bubble, 'A selection alone must not open the side chat bubble.').toHaveCount(0)
   await expect(page.getByTestId('comment-popover'), 'A selection alone must not open the comment popover.').toHaveCount(0)

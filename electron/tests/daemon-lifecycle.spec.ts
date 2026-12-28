@@ -105,11 +105,10 @@ test('test_bridge_daemon_starts_on_demand_serves_watchers_and_exits_when_idle', 
   writeFileSync(release, 'acknowledge interrupt\n')
   await expect(page.getByTestId('send-message-button'), 'The window should show the turn as paused once the daemon settles it.').toBeVisible({ timeout: 15_000 })
   await expect(page.getByTestId('pause-response-button'), 'Stop gives way once the daemon settles the turn.').toHaveCount(0)
-  await expect.poll(() => {
-    const stopped = runtime(playhouse)
-    return !(stopped.activeThreadIDs ?? [threadID]).includes(threadID) && (stopped.interruptedThreadIDs ?? []).includes(threadID)
-  }, { timeout: 10_000, message: 'The daemon reports the stopped turn as interrupted.' }).toBe(true)
-  expect((runtime(playhouse).activeTaskIDs ?? []).some((id: string) => sameID(id, taskID)), 'The stopped task is no longer running.').toBe(false)
+  const stopped = runtime(playhouse)
+  expect(stopped.activeThreadIDs, 'The window shows Send only once the daemon runs the turn no more.').not.toContain(threadID)
+  expect(stopped.interruptedThreadIDs ?? [], 'The daemon reports the stopped turn as interrupted.').toContain(threadID)
+  expect((stopped.activeTaskIDs ?? []).some((id: string) => sameID(id, taskID)), 'The stopped task is no longer running.').toBe(false)
   await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: 15_000, message: 'The stopped turn settles the task.' }).toBe('Waiting Response')
   await attachScreenshot(page, LIFECYCLE, 'window-shows-the-stopped-turn')
 

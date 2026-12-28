@@ -90,7 +90,7 @@ const notes = 'Faster boards and a new update button.'
 
 const CHECK = 'test_update_check_offers_signed_release_on_release_builds'
 // case-contract: test_update_check_offers_signed_release_on_release_builds | A development build reports the development phase and refuses to check, download or install, and its Check for Updates menu item is disabled, so it never updates itself. A stable build checks the signed release feed: before a check it is up to date with no offer; a check offers the newer release with its version, release date and notes, shown as a compact Update button at the trailing end of the window's title bar whose tooltip names them, which a fresh read still reports, and finds it through the release's asset list (GitHub's latest-release API) when the feed link fails; the window's check at every launch reaches the feed even within a day, and with the feed gone fails quietly, keeping the offer and the Update button with no error, while the hourly automatic check does not reach the feed again within a day, and a manual check from the app menu then reports the failure; a newer release published within the day is missed by the hourly check but offered at the next launch, where the Update button names it. Update checks can't be turned off: Settings has no daily-check toggle. A newer release built for another architecture or needing a newer macOS is not offered. An app in a folder it can't write to says to move Playhouse to Applications, refuses to check, and doesn't offer even a release it already found, so no update button shows.
-test('test_update_check_offers_signed_release_on_release_builds', async ({ playhouse, updates }) => {
+test('test_update_check_offers_signed_release_on_release_builds', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(20 * 60_000)
   let { app, page } = await launch(playhouse)
   await page.waitForTimeout(3_000)
@@ -117,6 +117,7 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   await expect(pill(page)).toHaveAttribute('aria-label', 'Update to 0.2.0')
   expect(await value(pill(page))).toBe('available')
   await expect(pill(page)).toBeEnabled()
+  await pill(page).click({ trial: true })
   // It sits on the window's top border: in the title bar at its trailing end, above the board header.
   const box = (await pill(page).boundingBox())!
   const archive = (await page.getByTestId('done-archive-button').boundingBox())!
@@ -285,7 +286,7 @@ test('test_update_rejects_tampered_release', async ({ playhouse, updates }) => {
 
 const DOWNLOAD = 'test_update_download_reports_progress_and_cancels'
 // case-contract: test_update_download_reports_progress_and_cancels | Downloading a checked release from a feed served over HTTP reports its progress while it runs, rising to the whole archive, and a second download meanwhile is refused as busy. Canceling stops it, keeps the release offered without a failure, and leaves nothing staged or half-downloaded; canceling with no download running is refused. A check when the feed is gone is reported as unreachable and shown as a failed update that keeps the release offered. Retrying once the feed is back downloads and stages the release with progress rising to the whole archive, and a half-written message then holds the restart: it waits to restart into the staged release while the installed app stays the old version.
-test('test_update_download_reports_progress_and_cancels', async ({ playhouse, updates }) => {
+test('test_update_download_reports_progress_and_cancels', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   // Slow enough that the download is still running while it is inspected and canceled.
   const update = await updates.make({ servedSeconds: 40 })

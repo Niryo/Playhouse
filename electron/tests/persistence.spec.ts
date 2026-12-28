@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { attachScreenshot, card, expectTaskIn } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
-import { openNewTaskConversation, repositoryFixture, searchInput } from './support/repositories'
+import { chooseRepositorySuggestion, openNewTaskConversation, repositoryFixture, saveNewTaskPromptAndReturnToBoard } from './support/repositories'
 import { openTask } from './support/transcript'
 
 /**
@@ -29,11 +29,9 @@ function isolatedStore(directory: string): NodeJS.ProcessEnv {
   }
 }
 
-/** The JSON lines of a Diagnostics.jsonl file. */
+/** The JSON lines of a Diagnostics.jsonl file; a malformed line fails the case. */
 function diagnosticEvents(path: string): Record<string, any>[] {
-  return readFileSync(path, 'utf8').split('\n').filter(line => line.trim()).flatMap(line => {
-    try { return [JSON.parse(line)] } catch { return [] }
-  })
+  return readFileSync(path, 'utf8').split('\n').filter(line => line.trim()).map(line => JSON.parse(line))
 }
 
 /** launchApp: the window opens on its board. */
@@ -212,22 +210,8 @@ test('test_legacy_swiftdata_store_is_left_untouched', async ({ playhouse }) => {
   await attachScreenshot(page, LEGACY, 'empty-board-beside-swiftdata-stores')
 
   await openNewTaskConversation(page)
-  // chooseRepositorySuggestion("primary")
-  if (!(await page.getByTestId('conversation-repository-search').count())) await page.getByTestId('add-conversation-repository-button').click()
-  await expect(page.getByTestId('conversation-repository-search'), 'The conversation picker should be open before choosing a repository.').toBeVisible({ timeout: 5_000 })
-  await searchInput(page).click()
-  await page.keyboard.type('primary')
-  await page.getByTestId('conversation-repository-suggestion-primary').click()
-  await expect(page.getByTestId('conversation-repository-badge-primary'), 'The selected repository should appear in the conversation header.').toBeVisible({ timeout: 10_000 })
-  // saveNewTaskPromptAndReturnToBoard: named first, so Back doesn't name it from the draft.
-  const taskID = playhouse.tasks()[0].id
-  playhouse.cli('task', 'rename', taskID, '--title', 'First GRDB task')
-  await page.getByTestId('message-composer').click()
-  await page.keyboard.type('Saved to the new store')
-  await expect.poll(() => playhouse.cli('task', 'get', taskID).savedPrompt, { timeout: 10_000 }).toBe('Saved to the new store')
-  await page.getByTestId('back-to-board-button').click()
-  await expect(page.getByTestId('board-title'), 'Returning to the board should preserve the automatically saved prompt.').toBeVisible({ timeout: 10_000 })
-  await expect(card(page, 'First GRDB task'), 'The created task should be visible with its deterministic test title.').toBeVisible({ timeout: 10_000 })
+  await chooseRepositorySuggestion(page, 'primary')
+  await saveNewTaskPromptAndReturnToBoard(playhouse, page, 'First GRDB task', 'Saved to the new store')
   expect(playhouse.tasks().map(task => task.title)).toEqual(['First GRDB task'])
   const saved = spawnSync('python3', ['-c', `
 import pathlib, sqlite3, sys
