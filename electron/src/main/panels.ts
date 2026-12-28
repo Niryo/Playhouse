@@ -26,14 +26,14 @@ export function requireID(value: unknown, what = 'task'): string {
 }
 
 /** A declared artifact (ConversationArtifact), narrowed; its staging path stays in main. */
-export function artifact(value: unknown): Artifact & { previewPath?: string } {
+export function artifact(value: unknown): Artifact {
   const record = (value ?? {}) as Record<string, unknown>
   if (!isID(record.id) || typeof record.title !== 'string' || !formats.includes(record.format as ArtifactFormat)) throw Error('Invalid artifact')
   const previewPath = string(record.previewPath)
   return {
     id: record.id as string, title: record.title, format: record.format as ArtifactFormat,
     turnGeneration: isID(record.turnGeneration) ? record.turnGeneration as string : undefined,
-    published: !!previewPath,
+    published: !!previewPath, sourceURL: string(record.sourceURL),
     // The preview's revision: a replacement publishes a new file, so the window reloads it.
     revision: previewPath ? previewPath.split('/').pop() : undefined,
     previewPath
@@ -244,7 +244,7 @@ export function panels(call: Call, stream: Stream) {
     /** The conversation's declared artifacts, in declaration order (conversation artifact list). */
     async artifacts(taskID: string): Promise<Artifact[]> {
       requireID(taskID)
-      return (await listArtifacts(taskID)).map(({ previewPath: _, ...item }) => item)
+      return listArtifacts(taskID)
     },
     /** A published HTML artifact as its sandboxed preview document; null when it can't be shown. */
     async artifactDocument(taskID: string, artifactID: string): Promise<string | null> {

@@ -350,6 +350,7 @@ package struct TaskConversationView: PHView {
         nonmutating set { historyPresentation.hasLoadedConversation = newValue }
     }
     @PHState var artifacts: [ConversationArtifact] = []
+    @PHState var closedArtifactIDs: [UUID] = []
     @PHState var selectedArtifactID: UUID?
     @PHState var artifactsPresented = false
     @PHState var artifactPaneDismissed = false
