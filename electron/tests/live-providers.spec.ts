@@ -31,6 +31,16 @@ function useRealProvider(playhouse: Playhouse) {
 }
 
 /**
+ * launchApp(defaultParent:): the suggestion folder is saved before the window opens. Without it the
+ * provider's `workspace repos list` is refused, and it may stop to ask for the setting.
+ */
+function liveRepositories(playhouse: Playhouse) {
+  const repositories = repositoryFixture(playhouse)
+  playhouse.cli('settings', 'set-parent', repositories.parent)
+  return repositories
+}
+
+/**
  * Claude's shell helpers outlive a stopped turn and spin once their folder is deleted, so whatever
  * still runs inside the case's own profile stops before the profile is removed.
  */
@@ -64,7 +74,7 @@ const CONTROLS = 'live_conversation_turn_controls'
 test(CONTROLS, async ({ playhouse }) => {
   test.setTimeout(480_000)
   useRealProvider(playhouse)
-  const { primary } = repositoryFixture(playhouse)
+  const { primary } = liveRepositories(playhouse)
   const { page } = await open(playhouse)
   const title = 'Live turn controls'
   const taskID = playhouse.createTaskFixture(title, { roots: [primary] })
@@ -126,13 +136,18 @@ test(CONTROLS, async ({ playhouse }) => {
   await expect(page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'LIVE_CONTINUED' }).first(),
     'The conversation continues after the stop.').toBeVisible({ timeout: 120_000 })
   await attachScreenshot(page, CONTROLS, `${provider}: continued after the stop`)
+  // The reply shows before the provider reports its outcome through the CLI. Closing during that call
+  // starts a new daemon in the profile being removed, so the turn settles first.
+  await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 120_000, message: 'The continued turn settles.' })
+    .toMatch(/^(Review|Waiting Response)$/)
+  await expect(page.getByTestId('send-message-button'), 'The composer is ready once the continued turn ends.').toBeVisible({ timeout: 30_000 })
 })
 
 const CLAIMS = 'live_auto_branch_claims'
 test(CLAIMS, async ({ playhouse }) => {
   test.setTimeout(300_000)
   useRealProvider(playhouse)
-  const { primary } = repositoryFixture(playhouse)
+  const { primary } = liveRepositories(playhouse)
   const { page } = await open(playhouse)
   const title = `Concurrent auto branch ${Date.now().toString(36)}`
   const taskIDs = [0, 1].map(() => playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt, '--repo', primary, '--provider', provider).id as string)
@@ -162,7 +177,7 @@ const GOAL = 'live_codex_goal_lifecycle'
 test(GOAL, async ({ playhouse }) => {
   test.setTimeout(900_000)
   useRealProvider(playhouse)
-  const { primary } = repositoryFixture(playhouse)
+  const { primary } = liveRepositories(playhouse)
   let { app, page } = await open(playhouse)
   const title = 'Durable goal'
   const taskID = playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt, '--root', primary, '--provider', provider).id as string
