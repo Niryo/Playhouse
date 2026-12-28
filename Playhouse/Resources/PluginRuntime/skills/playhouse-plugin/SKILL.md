@@ -87,6 +87,7 @@ It uses these globals:
   | Conversation placements and `taskItem` | Add `task` (`{id, title, status, provider, isStandaloneChat, scheduleSourceTaskID}`), `repositories` (`[{repositoryPath, worktreePath, branch, isPending, awaitsPullRequest, pullRequest: {number, url, merged} or null}]`), `pastPullRequests` (`[{repositoryPath, number, url, merged}]`), `linkedPullRequests` (`[{repositoryPath, branch, number, url, merged, closed, state}]`, linked by URL alone; `repositoryPath` is `owner/name`) and `contextFolders` |
   | `composerActions` | Adds `composer` (`{draft, selection: {location, length, text}}`) |
   | `mainSidebar` | Adds `schedules` (`{tasks, needsLoginItemsApproval}`): `tasks` is what `"schedule.list"` returns (every scheduled task, soonest first; each task's `schedule` is `{kind: "once" or "recurring", scheduledAt, summary, prompt, paused, lastRunTaskID, …}`), kept live; `needsLoginItemsApproval` is true while macOS waits for the user to allow Playhouse in Login Items |
+  | `mainSidebar` with the `page` presentation | Adds `chat` (`{visible, taskID}`), kept live: whether the native chat shows beside the page, and the ID of the task it shows, or null for the main chat |
   | `mainSidebarBottom` | Adds `agents` (`{usage, runningTasks}`): `usage` is what `"usage.get"` returns (`{generatedAt, providers: [{provider, installed, loggedIn, account, plan, loginInProgress, snapshot}]}`), kept live, or null before the first read; `runningTasks` is `{claude, codex}`, each provider's count of running tasks |
   | `conversationSidebar` | Adds `workspace` (`{revision, openDiff: {repository, path, group} or null}`; `revision` grows whenever the task's files may have changed) and `sidebar` (`{collapsed}`, true on the hidden sidebar's narrow rail) |
 
@@ -134,9 +135,11 @@ It uses these globals:
     `composerActions`; elsewhere it rejects with `unavailable`.
   - `openURL(url)` opens an `http` or `https` link in the browser, from any
     placement; any other URL rejects with `invalid_argument`.
-  - `toggleChat()` opens or hides the native standalone chat beside a
-    `mainSidebar` page. It sends no message and returns no chat data.
-    Set `dragText` on a `Card` to let the user drop its plain text into the draft.
+  - `showChat()` shows the main chat beside a `mainSidebar` page, and
+    `showChat({taskID})` shows the native chat of that task in the same pane.
+    `hideChat()` hides the pane. See "A chat beside a page" below.
+  - `toggleChat()` hides a visible chat, or shows the main chat when none is
+    visible. It sends no message and returns no chat data.
   - `newTask({schedule})` opens a new task; with `schedule` `"recurring"` or
     `"once"` its schedule picker is already up. `openLoginItems()` opens Login
     Items in System Settings, where the user allows scheduled runs. Both work
@@ -212,6 +215,46 @@ function WordCount() {
 }
 Playhouse.render(h(WordCount));
 ```
+
+### A chat beside a page
+
+A `mainSidebar` plugin with the `page` presentation can show a native chat
+beside its content: the main chat, or the chat of any task. Always use this.
+Never draw your own copy of a chat from `"conversation.history"` and
+`"conversation.send"`: a copy has no tool calls, questions, attachments, model
+picker, queue or stop.
+
+```js
+function Items() {
+  var props = Playhouse.useProps();
+  var chat = props.chat || { visible: false, taskID: null };
+  return h(Stack, { spacing: 8, fillHeight: true, align: "leading" },
+    props.schedules.tasks.map(function (task) {
+      return h(Card, {
+        key: task.id, testID: "item-" + task.id, label: task.title,
+        dragText: task.title,
+        onPress: function () { Playhouse.ui.showChat({ taskID: task.id }); }
+      }, h(Text, { weight: chat.visible && chat.taskID === task.id ? "semibold" : "regular" }, task.title));
+    }));
+}
+Playhouse.render(h(Items));
+```
+
+- There is one pane. A call for another task replaces the shown chat, and a
+  repeated call changes nothing. The user's unsent draft stays with each chat.
+- The app draws the pane's header: the title, "← Main chat" and Expand (the
+  full task view) for a task, and a close button. Don't draw these yourself.
+- `Playhouse.props.chat` follows your calls and the user's clicks in that
+  header, so read it instead of keeping your own copy. A deleted task's chat
+  becomes the main chat.
+- A `taskID` that isn't a task ID rejects with `invalid_argument`, and one with
+  no task rejects with `not_found`. Neither changes the pane. From any other
+  placement or presentation the calls reject with `unavailable`. A null or
+  missing `taskID` means the main chat, so check that an item has a task first.
+- Set `dragText` on a `Card` to let the user drop its plain text into the draft
+  of the shown chat.
+- Older Playhouse versions don't have these calls. When the plugin must run on
+  them too, check `typeof Playhouse.ui.showChat === "function"` first.
 
 ### Slash commands
 

@@ -364,28 +364,12 @@ extension TaskConversationView {
         isComposerFocused = true
     }
 
-    /// The standalone chat's controls beside a plugin page (`Playhouse.ui.toggleChat`), which has
-    /// no page labels: New chat, a History menu of its pages, and a drop target that adds dragged
-    /// plain text (a Card's `dragText`) to the draft.
+    /// The controls of a chat beside a plugin page (`Playhouse.ui.showChat`): a drop target that
+    /// adds dragged plain text (a Card's `dragText`) to the draft and, for the standalone chat,
+    /// New chat and a History menu of its pages, since the pane has no page labels.
     package var pageChatToolbar: some PHView {
-        var items = chatPageAnchors.pages.reversed().map {
-            MenuProps.Item(id: $0.id, title: $0.title, testID: "chat-history-" + $0.id)
-        }
-        if chatPageAnchors.hasOlderPages { items.append(.init(id: "older", title: "Load older chats")) }
-        if items.isEmpty { items.append(.init(id: "empty", title: "No chats yet", disabled: true)) }
-        return AtomStack(props: StackProps(axis: "h", spacing: 10), common: AtomCommon(paddingY: 6)) {
-            AtomButton(props: ButtonProps(style: "bordered", disabled: isResponding || sendsNewChatPage || startsNewChatPage),
-                       common: AtomCommon(testID: "page-new-chat", help: "Start the next message without previous context"),
-                       action: { startNewChatPage() }) {
-                AtomText(props: TextProps(text: "New chat", size: 13))
-            }
-            AtomMenu(props: MenuProps(text: "History", indicator: true, items: [items], style: "automatic"),
-                     common: AtomCommon(testID: "page-chat-history")) { id in
-                if id == "older" { chatPageAnchors.loadOlder(); return }
-                guard let page = chatPageAnchors.pages.first(where: { $0.id == id }) else { return }
-                startsNewChatPage = false
-                jumpToChatPage(page)
-            }
+        AtomStack(props: StackProps(axis: "h", spacing: 10), common: AtomCommon(paddingY: 6)) {
+            if task.isStandaloneChat { pageChatHistoryControls }
             AtomSpacer(props: SpacerProps(minLength: 0))
             AtomText(props: TextProps(text: "Drop here to add to the draft", size: 12, color: "secondary"),
                      common: AtomCommon(testID: "page-chat-drop", padding: 8))
@@ -402,6 +386,31 @@ extension TaskConversationView {
                     return true
                 }
         }
+    }
+
+    @PHViewBuilder
+    private var pageChatHistoryControls: some PHView {
+        AtomButton(props: ButtonProps(style: "bordered", disabled: isResponding || sendsNewChatPage || startsNewChatPage),
+                   common: AtomCommon(testID: "page-new-chat", help: "Start the next message without previous context"),
+                   action: { startNewChatPage() }) {
+            AtomText(props: TextProps(text: "New chat", size: 13))
+        }
+        AtomMenu(props: MenuProps(text: "History", indicator: true, items: [pageChatHistoryItems], style: "automatic"),
+                 common: AtomCommon(testID: "page-chat-history")) { id in
+            if id == "older" { chatPageAnchors.loadOlder(); return }
+            guard let page = chatPageAnchors.pages.first(where: { $0.id == id }) else { return }
+            startsNewChatPage = false
+            jumpToChatPage(page)
+        }
+    }
+
+    private var pageChatHistoryItems: [MenuProps.Item] {
+        var items = chatPageAnchors.pages.reversed().map {
+            MenuProps.Item(id: $0.id, title: $0.title, testID: "chat-history-" + $0.id)
+        }
+        if chatPageAnchors.hasOlderPages { items.append(.init(id: "older", title: "Load older chats")) }
+        if items.isEmpty { items.append(.init(id: "empty", title: "No chats yet", disabled: true)) }
+        return items
     }
 
     /// The separator of a page the user started, titled "New page" until its first turn names it.

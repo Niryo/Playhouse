@@ -528,7 +528,14 @@
           options = options || {};
           return hostCall("ui", "newTask", { schedule: options.schedule == null ? null : String(options.schedule) });
         },
-        // Opens or hides the native standalone chat beside a mainSidebar page.
+        // Shows the native chat of {taskID}, or the main chat without one, beside a mainSidebar page.
+        showChat: function (options) {
+          options = options || {};
+          return hostCall("ui", "showChat", { taskID: options.taskID == null ? null : String(options.taskID) });
+        },
+        // Hides the native chat beside a mainSidebar page.
+        hideChat: function () { return hostCall("ui", "hideChat", {}); },
+        // Hides a visible chat beside a mainSidebar page, or shows the main chat.
         toggleChat: function () { return hostCall("ui", "toggleChat", {}); },
         // Opens Login Items in System Settings, where the user allows scheduled runs. Only on the board.
         openLoginItems: function () { return hostCall("ui", "openLoginItems", {}); },

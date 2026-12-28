@@ -7,6 +7,8 @@
   Rules & MCP (Shift-Command-K) opens over the conversation and returns focus to the composer
   when it closes. The composer (composer/Composer.svelte) sends, steers, queues and stops turns
   and autosaves the draft; `active` is false while a page covers the view, which turns its shortcuts off.
+  `embedded` is the narrow pane beside a plugin page (Playhouse.ui.showChat), whose header the board
+  draws: only the conversation shows, and text dropped on it (a Card's dragText) joins the draft.
 -->
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
@@ -49,8 +51,11 @@
   import { pluginActive, pluginRegistry } from '../plugins/registry.svelte'
   import { startPluginAuthoring } from '../plugins/authoring'
 
-  let { nav, task, isNew, active, refresh, scheduleHint }: {
+  let { nav, task, isNew, active, refresh, scheduleHint, embedded = false, expand }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
+    embedded?: boolean
+    /** Opens the full task from the pane, its draft saved. */
+    expand?: () => void
   } = $props()
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
@@ -66,6 +71,23 @@
   // A repository, folder or pull request change that failed (TaskConversationView.errorMessage).
   let workspaceError = $state('')
   let pickerRequest = $state(0)
+  /** The repository picker opens from the header, which only the full task has. */
+  function showRepositoryPicker() {
+    if (embedded) expand?.()
+    else pickerRequest += 1
+  }
+  // A drag that starts in the pane, such as selected draft text, keeps its own drop.
+  let draggingOwnText = false
+  function dropText(event: DragEvent) {
+    const text = event.dataTransfer?.getData('text/plain')
+    if (!embedded || draggingOwnText || !text) return
+    event.preventDefault()
+    event.stopPropagation()
+    composer?.pluginEdit({ kind: 'insertText', text: ` ${text} ` })
+  }
+  function dragOver(event: DragEvent) {
+    if (embedded && !draggingOwnText && event.dataTransfer?.types.includes('text/plain')) event.preventDefault()
+  }
   // Folders among the task's roots that are Git repositories: the empty heading names them.
   let gitRoots = $state<string[]>([])
   let restoringPaths = $state<string[]>([])
@@ -234,6 +256,8 @@
     return { tree, builder: b }
   })
 
+  export async function saveDraft() { await composer?.flush() }
+
   async function back() {
     if (leaving || !task) return
     leaving = true
@@ -252,7 +276,7 @@
   /** Send saved the schedule with the draft as its message; a task that hadn't started returns to the board. */
   async function scheduled(leaves: boolean) {
     refresh()
-    if (!leaves) return
+    if (!leaves || embedded) return
     leaving = true
     await nav.back()
   }
@@ -270,14 +294,18 @@
   }
 
   const usable = () => active && !skillsShown
-  useAppShortcut(AppShortcut.back, usable, () => void back())
-  useAppShortcut(AppShortcut.sidebar, usable, () => setSidebarHidden(!nav.taskSidebarHidden))
-  useAppShortcut(AppShortcut.terminal, () => usable() && (terminalShown || !terminalUnavailable), () => setTerminalShown(!terminalShown))
+  const usableFull = () => !embedded && usable()
+  useAppShortcut(AppShortcut.back, usableFull, () => void back())
+  useAppShortcut(AppShortcut.sidebar, usableFull, () => setSidebarHidden(!nav.taskSidebarHidden))
+  useAppShortcut(AppShortcut.terminal, () => usableFull() && (terminalShown || !terminalUnavailable), () => setTerminalShown(!terminalShown))
   useAppShortcut(AppShortcut.skills, () => active, () => { skillsShown ? void closeSkills() : openSkillsOn(null) })
 </script>
 
-<div class="task" data-testid="task-conversation" bind:clientWidth={viewWidth}>
-  {#if sidebarShownCollapsed}
+<div class="task" data-testid="task-conversation" role="presentation" bind:clientWidth={viewWidth} ondropcapture={dropText} ondragover={dragOver}
+  ondragstart={() => { draggingOwnText = true }} ondragend={() => { draggingOwnText = false }}>
+  {#if embedded}
+    <!-- The pane shows only the conversation. -->
+  {:else if sidebarShownCollapsed}
     <aside class="rail" data-testid="task-sidebar-collapsed" aria-label="Task sidebar">
       <button type="button" class="tool" data-testid="show-task-sidebar-button" aria-label="Show sidebar"
         title={hint('Show sidebar', AppShortcut.sidebar)} onclick={() => setSidebarHidden(false)}>
@@ -321,6 +349,7 @@
   <div class="main">
     <!-- An open agent conversation covers this one, which then leaves the keyboard's and accessibility's reach (accessibilityHidden). -->
     <div class="covered" inert={!!transcript?.subagent}>
+    {#if !embedded}
     <header class="conversation-header" data-testid="conversation-header">
       <button type="button" class="back" data-testid="back-to-board-button" aria-label="Back to Kanban board"
         title={hint('Back to Kanban', AppShortcut.back)} disabled={leaving} onclick={() => void back()}>
@@ -354,6 +383,7 @@
           fail={message => { workspaceError = message }} changed={refresh} restoring={paths => { restoringPaths = paths }} />
       {/if}
     </header>
+    {/if}
     {#if task}
       <!-- A sidebar or composer entry's modal, sidebar or page plugin, over the conversation (pluginPresentation). -->
       <PluginPresentation bind:plugin={openConversationPlugin} taskID={task.id} props={pluginProps} actions={pluginActions}>
@@ -406,13 +436,14 @@
       {@render emptyConversation()}
     {/if}
   </div>
+  {#if embedded && failure}<span class="workspace-error" role="alert">{failure}</span>{/if}
   {#if workspaceError}
     <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
   {/if}
   {#if task}
     <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
-      removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
-      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} folderPrompt />
+      removed={scheduleRemoved} fail={message => { failure = message }} {showRepositoryPicker}
+      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} folderPrompt savesOnClose={embedded} />
   {/if}
 {/snippet}
 
@@ -443,7 +474,7 @@
     <h2 class="repository-title" data-testid="empty-conversation-repository-title" aria-label={repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}>{repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}</h2>
     {#if !repositoryNames.length && task?.status !== 'Done'}
       <button type="button" class="add-repository" data-testid="empty-conversation-add-repository-button" aria-label="Add repository"
-        title="Add a repository" onclick={() => { pickerRequest += 1 }}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
+        title="Add a repository" onclick={showRepositoryPicker}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
       <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
     {:else}
       <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />

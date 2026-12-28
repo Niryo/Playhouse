@@ -73,7 +73,7 @@ extension TaskConversationView {
     package var conversationPanel: some PHView {
         AtomStack(props: StackProps(axis: "z", align: "leading", clip: true)) {
             AtomStack(props: StackProps(spacing: 0)) {
-                conversationPanelHeader
+                if !isPluginPageChat { conversationPanelHeader }
                 conversationAndArtifacts
             }
             .accessibilityHidden(selectedSubagent != nil)

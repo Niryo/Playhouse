@@ -44,7 +44,7 @@ package enum PluginPlacement: String, CaseIterable, Codable, Sendable {
     package var contextDescription: String {
         switch self {
         case .mainSidebar:
-            "Standalone (no task): `plugin`, `app`, and `schedules` ({tasks, needsLoginItemsApproval}): `tasks` is what `schedule.list` returns (every scheduled task, one-time and recurring, soonest first; each task's `schedule` holds {kind, scheduledAt, summary, prompt, paused, lastRunTaskID, …}), kept live as schedules change; `needsLoginItemsApproval` says macOS is waiting for the user to allow Playhouse in Login Items, which scheduled runs need while the app is closed (`ui.openLoginItems` opens that setting). `ui.newTask({schedule: \"recurring\" or \"once\"})` opens a new task with its schedule picker up."
+            "Standalone (no task): `plugin`, `app`, and `schedules` ({tasks, needsLoginItemsApproval}): `tasks` is what `schedule.list` returns (every scheduled task, one-time and recurring, soonest first; each task's `schedule` holds {kind, scheduledAt, summary, prompt, paused, lastRunTaskID, …}), kept live as schedules change; `needsLoginItemsApproval` says macOS is waiting for the user to allow Playhouse in Login Items, which scheduled runs need while the app is closed (`ui.openLoginItems` opens that setting). `ui.newTask({schedule: \"recurring\" or \"once\"})` opens a new task with its schedule picker up. A `page` plugin also gets `chat` ({visible, taskID}), kept live: the native chat beside the page, where `taskID` is null for the main chat. `ui.showChat({taskID})` shows a task's native chat there, `ui.showChat()` the main chat, and `ui.hideChat()` hides it; never draw a copy of a chat."
         case .conversationSidebar, .conversationToolbar:
             "`plugin`, `app`, `task` ({id, title, status, provider, isStandaloneChat, scheduleSourceTaskID}), `repositories` ([{repositoryPath, worktreePath, branch, isPending, awaitsPullRequest, pullRequest: {number, url, merged, closed, state} or null}], one per worktree; a repository may have several, each on its own branch), `pastPullRequests` ([{repositoryPath, worktreePath, branch, number, url, merged, closed, state}], from worktrees the task has removed or switched to another branch), `linkedPullRequests` ([{repositoryPath, branch, number, url, merged, closed, state}], linked by URL alone with no worktree: repositoryPath is the GitHub repository \"owner/name\" and branch its head branch) and `contextFolders` ([path])."
         case .taskItem:
@@ -488,6 +488,38 @@ package struct PluginSchedulesContext: Sendable, Equatable {
     }
 }
 
+/// The native chat beside a `mainSidebar` page: whether its pane shows, and the
+/// task it shows, nil for the main chat.
+package struct PluginChatContext: Sendable, Equatable {
+    package private(set) var visible: Bool
+    package private(set) var taskID: String?
+
+    package var value: PluginValue {
+        .object(["visible": .bool(visible), "taskID": taskID.map(PluginValue.string) ?? .null])
+    }
+
+    package init(visible: Bool = false, taskID: String? = nil) {
+        self.visible = visible
+        self.taskID = visible ? taskID : nil
+    }
+
+    /// The context `props.chat` holds; nil where the placement has no chat.
+    package init?(_ value: PluginValue?) {
+        guard let object = value?.object else { return nil }
+        self.init(visible: object["visible"]?.bool == true, taskID: object["taskID"]?.string)
+    }
+
+    /// The pane after an accepted `Playhouse.ui` call, as the window changes it.
+    package func applying(_ name: String, _ arguments: PluginValue) -> PluginChatContext {
+        switch name {
+        case "showChat": PluginChatContext(visible: true, taskID: PluginHostRules.chatTaskID(arguments)?.uuidString)
+        case "hideChat": PluginChatContext()
+        case "toggleChat": PluginChatContext(visible: !visible)
+        default: self
+        }
+    }
+}
+
 package enum PluginContext {
     /// The app events a change of the plugin's context amounts to: its task
     /// moving to another column, and each of its saved values changing. The
@@ -515,7 +547,8 @@ package enum PluginContext {
         composer: @autoclosure () -> PluginComposerContext?,
         workspace: PluginWorkspaceContext? = nil,
         agents: PluginAgentsContext? = nil,
-        schedules: PluginSchedulesContext? = nil
+        schedules: PluginSchedulesContext? = nil,
+        chat: PluginChatContext? = nil
     ) -> [String: PluginValue] {
         var props: [String: PluginValue] = [
             "plugin": .object([
@@ -575,6 +608,7 @@ package enum PluginContext {
         }
         if placement == .mainSidebar {
             props["schedules"] = (schedules ?? PluginSchedulesContext()).value
+            if PluginPresentation(rawValue: plugin.presentation) == .page { props["chat"] = (chat ?? PluginChatContext()).value }
         }
         if placement == .mainSidebarBottom {
             props["agents"] = (agents ?? PluginAgentsContext()).value
@@ -906,7 +940,10 @@ package struct PluginLibrary: Sendable {
 /// What a host refuses from a plugin, the same in the window and in
 /// `plugin render`, so the headless check matches what the user sees.
 package enum PluginHostRules {
-    package static let uiCalls: Set<String> = ["close", "openTask", "openDiff", "refreshWorkspace", "moveTask", "alert", "openURL", "confirm", "newTask", "openLoginItems", "toggleChat", "composer.setDraft", "composer.insertText", "composer.replaceSelection", "composer.focus", "composer.setMode", "openSkills", "editPlugin"]
+    package static let uiCalls: Set<String> = ["close", "openTask", "openDiff", "refreshWorkspace", "moveTask", "alert", "openURL", "confirm", "newTask", "openLoginItems", "showChat", "hideChat", "toggleChat", "composer.setDraft", "composer.insertText", "composer.replaceSelection", "composer.focus", "composer.setMode", "openSkills", "editPlugin"]
+
+    /// The calls that change the native chat beside a page.
+    package static let chatCalls: Set<String> = ["showChat", "hideChat", "toggleChat"]
 
     /// Nil when the host should answer `call`. `placement` is nil for a plugin
     /// rendered from a file or a catalog page, which may call anything.
@@ -946,8 +983,11 @@ package enum PluginHostRules {
             if name == "editPlugin", (arguments.object?["pluginID"]?.string ?? "").isEmpty {
                 return PluginHostError(code: "invalid_argument", message: "editPlugin needs a pluginID.")
             }
-            if name == "toggleChat", let placement, placement != .mainSidebar || presentation != .page {
+            if chatCalls.contains(name), let placement, placement != .mainSidebar || presentation != .page {
                 return PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page.")
+            }
+            if name == "showChat", let taskID = arguments.object?["taskID"], taskID != .null, chatTaskID(arguments) == nil {
+                return PluginHostError(code: "invalid_argument", message: "showChat's taskID is a task ID, or null for the main chat.")
             }
             // Only the board opens a new task or the Login Items setting.
             if ["newTask", "openLoginItems"].contains(name), let placement, !placement.isOnBoard {
@@ -976,6 +1016,26 @@ extension PluginHostRules {
         guard let url = arguments.object?["url"]?.string.flatMap(URL.init(string:)),
               let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), url.host != nil else { return nil }
         return url
+    }
+
+    /// The task `ui.showChat` names; nil for the main chat.
+    package static func chatTaskID(_ arguments: PluginValue) -> UUID? {
+        arguments.object?["taskID"]?.string.flatMap(UUID.init(uuidString:))
+    }
+
+    package static func missingChatTask(_ id: UUID) -> PluginHostError {
+        PluginHostError(code: "not_found", message: "No task exists with ID \(id.uuidString).")
+    }
+
+    /// Refuses `ui.showChat` for a task the store doesn't have, for the hosts that reach the
+    /// store through `bridge`; the native window looks among the tasks it holds.
+    package static func missingTaskRefusal(
+        kind: String, name: String, arguments: PluginValue,
+        bridge: (String, PluginValue) async -> Result<PluginValue, PluginHostError>
+    ) async -> PluginHostError? {
+        guard kind == "ui", name == "showChat", let id = chatTaskID(arguments),
+              case .failure(let error) = await bridge("task.get", .object(["taskID": .string(id.uuidString)])) else { return nil }
+        return error.code == "not_found" ? missingChatTask(id) : error
     }
 }
 

@@ -40,7 +40,8 @@ package struct PluginRenderCommand: Sendable {
     package var baseProps: [String: PluginValue] = [:]
     package var propsJSON: String?
     /// Answers the plugin's `Playhouse.bridge` calls; without one they are
-    /// rejected. `Playhouse.ui` calls are recorded and resolved with null;
+    /// rejected. `Playhouse.ui` calls are recorded and resolved with null, and
+    /// those for the chat beside a page change `props.chat` as the window does;
     /// `fetch` calls reach the network as they do in the window.
     package var bridge: (@Sendable (String, PluginValue) async throws -> PluginValue)?
     /// Canned bridge answers, as `PluginServiceCommand.mocks`. `mcp.call`,
@@ -152,8 +153,18 @@ package struct PluginRenderCommand: Sendable {
                     result = .failure(PluginHostError(code: "unavailable", message: "Bridge calls are not available here."))
                 } else if call.kind == "net" {
                     result = await PluginNetwork.fetch(call.arguments)
+                } else if let bridge, let refusal = await PluginHostRules.missingTaskRefusal(kind: call.kind, name: call.name, arguments: call.arguments, bridge: { name, arguments in
+                    do { return .success(try await bridge(name, arguments)) }
+                    catch let error as PluginHostError { return .failure(error) }
+                    catch { return .failure(PluginHostError(code: "operation_failed", message: error.localizedDescription)) }
+                }) {
+                    result = .failure(refusal)
                 } else {
                     result = .success(.null)
+                    if PluginHostRules.chatCalls.contains(call.name), let chat = PluginChatContext(props["chat"]) {
+                        props["chat"] = chat.applying(call.name, call.arguments).value
+                        runtime.updateProps(props)
+                    }
                 }
                 switch result {
                 case .success(let value): entry["ok"] = .bool(true); entry["result"] = value

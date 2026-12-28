@@ -206,6 +206,8 @@ extension TaskConversationView {
         } while openDiffNeedsRefresh
     }
     package func showRepositoryPicker() {
+        // The picker opens from the task's header, which only the full task has.
+        if isPluginPageChat { onOpenTask(task.id, ""); return }
         isShowingRepositoryPicker = true
         repositoryKeyboardTarget = nil
         loadRecentRepositories()

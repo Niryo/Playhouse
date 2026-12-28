@@ -35,6 +35,9 @@ final class PluginSurfaceSession: @unchecked Sendable {
     private var sentCommit: Int?
     private var sentErrors = -1
     private var flushScheduled = false
+    /// The last call for the chat beside the page: each waits for the one before it, so the
+    /// check that a task exists can't let a later call reach the window first.
+    private var lastChatCall: Task<Void, Never>?
     private var stopped = false
 
     init(
@@ -154,13 +157,27 @@ final class PluginSurfaceSession: @unchecked Sendable {
                 let result = await PluginNetwork.fetch(call.arguments)
                 self?.queue.async { self?.runtime?.answerHostCall(call.id, result: result) }
             }
+        case "ui" where PluginHostRules.chatCalls.contains(call.name):
+            let bridge = bridge, previous = lastChatCall
+            lastChatCall = Task { [weak self] in
+                await previous?.value
+                let refusal = await PluginHostRules.missingTaskRefusal(kind: call.kind, name: call.name, arguments: call.arguments, bridge: bridge)
+                self?.queue.async {
+                    guard let refusal else { self?.sendToWindow(call); return }
+                    self?.runtime?.answerHostCall(call.id, result: .failure(refusal))
+                }
+            }
         default:
-            // A `Playhouse.ui` call acts on the window, which answers it.
-            send("plugin_surface_host_call", .object([
-                "callID": .integer(call.id), "kind": .string(call.kind), "name": .string(call.name),
-                "arguments": BridgeValue(plugin: call.arguments)
-            ]))
+            sendToWindow(call)
         }
+    }
+
+    /// A `Playhouse.ui` call acts on the window, which answers it.
+    private func sendToWindow(_ call: PluginRuntime.HostCall) {
+        send("plugin_surface_host_call", .object([
+            "callID": .integer(call.id), "kind": .string(call.kind), "name": .string(call.name),
+            "arguments": BridgeValue(plugin: call.arguments)
+        ]))
     }
 
     private func scheduleFlush() {

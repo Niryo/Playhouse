@@ -459,6 +459,129 @@ class BridgeTestCases22:
         waited, _ = self.finish_cli(read, "conversation history", timeout=30)
         assert_newest_page(self.assert_success(waited))
 
+    # case-contract: test_plugin_page_follows_its_record_behind_a_task | A page plugin that a task covers returns with its current record when the task closes. A page whose effect clears a saved one-time target with Playhouse.setState and opens that task at once records both calls headlessly, and with the target cleared it opens nothing. In the window, opening the page opens the target task and clears the target, closing the task returns to the page with no target and with a value saved while the task was open, and the task doesn't open again. A page opened from a task's card follows its record the same way. A page disabled or deleted while a task covers it doesn't come back when the task closes, and a disabled one stays closed when it is enabled again.
+    def test_plugin_page_follows_its_record_behind_a_task(self):
+        task_id = self.create_task("Target item")["id"].upper()
+        source = """function Target() {
+  var state = Playhouse.useProps().state, target = state.target;
+  React.useEffect(function () {
+    if (!target) return;
+    Playhouse.setState("target", null);
+    Playhouse.ui.openTask(target);
+  }, [target]);
+  return h(Text, { testID: "target-state" }, (target ? "target " + target : "no target") + " note " + (state.note || "none"));
+}
+Playhouse.render(h(Target));
+"""
+        self.write_installed_plugin("target-page", source, placement="mainSidebar", presentation="page")
+        self.write_installed_plugin("target-card", source, placement="taskItem", presentation="page")
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+
+        def save(plugin, key, value):
+            return self.assert_success(self.call_cli("plugin", "state", "--id", plugin, "--key", key, "--value", json.dumps(value))[0])["state"]
+
+        def render(plugin):
+            arguments = ("--task", task_id) if plugin == "target-card" else ()
+            rendered = self.assert_success(self.call_cli("plugin", "render", "--plugin", plugin, *arguments)[0])
+            self.assertEqual(rendered["errors"], [])
+            return [(call["name"], call["ok"]) for call in rendered["hostCalls"]], self.plugin_text(self.plugin_node(rendered["tree"], "target-state"))
+
+        for plugin in ("target-page", "target-card"):
+            self.assertEqual(save(plugin, "target", task_id), {"target": task_id})
+            calls, _ = render(plugin)
+            self.assertEqual(sorted(calls), [("openTask", True), ("plugin.state.set", True)], "The effect clears its target and opens the task.")
+            self.assertEqual(save(plugin, "note", "changed"), {"note": "changed"})
+            self.assertEqual(render(plugin), ([], "no target note changed"), "A cleared target opens nothing.")
+            self.assert_success(self.call_cli("plugin", "disable", "--id", plugin)[0])
+            self.assertEqual(self.assert_success(self.call_cli("plugin", "state", "--id", plugin)[0]), {"pluginID": plugin, "state": {"note": "changed"}, "enabled": False})
+            self.assert_success(self.call_cli("plugin", "enable", "--id", plugin)[0])
+            self.assertEqual(render(plugin), ([], "no target note changed"))
+        self.assert_success(self.call_cli("plugin", "delete", "--id", "target-card")[0])
+        self.assert_failure(self.call_cli("plugin", "render", "--plugin", "target-card", "--task", task_id, expected_status=3)[0], "not_found")
+
+    # case-contract: test_plugin_page_shows_task_chat | A mainSidebar page plugin shows one native chat beside its content: Playhouse.ui.showChat shows the main chat, or the chat of the task whose ID it is given, and hideChat hides it. Playhouse.props.chat holds whether the chat is visible and its task's ID (null for the main chat), starts hidden, and follows each call. A call for another task replaces the shown chat, a repeated call changes nothing, calls made together apply in order, and toggleChat still hides a visible chat and shows the main chat when none is. A taskID that is not a UUID is invalid_argument, a task that does not exist or was deleted is not_found, and either leaves the shown chat as it is. A board popover and a conversation sidebar plugin get unavailable and no props.chat. A message sent to a shown Codex or Claude task arrives in that task only. In the window, the pane's header shows Main chat or the task's live title, with buttons that return to the main chat, open the full task and hide the pane, and props.chat follows them. A task's chat has no task sidebar, Back button, New chat or History, each chat keeps its own unsent draft, and a Card's dragText drops into the shown one. Closing the expanded task returns to the page with the same chat, and deleting the shown task returns the pane to the main chat. A task the board doesn't list, a recurring schedule, shows, follows a rename and gives way to the main chat the same way.
+    def test_plugin_page_shows_task_chat(self):
+        fixtures = {
+            "PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(self.install_provider_fixture("codex", "codex-fixture-page-task-chat")),
+            "PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(self.install_provider_fixture("claude", "claude-fixture-page-task-chat")),
+        }
+        codex = self.create_task("Codex item", provider="codex")["id"].upper()
+        claude = self.create_task("Claude item", provider="claude")["id"].upper()
+        daily = self.create_task("Daily item", provider="claude")["id"].upper()
+        self.assert_success(self.call_cli("schedule", "set", daily, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily item")[0])
+        source = """function Items() {
+  var props = Playhouse.useProps(), state = React.useState("idle"), chat = props.chat;
+  function report(promise) { promise.then(function () { state[1]("ok"); }, function (error) { state[1](error.code); }); }
+  function show(options) { report(Playhouse.ui.showChat(options)); }
+  function button(id, title, action) { return h(Button, { key: id, testID: id, onPress: action }, h(Text, null, title)); }
+  function item(name, taskID) {
+    return h(Card, { key: name, testID: "item-" + name, label: "Item " + name, dragText: "Reference " + name,
+      onPress: function () { show({ taskID: taskID }); } }, h(Text, null, "Item " + name));
+  }
+  return h(Stack, { spacing: 8, align: "leading" },
+    h(Text, { testID: "items-chat" }, chat ? (chat.visible ? "visible " + (chat.taskID || "main") : "hidden") : "no chat"),
+    h(Text, { testID: "items-status" }, state[0]),
+    item("codex", "CODEX_TASK"), item("claude", "CLAUDE_TASK"), item("daily", "DAILY_TASK"),
+    button("items-main", "Main", function () { show(); }),
+    button("items-hide", "Hide", function () { report(Playhouse.ui.hideChat()); }),
+    button("items-toggle", "Toggle", function () { report(Playhouse.ui.toggleChat()); }),
+    button("items-malformed", "Malformed", function () { show({ taskID: "not-a-task" }); }),
+    button("items-missing", "Missing", function () { show({ taskID: "00000000-0000-4000-8000-000000000000" }); }),
+    button("items-burst", "Burst", function () { show({ taskID: "CODEX_TASK" }); show({ taskID: "CLAUDE_TASK" }); }));
+}
+Playhouse.render(h(Items));
+""".replace("CODEX_TASK", codex).replace("CLAUDE_TASK", claude).replace("DAILY_TASK", daily)
+        self.write_installed_plugin("items-page", source, placement="mainSidebar", presentation="page")
+        self.write_installed_plugin("items-popover", source, placement="mainSidebar", presentation="popover")
+        self.write_installed_plugin("items-section", source, placement="conversationSidebar", presentation="inline")
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+
+        def render(*presses, plugin="items-page", arguments=()):
+            command = ["plugin", "render", "--plugin", plugin, *arguments]
+            for press in presses:
+                command += ["--event", f"{press}:onPress"]
+            rendered = self.assert_success(self.call_cli(*command)[0])
+            self.assertEqual(rendered["errors"], [])
+            chat, status = (self.plugin_text(self.plugin_node(rendered["tree"], name)) for name in ("items-chat", "items-status"))
+            return chat, status, [(call["name"], call["ok"], call.get("error", {}).get("code")) for call in rendered["hostCalls"]]
+
+        shown = ("showChat", True, None)
+        self.assertEqual(render(), ("hidden", "idle", []))
+        self.assertEqual(render("items-main"), ("visible main", "ok", [shown]))
+        self.assertEqual(render("item-codex"), (f"visible {codex}", "ok", [shown]))
+        self.assertEqual(render("item-codex", "item-claude"), (f"visible {claude}", "ok", [shown] * 2), "Another task replaces the shown chat.")
+        self.assertEqual(render("item-codex", "item-codex"), (f"visible {codex}", "ok", [shown] * 2), "showChat is idempotent.")
+        self.assertEqual(render("items-burst"), (f"visible {claude}", "ok", [shown] * 2), "Calls made together apply in order.")
+        self.assertEqual(render("item-codex", "items-main")[0], "visible main")
+        self.assertEqual(render("item-daily"), (f"visible {daily}", "ok", [shown]), "A recurring schedule's task shows too.")
+        self.assertEqual(render("item-codex", "items-hide"), ("hidden", "ok", [shown, ("hideChat", True, None)]))
+        self.assertEqual(render("items-hide")[:2], ("hidden", "ok"))
+        self.assertEqual(render("items-toggle")[0], "visible main")
+        self.assertEqual(render("item-codex", "items-toggle")[0], "hidden", "toggleChat hides a task's chat too.")
+        recorded = self.assert_success(self.call_cli("plugin", "render", "--plugin", "items-page", "--event", "item-codex:onPress")[0])["hostCalls"]
+        self.assertEqual([call["arguments"] for call in recorded], [{"taskID": codex}])
+
+        # A refused call leaves the shown chat as it is.
+        for press, code in (("items-malformed", "invalid_argument"), ("items-missing", "not_found")):
+            self.assertEqual(render(press), ("hidden", code, [("showChat", False, code)]))
+            self.assertEqual(render("item-codex", press), (f"visible {codex}", code, [shown, ("showChat", False, code)]))
+        for plugin, arguments in (("items-popover", ()), ("items-section", ("--task", codex))):
+            for press, call in (("items-main", "showChat"), ("item-codex", "showChat"), ("items-malformed", "showChat"), ("items-hide", "hideChat"), ("items-toggle", "toggleChat")):
+                self.assertEqual(render(press, plugin=plugin, arguments=arguments), ("no chat", "unavailable", [(call, False, "unavailable")]))
+
+        # Each provider's task takes its own message.
+        def asked(task_id):
+            history = self.assert_success(self.call_cli("conversation", "history", task_id, extra_environment=fixtures)[0])
+            return [message["text"] for message in history["messages"] if message["role"] == "user"]
+        self.assert_success(self.call_cli("conversation", "send", codex, "--message", "Tell me a story.", extra_environment=fixtures)[0])
+        self.assertEqual((asked(codex), asked(claude)), (["Tell me a story."], []))
+        self.assert_success(self.call_cli("conversation", "send", claude, "--message", "Tell me a story.", extra_environment=fixtures)[0])
+        self.assertEqual((asked(codex), asked(claude)), (["Tell me a story."], ["Tell me a story."]))
+
+        self.assertTrue(self.assert_success(self.call_cli("task", "delete", codex)[0])["deleted"])
+        self.assertEqual(render("item-codex"), ("hidden", "not_found", [("showChat", False, "not_found")]))
+        self.assertEqual(render("item-claude", "item-codex")[:2], (f"visible {claude}", "not_found"))
+
     # case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content with Playhouse.ui.toggleChat, while a conversation sidebar or a board popover cannot (unavailable). The chat survives state updates and closes with the page, which reopens without it. The native chat offers New chat and a History menu listing its chats that shows the chosen one. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas, and both inputs stay inside the window beside a long list.
     def test_plugin_enable_disable_and_builtins(self):
         def listed():

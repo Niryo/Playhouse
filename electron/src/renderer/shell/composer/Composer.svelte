@@ -33,7 +33,7 @@
   import { needsSuggestionsFolder, requestSuggestionsFolder } from '../suggestionsFolder.svelte'
   import { skillsFocus, type SkillsFocus } from '../../plugins/host'
 
-  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions, commentPages, folderPrompt = false, pluginEditor = false }: {
+  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions, commentPages, folderPrompt = false, pluginEditor = false, savesOnClose = false }: {
     task: Task; isNew: boolean; transcript: TranscriptStore | undefined; active?: boolean; scheduleHint?: 'recurring'
     /** The provider and model the empty conversation names ("Codex · Luna"). */
     assistantLabel?: (label: string) => void
@@ -47,6 +47,8 @@
     folderPrompt?: boolean
     /** A plugin editor's composer isn't offered OpenCode, which doesn't get Playhouse's plugin skill (isProviderOffered). */
     pluginEditor?: boolean
+    /** Closing the view saves the draft: the pane beside a plugin page closes with no Back to save it. */
+    savesOnClose?: boolean
   } = $props()
   /** isProviderOffered: ConversationManager.canRun, every provider but OpenCode for a plugin editor. */
   const offered = (id: string) => !pluginEditor || id !== 'opencode'
@@ -260,7 +262,10 @@
     }, 2000)
     return () => clearInterval(poll)
   })
-  onDestroy(() => c.dispose())
+  onDestroy(() => {
+    if (savesOnClose) void c.flush().catch(error => console.error('The draft could not be saved.', error))
+    c.dispose()
+  })
   $effect(() => {
     const label = c.assistantLabel
     untrack(() => assistantLabel?.(label))
