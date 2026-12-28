@@ -1025,6 +1025,9 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(fields)
             case "plugin.list", "plugin.refresh":
                 let library = try pluginLibrary()
+                // Read with the state it describes: a change during the scan then has a newer revision,
+                // so a window that got the older state reads again.
+                let revision = request.command == "plugin.refresh" ? settings.bumpPluginsRevision() : settings.pluginsRevision
                 let disabled = settings.disabledPluginIDs
                 let signatures = request.arguments["includeSourceSignatures"]?.bool == true
                 let installed = await Task.detached {
@@ -1036,7 +1039,6 @@ package final class PlayhouseBridgeRuntime {
                         return plugin
                     }
                 }.value
-                let revision = request.command == "plugin.refresh" ? settings.bumpPluginsRevision() : settings.pluginsRevision
                 let states = settings.pluginStates
                 // The built-ins first, then the installed plugins by id, each with its saved state.
                 let plugins = (BuiltInPlugins.records(disabled: disabled) + installed).map { plugin in

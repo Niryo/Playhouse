@@ -12,7 +12,8 @@ import { chooseMenuItem, ownsMenuBar } from './screen'
  */
 const titleBarPaths: Record<string, string[]> = {
   'highlight-native-atoms': ['debug-menu', 'debug-highlight-native-atoms'],
-  settings: ['open-workspace-settings']
+  settings: ['open-workspace-settings'],
+  'plugin-catalog': ['plugins-menu', 'open-plugin-catalog']
 }
 
 /**
@@ -21,7 +22,7 @@ const titleBarPaths: Record<string, string[]> = {
  * menu bar; the others, which run beside other apps, have the menu's own item clicked.
  */
 export async function clickMenuItem(app: ElectronApplication, id: string) {
-  if (process.platform === 'linux' && id !== 'plugin-catalog') {
+  if (process.platform === 'linux') {
     const board = app.windows().find(window => !window.url().endsWith('#catalog'))
     if (!board || !titleBarPaths[id]) throw Error(`No title bar path to ${id}`)
     for (const testID of titleBarPaths[id]) await board.getByTestId(testID).click()

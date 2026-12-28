@@ -9,6 +9,7 @@ import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
+import { openOnDesktop, pinGTKTheme } from './gtk-theme'
 import { Terminals } from './terminal'
 import { registerUsageHandlers } from './usage-ipc'
 import { registerSkillsHandlers } from './skills'
@@ -83,16 +84,18 @@ const preferencesFile = join(root, 'electron-preferences.json')
 /**
  * `taskSidebarCollapsed` and `terminalPanelWidth` mirror the native defaults of the same names (the
  * task sidebar hidden to its rail, the terminal panel's dragged width) but are this app's own, not
- * shared with the native app.
+ * shared with the native app. `appearance` is the daemon's setting as last read, for what is drawn
+ * before the daemon answers (gtk-theme.ts).
  */
-type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number }
+type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number; appearance?: 'dark' | 'light' }
 const terminalWidth = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 100 && value <= 10_000 ? value : undefined
 function readPreferences(): Preferences {
   try {
     const value = JSON.parse(readFileSync(preferencesFile, 'utf8'))
     return {
       highlightNativeAtoms: value?.highlightNativeAtoms === true, windowFrame: parseFrame(value?.windowFrame),
-      taskSidebarCollapsed: value?.taskSidebarCollapsed === true, terminalPanelWidth: terminalWidth(value?.terminalPanelWidth)
+      taskSidebarCollapsed: value?.taskSidebarCollapsed === true, terminalPanelWidth: terminalWidth(value?.terminalPanelWidth),
+      appearance: value?.appearance === 'light' ? 'light' : 'dark'
     }
   } catch {
     return { highlightNativeAtoms: false }
@@ -104,6 +107,8 @@ function savePreferences(next: Preferences) {
   writeFileSync(preferencesFile + '.new', JSON.stringify(next), { mode: 0o600 })
   renameSync(preferencesFile + '.new', preferencesFile)
 }
+// After the profile above, whose environment the daemon runs with.
+pinGTKTheme(preferences.appearance ?? 'dark')
 
 // Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
 protocol.registerSchemesAsPrivileged([{ scheme: 'playhouse-artifact', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }])
@@ -432,7 +437,7 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('open-external', async (event, url) => {
     authorize(event)
     if (typeof url !== 'string' || !/^https:\/\/[^\s]+$/.test(url) || url.length > 4096) throw Error('Invalid URL')
-    await shell.openExternal(url)
+    await openOnDesktop(() => shell.openExternal(url))
   })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)
@@ -595,8 +600,10 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     const settings = await daemon.settings()
     // What the system draws for the app (help tags, menus, panels) follows the saved appearance too,
-    // not the system's; the window reads the settings again whenever they change.
+    // not the system's; the window reads the settings again whenever they change. GTK's on Linux
+    // follow at the next launch (gtk-theme.ts).
     if (nativeTheme.themeSource !== settings.appearance) nativeTheme.themeSource = settings.appearance
+    if (preferences.appearance !== settings.appearance) savePreferences({ ...preferences, appearance: settings.appearance })
     return settings
   })
   // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
@@ -655,7 +662,7 @@ if (primary) app.whenReady().then(() => {
     if (typeof url !== 'string' || url.length > 8192) return
     let parsed: URL
     try { parsed = new URL(url) } catch { return }
-    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void shell.openExternal(parsed.toString())
+    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void openOnDesktop(() => shell.openExternal(parsed.toString()))
   })
   ipcMain.handle('artifacts', (event, taskID) => {
     authorize(event)
@@ -813,10 +820,11 @@ if (primary) app.whenReady().then(() => {
       return focused && boards.has(focused) ? focused : [...boards][0]
     }
   })
-  ipcMain.handle('open-plugins-menu', event => {
+  // The Linux title bar draws the Plugins menu itself: its rows, and the one chosen.
+  ipcMain.handle('plugins-menu', event => { authorize(event); return pluginHost.rows(openCatalog) })
+  ipcMain.handle('choose-plugins-menu-item', (event, id: unknown) => {
     authorize(event)
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (window) Menu.buildFromTemplate(pluginHost.menu(openCatalog)).popup({ window })
+    if (typeof id === 'string') pluginHost.choose(id, openCatalog)
   })
   function buildMenu() { Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
@@ -887,7 +895,7 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     const result = await daemon.agentAccount(action, provider)
     const url = result.ok ? result.value.loginURL : undefined
-    if (url && /^https?:\/\/[^\s]+$/.test(url)) void shell.openExternal(url).catch(error => console.warn(String(error)))
+    if (url && /^https?:\/\/[^\s]+$/.test(url)) void openOnDesktop(() => shell.openExternal(url)).catch(error => console.warn(String(error)))
     void refreshUsage()
     return result
   })

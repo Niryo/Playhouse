@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path'
 import { ipcMain, shell } from 'electron'
 import type { SkillsOperation } from '../skills-types'
+import { openOnDesktop } from './gtk-theme'
 import { outcome } from './outcome'
 
 /**
@@ -51,7 +52,7 @@ const opensBrowser = () => !(process.env.PLAYHOUSE_ELECTRON_ID ?? '').includes('
 
 function openInBrowser(link: unknown) {
   if (typeof link === 'string' && /^https:\/\/[^\s]+$/.test(link) && link.length <= 8192 && opensBrowser()) {
-    void shell.openExternal(link).catch(error => console.warn(String(error)))
+    void openOnDesktop(() => shell.openExternal(link)).catch(error => console.warn(String(error)))
   }
 }
 

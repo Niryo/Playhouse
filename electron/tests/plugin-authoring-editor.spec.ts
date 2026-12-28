@@ -122,14 +122,16 @@ test('test_plugin_edit_opens_editor_mid_turn', async ({ playhouse }) => {
   await expect(preview, 'Back closes the editor.').toHaveCount(0, { timeout: 5_000 })
   await expect(el('board-title')).toBeVisible({ timeout: 5_000 })
   await expectPluginRow(app, row)
+  const subscribed = () => playhouse.diagnostics().filter(event => event.event === 'bridge.request.started'
+    && event.command === 'conversation.events.subscribe' && same(event['argument.taskID'], editorID)).length
+  // The editor that sent the turn subscribed too.
+  const subscriptions = subscribed()
   await clickEdit(playhouse, app, row)
   await expect(preview, 'Edit\u2026 opens the editor while its turn is still running.').toBeVisible({ timeout: 5_000 })
   await expect(el('pause-response-button'), 'The reopened editor shows its turn still running.').toBeVisible({ timeout: 5_000 })
   // The reopened editor follows the running turn: what it streams next shows live. Nothing
   // streamed before it subscribed is replayed, so the turn continues once it has.
-  const subscribed = () => playhouse.diagnostics().filter(event => event.event === 'bridge.request.started'
-    && event.command === 'conversation.events.subscribe' && same(event['argument.taskID'], editorID)).length
-  await expect.poll(subscribed, { timeout: 10_000, message: 'The reopened editor subscribes to its running turn.' }).toBeGreaterThan(0)
+  await expect.poll(subscribed, { timeout: 10_000, message: 'The reopened editor subscribes to its running turn.' }).toBeGreaterThan(subscriptions)
   touch(executable + '.plugin-editor-turn-continue')
   const live = replyContaining(page, 'Still building the busy plugin.')
   await expect(live, "The reopened editor shows the running turn's live output.").toBeVisible({ timeout: 10_000 })
@@ -138,7 +140,7 @@ test('test_plugin_edit_opens_editor_mid_turn', async ({ playhouse }) => {
 
   // The window's runtime and CPU feeds keep changing while the turn runs (CPU every 4 seconds). The menu
   // bar must not be rebuilt for them, or a plugin submenu open under the pointer closes before its click.
-  await markMenu(app)
+  await markMenu(app, row)
   await page.waitForTimeout(5_000)
   expect(await menuRebuilt(app), "The plugin submenu stays open under the pointer while the editor's turn runs.").toBe(false)
 
