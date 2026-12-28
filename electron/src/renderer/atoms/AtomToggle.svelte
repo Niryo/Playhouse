@@ -61,7 +61,7 @@
 <style>
   :global(.ph-atom.ph-toggle) {
     display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin: 0; padding: 0; border: none; background: none;
-    color: var(--ph-color-primary); font: inherit; font-size: 13px; cursor: pointer; user-select: none; -webkit-user-select: none;
+    color: var(--ph-color-primary); font: inherit; font-size: 13px; --ph-line-height: 16px; cursor: pointer; user-select: none; -webkit-user-select: none;
   }
   :global(.ph-atom.ph-toggle:disabled) { cursor: default; }
   .track {

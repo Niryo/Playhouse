@@ -74,6 +74,16 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
     return { width: element.getBoundingClientRect().width, untracked: context.measureText(element.textContent ?? '').width }
   })
   expect(tracked.width, 'The title\'s rendered width should reflect the added letter spacing.').toBeGreaterThan(tracked.untracked + 2)
+  // Native keeps the spacing between the lines only, so the text's own box has none outside them.
+  const lineBox = (element: Element) => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const lines = new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => Math.round(rect.top))).size
+    return { lines, height: element.getBoundingClientRect().height }
+  }
+  const single = await titleText.evaluate(lineBox)
+  expect(single.lines, 'The short title should take one line.').toBe(1)
+  expect(Math.abs(single.height - 16), `A one-line title should be 16 points tall, as native draws it, not ${single.height}.`).toBeLessThan(0.5)
   const wrappedTitle = 'Task card title spacing increases between wrapped lines'
   const wrappedID = playhouse.createTaskFixture(wrappedTitle, { roots: [alternate] })
   const wrapped = page.getByTestId(`task-title-${wrappedID}`).getByText(wrappedTitle, { exact: true })
@@ -92,6 +102,10 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
     return { height: element.getBoundingClientRect().height, baseline }
   })
   expect(spacing.height, 'Wrapped task titles should have visible spacing between lines.').toBeGreaterThan(spacing.baseline + 1)
+  const several = await wrapped.evaluate(lineBox)
+  expect(several.lines, 'The long title should wrap.').toBeGreaterThan(1)
+  expect(Math.abs(several.height - (16 * several.lines + 2 * (several.lines - 1))),
+    `A wrapped title should add 2 points between its ${several.lines} lines and none outside them, not be ${several.height} points tall.`).toBeLessThan(0.5)
 
   // Board search: keyboard only, above the columns, filtering by title.
   await expect(page.getByTestId('board-search-field'), 'Board search should stay hidden until requested.').toHaveCount(0)

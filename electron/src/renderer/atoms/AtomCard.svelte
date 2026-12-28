@@ -90,10 +90,11 @@
 
 <style>
   .card { position: relative; display: flex; flex-direction: column; align-items: flex-start; isolation: isolate; }
+  /* The CSS blur for SwiftUI's shadow radius of 5 (shadowBlur in common.ts). */
   .chrome {
     all: unset; position: absolute; inset: 0; z-index: 0; box-sizing: border-box; cursor: pointer;
     border-radius: 12px; background: var(--ph-color-window);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 7%, transparent), 0 2px 5px rgb(0 0 0 / 0.035);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 7%, transparent), 0 2px 9.5px rgb(0 0 0 / 0.035);
   }
   /* A plain button dims while it is held down. */
   .chrome:active { filter: brightness(0.97); }
@@ -108,12 +109,13 @@
   .content :global(:is([data-atom="Stack"], [data-atom="Spacer"])) { pointer-events: none; }
   .content :global([data-pass-through]),
   .content :global([data-pass-through] *) { pointer-events: none !important; }
+  /* SwiftUI mixes a gradient's colors in Oklab. */
   .meter {
     position: absolute; left: 0; top: 1px; bottom: 1px; width: 4px; z-index: 2; border-radius: 2px; overflow: hidden;
-    pointer-events: none; background: linear-gradient(to top, rgb(59 191 57 / 0.15), rgb(191 57 57 / 0.15));
+    pointer-events: none; background: linear-gradient(in oklab to top, rgb(59 191 57 / 0.15), rgb(191 57 57 / 0.15));
   }
   .meter-fill {
-    position: absolute; inset: 0; background: linear-gradient(to top, rgb(59 191 57), rgb(191 57 57));
+    position: absolute; inset: 0; background: linear-gradient(in oklab to top, rgb(59 191 57), rgb(191 57 57));
     transition: clip-path var(--ph-duration-meter) var(--ph-ease-standard);
   }
   :global(.ph-card-menu) {
