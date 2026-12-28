@@ -201,7 +201,7 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
         if close_turn:
             commands.append({"command": close_turn,
                              "output": runtime.run_tool("toolu_close_last", "Bash", {"command": close_turn}, close_turn)})
-        runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": "fixture-no-visible-output-notice",
+        runtime.write({"type": "user", "parent_tool_use_id": None, "isSynthetic": True, "uuid": f"fixture-no-visible-output-notice-{runtime.os.urandom(8).hex()}",
                "message": {"role": "user", "content": [{"type": "text", "text": runtime.NO_VISIBLE_OUTPUT_NOTICE}]}})
         runtime.text("msg_chat_notice_reply", runtime.CHAT_NOTICE_REPLY)
         runtime.write_chat_turn_requests("notice", user_text, [close_turn or "true", runtime.NO_VISIBLE_OUTPUT_NOTICE], runtime.CHAT_NOTICE_REPLY)

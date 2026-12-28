@@ -79,8 +79,8 @@
       modeShown && builtIns ? modePill(b, task, mode, chosen => void chooseMode(task, chosen, alert)) : b.node('Stack', {}, []),
       !linksShown || !builtIns ? b.node('Stack', {}, []) : pullRequestControls(b, task, { states: shared.states, creating: shared.creating, listOpen: shared.listOpen }, {
         create: () => void createPullRequests(task, alert),
-        // The merged check moves the task to Done as the card's menu does, with its confirmations.
-        complete: () => menu('done'),
+        // The merged check moves the task to Done, trusting the merges it shows.
+        complete: () => menu('done-merged'),
         toggleList: () => { const state = probeOf(task.id); state.listOpen = !state.listOpen },
         dismissList: () => { probeOf(task.id).listOpen = false }
       }), installed)

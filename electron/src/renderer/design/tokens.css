@@ -118,6 +118,9 @@
   --ph-spinner-period: 1s;
 }
 
+/* The main window's tint (WorkspaceTheme.accent), as AppKit draws a borderless pull-down's title in it: the dark value is AppKit's rendering, sampled from the original window. */
+:root[data-window='main'] { --ph-window-tint: light-dark(var(--ph-color-theme-accent), #0086e3); }
+
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
 

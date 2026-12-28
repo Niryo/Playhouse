@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
@@ -302,9 +302,25 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renameTask(taskID, title)
   })
-  ipcMain.handle('delete-task', (event, taskID) => {
+  ipcMain.handle('delete-task', async (event, taskID) => {
     authorize(event)
-    return daemon.deleteTask(taskID)
+    const result = await daemon.deleteTask(taskID)
+    // As the native board's delete error, which names the diagnostic log that holds its details.
+    if (!result.ok) return { ...result, message: `${result.message}\n\nDiagnostic log: ${join(appProfile.request.dataDirectory, 'Diagnostics.jsonl')}` }
+    return result
+  })
+  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the daemon's one-time
+  // lifecycle rollout kept, which the board reports once; reading the notice removes it.
+  ipcMain.handle('take-lifecycle-reset-notice', event => {
+    authorize(event)
+    const notice = join(appProfile.request.dataDirectory, 'task-lifecycle-v2-notice.json')
+    try {
+      const paths = JSON.parse(readFileSync(notice, 'utf8'))
+      rmSync(notice, { force: true })
+      return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : []
+    } catch {
+      return []
+    }
   })
   ipcMain.handle('start-task', (event, taskID) => {
     authorize(event)
@@ -437,7 +453,14 @@ if (primary) app.whenReady().then(() => {
     }
     // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
     const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
-    return { title, debug: !app.isPackaged, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20 }
+    // PullRequestModeService.pollInterval: three minutes between looks while checks run.
+    const poll = Number(process.env.PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS || NaN)
+    return {
+      title, debug: !app.isPackaged, prPollSeconds: Number.isFinite(poll) && poll > 0 ? poll : 180, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20,
+      // A test that isn't about the folder prompt starts on a usable board without a folder. Like the
+      // native app's DEBUG switch for this (PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER), a release ignores it.
+      asksForFolder: packaged || process.env.PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT !== '1'
+    }
   })
   // The Linux title bar's window buttons and its double-click, and the board's minimum width,
   // which grows while the standalone chat is open, as the native window's.
@@ -568,9 +591,13 @@ if (primary) app.whenReady().then(() => {
     }
     savePreferences({ ...preferences, ...update })
   })
-  ipcMain.handle('settings', event => {
+  ipcMain.handle('settings', async event => {
     authorize(event)
-    return daemon.settings()
+    const settings = await daemon.settings()
+    // What the system draws for the app (help tags, menus, panels) follows the saved appearance too,
+    // not the system's; the window reads the settings again whenever they change.
+    if (nativeTheme.themeSource !== settings.appearance) nativeTheme.themeSource = settings.appearance
+    return settings
   })
   // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
   ipcMain.handle('general-settings', event => {
@@ -617,6 +644,10 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('tool-calls', (event, taskID, group, offset) => {
     authorize(event)
     return daemon.toolCalls(taskID, group, offset)
+  })
+  ipcMain.handle('subagent-history', (event, taskID, activity) => {
+    authorize(event)
+    return daemon.subagentHistory(taskID, activity)
   })
   // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
   ipcMain.handle('open-link', (event, url) => {
@@ -897,16 +928,26 @@ if (primary) app.whenReady().then(() => {
   const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
   void appEvent('app.launched')
   let focused = false
-  app.on('browser-window-focus', () => {
+  let focusedWindow: BrowserWindow | undefined
+  let leaving: NodeJS.Timeout | undefined
+  app.on('browser-window-focus', (_event, window) => {
+    focusedWindow = window
+    // Moving between the app's own windows isn't coming back to the app.
+    clearTimeout(leaving)
+    leaving = undefined
     if (focused) return
     focused = true
     void appEvent('app.focus')
     // The windows' mounted plugin surfaces hear it too (PluginSurfaceView), as `.phOnAppActivation` raises it.
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('app-focus')
   })
-  app.on('browser-window-blur', () => {
-    // Moving between the app's own windows isn't coming back to the app.
-    setTimeout(() => { focused = BrowserWindow.getFocusedWindow() !== null }, 0)
+  app.on('browser-window-blur', (_event, window) => {
+    // Another window of the app already has the focus.
+    if (window !== focusedWindow) return
+    // No other window of the app took the focus. getFocusedWindow can still name the window losing
+    // it here, so only the events decide; otherwise the app would never seem to have left.
+    clearTimeout(leaving)
+    leaving = setTimeout(() => { leaving = undefined; focused = false }, 100)
   })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

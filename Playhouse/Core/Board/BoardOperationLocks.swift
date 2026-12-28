@@ -207,11 +207,23 @@ extension BoardTaskManager {
         guard let conversationTurnLockDirectory,
               let names = try? FileManager.default.contentsOfDirectory(atPath: conversationTurnLockDirectory.path) else { return [] }
         return names.compactMap { name -> UUID? in
-            guard name.hasSuffix(".active") else { return nil }
-            let owner = (try? String(contentsOf: conversationTurnLockDirectory.appendingPathComponent(name), encoding: .utf8)) ?? ""
-            guard owner.isEmpty || owner == AgentRunService.name else { return nil }
+            guard name.hasSuffix(".active"),
+                  isOwnTurnMarker(conversationTurnLockDirectory.appendingPathComponent(name)) else { return nil }
             return UUID(uuidString: String(name.dropLast(".active".count)))
         }
+    }
+
+    /// Whether this service's daemon ran the marked turn, so its ticks go back to it.
+    private func isOwnTurnMarker(_ marker: URL) -> Bool {
+        let owner = (try? String(contentsOf: marker, encoding: .utf8)) ?? ""
+        return owner.isEmpty || owner == AgentRunService.name
+    }
+
+    /// Whether the task's turn is marked running by this service, whose next tick follows or
+    /// settles it once no process holds it.
+    package func hasOwnConversationTurnMarker(_ id: UUID) -> Bool {
+        guard hasConversationTurnMarker(id), let marker = try? conversationTurnActiveURL(id) else { return false }
+        return isOwnTurnMarker(marker)
     }
 
     /// Whether the task's turn is still marked running.

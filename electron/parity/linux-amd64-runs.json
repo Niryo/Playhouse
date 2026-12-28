@@ -1,11 +1,11 @@
 {
   "installed": {
-    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh installed /private/tmp/ph7/installed",
+    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh installed /private/tmp/ph16-amd64/installed",
     "architecture": "amd64",
-    "revision": "243e2cba8e8d5b0977dc6411e9e2b4cac4428f25",
+    "revision": "d1ababb2cb65cda7bcbe7bd85c91de753149bae3",
     "assertionsSHA256": "043b1e71f2b0e48a0117770d20de7a94d764a51fd393afa222ef4fec6aba45b0",
-    "snapshotSHA256": "cbcb8074ad62758af53afcc9f0b4720e4941e31602458fc28a9b7611a5e23123",
-    "artifacts": "/private/tmp/ph7/installed",
+    "snapshotSHA256": "7d616fb47038e7d60573a50b1f0fb3613b02d703704afff3e748a3c2a118f3e2",
+    "artifacts": "/private/tmp/ph16-amd64/installed",
     "passed": [
       "test_update_check_offers_signed_release_on_release_builds",
       "test_update_download_reports_progress_and_cancels",
@@ -21,12 +21,12 @@
     "count": 10
   },
   "electron-installed": {
-    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh electron-installed /private/tmp/ph7/electron-installed",
+    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh electron-installed /private/tmp/ph16-amd64/electron-installed",
     "architecture": "amd64",
-    "revision": "243e2cba8e8d5b0977dc6411e9e2b4cac4428f25",
-    "assertionsSHA256": "beecf3276082cee27f35ed8a98be9e835e666cb3c9b1037a16e754b8c6499c75",
-    "snapshotSHA256": "71856fec78c5257220597bb3c8fe02da2687e6a044fccedcd545c15c86a88740",
-    "artifacts": "/private/tmp/ph7/electron-installed",
+    "revision": "d1ababb2cb65cda7bcbe7bd85c91de753149bae3",
+    "assertionsSHA256": "2a85901fb1676eae6f1409b3d7c5474ba1f9b0aaa3459532c35a6dcf0ac92218",
+    "snapshotSHA256": "9ef5d6fbfd259a9c8fb994950ac188266b1dbb1da3a39df75cf3a07960f42ebf",
+    "artifacts": "/private/tmp/ph16-amd64/electron-installed",
     "passed": [
       "test_update_check_offers_signed_release_on_release_builds",
       "test_update_download_reports_progress_and_cancels",
@@ -42,12 +42,12 @@
     "count": 10
   },
   "update": {
-    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh update /private/tmp/ph7/update",
+    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh update /private/tmp/ph16-amd64/update",
     "architecture": "amd64",
-    "revision": "243e2cba8e8d5b0977dc6411e9e2b4cac4428f25",
+    "revision": "d1ababb2cb65cda7bcbe7bd85c91de753149bae3",
     "assertionsSHA256": "b7a35f171fb4a0d65ae9c79ee77f9fb9b69d7540b2060c8da39056247071d8a4",
-    "snapshotSHA256": "4016d56771ffef1373219a96b492f4a988524933902c807d3cbdfd7b5b14a01d",
-    "artifacts": "/private/tmp/ph7/update",
+    "snapshotSHA256": "90e33638533abd068a36e9be76680ada6481ce7b6d0e1e45ae97fdc5820a8f96",
+    "artifacts": "/private/tmp/ph16-amd64/update",
     "passed": [
       "1",
       "2",
@@ -57,12 +57,12 @@
     "count": 4
   },
   "electron-update": {
-    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh electron-update /private/tmp/ph7/electron-update",
+    "command": "PLAYHOUSE_ALLOW_LINUX_TESTS=1 scripts/test-linux-remote.sh electron-update /private/tmp/ph16-amd64/electron-update",
     "architecture": "amd64",
-    "revision": "243e2cba8e8d5b0977dc6411e9e2b4cac4428f25",
-    "assertionsSHA256": "75079e4f70c60793215c0d3c5735d88276e9d4f395f0e3bfdddf51dff2fd68c6",
-    "snapshotSHA256": "d96fd813a29593bcd2045424f1c0c1f5e5aeb9b74699e95ae99f3a12e59465d6",
-    "artifacts": "/private/tmp/ph7/electron-update",
+    "revision": "d1ababb2cb65cda7bcbe7bd85c91de753149bae3",
+    "assertionsSHA256": "dbbb540460121ca8b1b7d741a443f4b4ebd6d9f60ff1bc49bd8357730cbc70c0",
+    "snapshotSHA256": "75659afdd4c12a4acde3fe2c78b93165ef4f5fecdd1f1d7c8f744dce815e7702",
+    "artifacts": "/private/tmp/ph16-amd64/electron-update",
     "passed": [
       "1",
       "2",

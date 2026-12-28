@@ -6,21 +6,26 @@ import {
   chatStatus, fixtureTurns, historyTexts, insideChat, intersectsChat, openReturnedParallelPage, pageLabel, panelElement, parallelBubbles,
   placeholder, revealInChat, scrollChatUntilExists, sendInParallelFromChat, valueOf
 } from './support/chat'
+import { attachRegionScreenshot } from './support/chatPages'
 import { expect, test } from './support/playhouse'
 import { waitForStableFrame } from './support/transcript-live'
+
+/** The element lies wholly inside the window's viewport. */
+async function insideViewport(page: import('@playwright/test').Page, locator: Locator) {
+  const frame = await locator.boundingBox()
+  const size = page.viewportSize() ?? await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }))
+  return !!frame && frame.x >= 0 && frame.y >= 0 && frame.x + frame.width <= size.width && frame.y + frame.height <= size.height
+}
 
 /**
  * Send in parallel from the standalone chat (ParallelChatBubblesView): a bubble beside the chat
  * answers on a page of its own while the chat goes on, then closes back into the chat at its
  * placeholder.
  *
- * The native case sends the chat's own messages from the composer's Send, which Electron 09
- * ports: here `conversation send` sends them, and the open chat follows them through the
- * daemon's conversation watch. Send in parallel is the chat composer's, as natively. The
- * expanded bubble page has no composer in Electron, so its follow-up goes through
- * `conversation send <bubble-id>` too, and the page's header is `conversation-title` rather
- * than a task's `task-view-title`. The Claude prompt suggestion chip is Electron 09's; its
- * stored suggestion is checked through `conversation suggestion`.
+ * As natively, the chat's own messages go through the chat composer's Send, Send in parallel
+ * beside it, the Claude prompt suggestion shows as the chip above the chat's composer, and the
+ * expanded bubble page's follow-up goes through that page's own composer. The page's header is
+ * `conversation-title` rather than a task's `task-view-title`.
  */
 
 const CASE = 'test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder'
@@ -50,13 +55,19 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(chatSidebar(page)).toBeVisible({ timeout: 10_000 })
   const chatID: string = playhouse.cli('chat', 'open').id
   const composer = chatElement(page, 'message-composer')
-  await expect(composer, 'The empty main chat should finish loading before typing.').toBeVisible({ timeout: 15_000 })
+  await expect(chatElement(page, 'model-prompt'), 'The empty main chat should finish loading before typing.').toBeVisible({ timeout: 15_000 })
+  await expect(composer, 'The empty main chat shows its composer.').toBeVisible({ timeout: 15_000 })
 
   /** Sends in the chat and waits for the chat itself to finish, whatever bubbles still run. */
-  async function sendInChat(prompt: string, expecting: string[], newPage = false) {
-    // Electron 09 composer: sent through the CLI.
-    playhouse.cli('conversation', 'send', chatID, '--message', prompt, ...(newPage ? ['--new-page'] : []))
+  async function sendInChat(prompt: string, expecting: string[]) {
+    await expect(composer, 'The main chat composer should be visible.').toBeVisible({ timeout: 15_000 })
+    await composer.click()
+    await composer.fill(prompt)
+    const send = chatElement(page, 'send-message-button')
+    await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
+    await send.click()
     await expect.poll(() => historyTexts(playhouse, chatID), { timeout: 30_000, message: `The chat turn ${prompt} should finish.` }).toEqual(expecting)
+    await expect(chatElement(page, 'pause-response-button'), `The chat itself is free after ${prompt}.`).toHaveCount(0, { timeout: 30_000 })
   }
   async function closeOf(prompt: string) {
     const close = bubbleClose(page, prompt)
@@ -73,11 +84,12 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   }
 
   await sendInChat(jupiterPrompt, [jupiterPrompt, jupiterAnswer])
-  // The suggestion chip above the composer is Electron 09's; the stored suggestion is the chat's own.
-  await expect.poll(() => playhouse.cli('conversation', 'suggestion', chatID)?.source, {
-    timeout: 40_000, message: 'The standalone chat keeps a native Claude suggestion.'
-  }).toBe('native')
-  await attachScreenshot(page, CASE, 'Standalone chat after its Claude reply')
+  const suggestionChip = chatElement(page, 'prompt-suggestion-chip')
+  await expect(suggestionChip, 'The suggestion Run the fixture tests next should show above the composer.')
+    .toHaveAttribute('aria-label', /Run the fixture tests next/, { timeout: 40_000 })
+  expect(playhouse.cli('conversation', 'suggestion', chatID)?.source, 'The standalone chat keeps a native Claude suggestion.').toBe('native')
+  await attachScreenshot(page, CASE, 'Standalone Claude suggestion')
+  await attachElementScreenshot(suggestionChip, CASE, 'Standalone suggestion chip')
   const jupiterPageID: string = chatStatus(playhouse).activePage.id
   const firstJupiterTurn: string = (playhouse.cli('conversation', 'history', chatID).messages as any[]).at(-1).turnID
   expect(firstJupiterTurn).toBeTruthy()
@@ -117,6 +129,9 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await attachScreenshot(page, CASE, 'parallel-bubble-1-running-with-placeholder')
   await attachElementScreenshot(page.getByTestId('parallel-chat-bubble').first(), CASE, 'parallel-bubble-1-running-close-up')
   await attachElementScreenshot(saladPlaceholder, CASE, 'parallel-bubble-1-placeholder-element')
+  const currentPageQuestion = await firstMessage(jupiterPrompt)
+  expect(currentPageQuestion, "The current page's question shows under the placeholder.").toBeTruthy()
+  await attachRegionScreenshot(page, CASE, [saladPlaceholder, currentPageQuestion!], 'parallel-bubble-1-placeholder-close-up')
 
   // The chat answers at once while the bubble is still running, and the placeholder stays
   // above the page the chat goes on with.
@@ -144,6 +159,8 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(panel, 'The bubble opens into a larger view.').toBeVisible({ timeout: 10_000 })
   const panelShows = (text: string) => panel.locator(`[role="group"][aria-label*=${JSON.stringify(text)}]`).first()
   await expect(panelShows(saladAnswer), "The larger view shows the bubble's answer.").toBeVisible({ timeout: 15_000 })
+  const panelComposer = panelElement(page, 'message-composer')
+  await expect(panelComposer, 'The expanded page has its own composer.').toBeVisible({ timeout: 10_000 })
   await expect(panelElement(page, 'composer-send-in-parallel-button'), "A bubble doesn't open bubbles of its own.").toHaveCount(0)
   const back = panelElement(page, 'back-to-board-button')
   await expect(back).toBeVisible({ timeout: 10_000 })
@@ -160,8 +177,14 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(saladPlaceholder, 'Back keeps its placeholder.').toBeAttached()
   await salad.click()
   await expect(panel).toBeVisible({ timeout: 10_000 })
-  // Electron 09 composer: sent through the CLI. (The expanded page has no composer in Electron.)
-  playhouse.cli('conversation', 'send', saladID, '--message', dressingPrompt)
+  await expect(panelComposer).toBeVisible({ timeout: 10_000 })
+  await panelComposer.click()
+  await page.keyboard.type(dressingPrompt)
+  const panelSend = panelElement(page, 'send-message-button')
+  await expect(panelSend, "The expanded page's Send button fits on the display.").toBeVisible({ timeout: 10_000 })
+  await expect(panelSend).toBeEnabled({ timeout: 10_000 })
+  expect(await insideViewport(page, panelSend), "The expanded page's Send button fits on the display.").toBe(true)
+  await panelSend.click()
   await expect.poll(() => historyTexts(playhouse, saladID), { timeout: 30_000, message: "The follow-up continues the bubble's conversation." })
     .toEqual([saladPrompt, saladAnswer, dressingPrompt, dressingAnswer])
   await expect(panelShows(dressingAnswer), "The larger view shows the follow-up's answer.").toBeVisible({ timeout: 15_000 })
@@ -248,13 +271,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(newPage).toBeVisible({ timeout: 10_000 })
   await newPage.click()
   await expect(chatElement(page, 'new-chat-page-separator'), 'The next message starts a new page.').toBeVisible()
-  // The composer's New page marker is sent with the message by the CLI's --new-page.
-  await sendInChat(pastaPrompt, [...saladTexts, ...jupiterTexts, pastaPrompt, pastaAnswer], true)
-  // The composer's send would take the New page marker (Electron 09); the CLI send leaves it, so it
-  // is removed here.
-  const stalePageMarker = chatElement(page, 'new-chat-page-remove')
-  await expect(stalePageMarker, 'The CLI send leaves the New page marker in the composer.').toBeVisible({ timeout: 5_000 })
-  await stalePageMarker.click()
+  await sendInChat(pastaPrompt, [...saladTexts, ...jupiterTexts, pastaPrompt, pastaAnswer])
   const soupPlaceholder = placeholder(page, soupPrompt)
   const tacoPlaceholder = placeholder(page, tacoPrompt)
   // At the bottom, the taco placeholder sits between the page it was sent at the end of and
@@ -266,7 +283,9 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
     const [jupiterFrame, pastaFrame] = [(await box(lastJupiter))!, (await box(pasta))!]
     return mark.y > jupiterFrame.y + jupiterFrame.height && mark.y + mark.height < pastaFrame.y
   }, { timeout: 15_000, message: 'The taco placeholder sits between the two pages.' }).toBe(true)
-  await attachElementScreenshot(tacoPlaceholder, CASE, 'parallel-bubble-5-taco-placeholder-close-up')
+  const pastaQuestion = await firstMessage(pastaPrompt)
+  expect(pastaQuestion, "The new page's question shows under the taco placeholder.").toBeTruthy()
+  await attachRegionScreenshot(page, CASE, [tacoPlaceholder, pastaQuestion!], 'parallel-bubble-5-taco-placeholder-close-up')
   // Jumping to the page the chat went on with shows the soup placeholder above it.
   if (await handle.isVisible()) await handle.hover()
   await expect(jupiterLabel).toBeVisible({ timeout: 10_000 })

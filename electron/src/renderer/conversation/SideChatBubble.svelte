@@ -4,11 +4,19 @@
   and scrolls past that. The header names it, copies the selection and quotes it beside an orange
   bar; the reader's messages are right-aligned bubbles and the answers Markdown, with Thinking…
   until the reply starts streaming. Return sends (Shift-Return breaks the line) and Escape closes
-  it; the answer keeps coming after it closes, and reopening the text shows the whole chat.
+  it; the answer keeps coming after it closes, and reopening the text shows the whole chat. Beside
+  Send, the conversation composer's model button and popover choose this side chat's own model and
+  effort (starting on the task's, or a saved chat's last), which never change the task's.
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
   import AtomMarkdown from '../atoms/AtomMarkdown.svelte'
+  import AtomNode from '../atoms/AtomNode.svelte'
+  import DispatchScope from '../atoms/DispatchScope.svelte'
+  import type { Effort, ModelOption, Outcome } from '../../api'
+  import { TreeBuilder } from '../shell/board/model'
+  import { modelPicker } from '../shell/composer/model'
+  import { effortTitles } from '../shell/composer/state.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import type { CommentState, OpenSelection } from './commentState.svelte'
 
@@ -30,8 +38,54 @@
   let input: HTMLTextAreaElement | undefined = $state()
   let transcript: HTMLElement | undefined = $state()
 
+  // This side chat's own model and effort: the task's until the reader picks others, or a saved
+  // chat's last (SideChatBubble's modelID and effort).
+  const efforts: Effort[] = ['low', 'medium', 'high', 'xhigh']
+  let models = $state.raw<ModelOption[]>([])
+  // svelte-ignore state_referenced_locally
+  let modelID = $state<string | undefined>(saved?.modelID)
+  // svelte-ignore state_referenced_locally
+  let effort = $state<Effort>(efforts.includes(saved?.effort as Effort) ? saved!.effort as Effort : 'medium')
+  let pickerOpen = $state(false)
+  const offered = $derived(models.find(model => model.id === modelID)?.supportedEfforts?.length
+    ? models.find(model => model.id === modelID)!.supportedEfforts! : efforts)
+  async function loadModels() {
+    const call = <T,>(operation: Parameters<typeof window.playhouse.conversation>[0]) => window.playhouse.conversation(operation) as Promise<Outcome<T>>
+    const taskID = comments.taskID
+    const [list, model, chosenEffort] = await Promise.all([
+      call<ModelOption[]>({ op: 'models.cached', taskID }), call<string | null>({ op: 'model.get', taskID }), call<Effort | null>({ op: 'effort.get', taskID })
+    ])
+    // An empty cache reads the provider's live list, as the task's composer does.
+    const live = list.ok && list.value.length ? list : await call<ModelOption[]>({ op: 'models', taskID })
+    if (live.ok) models = live.value
+    if (!saved?.modelID && model.ok && model.value) modelID = model.value
+    if (!saved?.effort && chosenEffort.ok && chosenEffort.value) effort = chosenEffort.value
+    if (!modelID) modelID = models.find(option => option.isDefault)?.id ?? models[0]?.id
+  }
+  const picker = $derived.by(() => {
+    const b = new TreeBuilder()
+    const name = models.find(option => option.id === modelID)?.name ?? modelID ?? 'Default'
+    const tree = modelPicker(b, {
+      name, effort: effortTitles[effort], label: `Side chat model: ${name}, effort: ${effortTitles[effort]}`, open: pickerOpen,
+      models: models.map(option => ({ id: option.id, title: option.name, checked: option.id === modelID, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
+      effortChoices: offered.map(value => ({ value, label: effortTitles[value] })), selectedEffort: effort
+    }, {
+      toggleModelPicker: () => { pickerOpen = !pickerOpen },
+      dismissModelPicker: () => { pickerOpen = false },
+      selectModel: id => {
+        if (!models.some(option => option.id === id)) return
+        modelID = id
+        // An effort the new model doesn't offer falls back to medium, or its first (effort(keptFor:)).
+        if (!offered.includes(effort)) effort = offered.includes('medium') ? 'medium' : offered[0]
+      },
+      selectEffort: value => { if (efforts.includes(value as Effort)) effort = value as Effort }
+    }, { prefix: 'side-chat-' })
+    return { b, tree }
+  })
+
   onMount(() => {
     comments.shownChat = key
+    void loadModels()
     input?.focus()
     return () => { if (comments.shownChat === key) comments.closeBubble() }
   })
@@ -47,7 +101,7 @@
     const text = draft.trim()
     if (!text || responding) return
     draft = ''
-    void comments.sendSideChat({ ...selection, sideChatID: run?.sideChatID ?? selection.sideChatID }, key, text)
+    void comments.sendSideChat({ ...selection, sideChatID: run?.sideChatID ?? selection.sideChatID }, key, text, { model: modelID, effort })
   }
 
   function copy() {
@@ -88,6 +142,9 @@
     <textarea bind:this={input} bind:value={draft} data-testid="side-chat-input" aria-label="Side chat message" rows="1"
       placeholder="Ask about the selection…"
       onkeydown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send() } }}></textarea>
+    {#if models.length}
+      <DispatchScope dispatch={(node, event, value) => picker.b.dispatch(node, event, value)}><AtomNode node={picker.tree} /></DispatchScope>
+    {/if}
     <button type="button" class="send" data-testid="side-chat-send-button" aria-label="Send to side chat" title="Send to side chat"
       data-accessibility-value={run?.sideChatID ?? ''} disabled={responding || !draft.trim()} onclick={send}>
       <PHIcon name="arrow.up" size={11} color="white" />

@@ -1,5 +1,8 @@
 """Held, serial, and asynchronous turn scenarios."""
 
+import codex_fixture_protocol as _protocol
+
+
 def async_error(runtime, _session_state, message):
     _session_state.async_provider_error.unlink(missing_ok=True)
     runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
@@ -200,7 +203,7 @@ def success(runtime, _session_state, message):
             # It reports its outcome, so no status nudge adds a turn after it.
             runtime.SELF_CONTAINED_TURNS = getattr(runtime, "SELF_CONTAINED_TURNS", set()) | {runtime.TURN_ID}
             saved = _session_state.serial_history()
-            instructions = saved.get("threadStartDeveloperInstructions") or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1]) or ""
+            instructions = _protocol.thread_instructions(saved, runtime.THREAD_ID) or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1]) or ""
             outcome_line = next((line.strip() for line in instructions.splitlines()
                                  if line.strip().startswith("'") and " task outcome " in line), None)
             if outcome_line:
@@ -244,7 +247,7 @@ def success(runtime, _session_state, message):
         # answer or status nudge follows them.
         runtime.SELF_CONTAINED_TURNS = getattr(runtime, "SELF_CONTAINED_TURNS", set()) | {runtime.TURN_ID}
         saved = _session_state.serial_history()
-        instructions = saved.get("threadStartDeveloperInstructions") or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1]) or ""
+        instructions = _protocol.thread_instructions(saved, runtime.THREAD_ID) or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1]) or ""
         outcome_line = next((line.strip() for line in instructions.splitlines()
                              if line.strip().startswith("'") and " task outcome " in line), None)
         if outcome_line:

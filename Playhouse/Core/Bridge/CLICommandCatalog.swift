@@ -103,6 +103,8 @@ package enum CLICommandCatalog {
         command("task move", "<task-id> <Backlog|In Progress|Blocked|Waiting Response|Review|Done> [--allow-unmerged]",
                 "Move a task to another column. Done archives it and removes its worktrees; --allow-unmerged allows that with an unmerged pull request.", board),
         command("task move", "<task-id> Done --discard-changes", "Move a task to Done although its worktrees have uncommitted changes, discarding them.", task),
+        command("task move", "<task-id> Done --skip-merge-check",
+                "Move a task to Done on the merges already shown for its pull requests, as the merged checkmark on its card does, without asking GitHub again.", internalUse),
         command("task dependency list", "<task-id>", "Show the tasks a task depends on and the tasks that depend on it, each with its status.", board),
         command("task dependency add", "<task-id> --on <task-id> [--on <task-id>...]",
                 "Make a task wait for other tasks: a Backlog task starts once each dependency has merged all its linked pull requests, or is Done if it has none.", board),

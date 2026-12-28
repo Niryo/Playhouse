@@ -537,21 +537,8 @@ package final class ConversationManager {
             let workspace = try launchWorkspace(for: task, roots: roots)
             let id = try await client.startThread(
                 workspace: workspace,
-                developerInstructions: TaskThreadDeveloperInstructions.make(
-                    taskID: taskID,
-                    repositories: task.repositoryWorktrees,
-                    contextFolders: task.contextFolderPaths,
-                    repositoryRootPath: task.isStandaloneChat ? nil : settingsManager.defaultParentFolderURL?.path,
-                    isStandaloneChat: task.isStandaloneChat,
-                    isPluginEditor: task.authoringPluginID != nil,
-                    pluginPlacement: task.authoringPluginPlacement,
-                    pluginID: task.authoringPluginID,
-                    pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
-                    pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
-                    pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
-                    isOptimizedContext: task.conversationContextMode == .optimized,
-                    provider: .codex
-                )
+                modelID: modelID(taskID: taskID, provider: .codex),
+                developerInstructions: goalThreadInstructions(for: task)
             )
             _ = try await tasks.persistConversationID(taskID, provider: .codex, id: id)
             task = try tasks.conversationSubject(taskID)
@@ -561,11 +548,13 @@ package final class ConversationManager {
         let workspace = try launchWorkspace(for: task, roots: Self.historyRoots(task).map { URL(fileURLWithPath: $0, isDirectory: true) })
         // The turns the Goal runs on its own run as the task's turns, and their items are recorded.
         if action == "set" || action == "resume" { followCodexSelfStartedTurns(taskID: taskID, threadID: threadID) }
+        let instructions = goalThreadInstructions(for: task)
+        let model = try modelID(taskID: taskID, provider: .codex)
         switch action {
-        case "get": return try await client.getGoal(threadID: threadID, workspace: workspace)
+        case "get": return try await client.getGoal(threadID: threadID, workspace: workspace, modelID: model, developerInstructions: instructions)
         case "set":
             let normalizedObjective = objective?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let previousGoal = try await client.getGoal(threadID: threadID, workspace: workspace)
+            let previousGoal = try await client.getGoal(threadID: threadID, workspace: workspace, modelID: model, developerInstructions: instructions)
             if previousGoal == nil, let normalizedObjective,
                ["Untitled task", "Generating title…"].contains(task.title) {
                 let reserved: Bool
@@ -588,21 +577,41 @@ package final class ConversationManager {
                     task = try tasks.conversationSubject(taskID)
                 }
             }
-            let goal = try await client.setGoal(threadID: threadID, objective: normalizedObjective, status: "active", workspace: workspace, observeRuntime: observeRuntime)
+            let goal = try await client.setGoal(threadID: threadID, objective: normalizedObjective, status: "active", workspace: workspace, modelID: model, developerInstructions: instructions, observeRuntime: observeRuntime)
             if let goal, let normalizedObjective {
                 GoalGenerationStore.recordSet(taskID: taskID, objective: normalizedObjective, previousGoal: previousGoal, goal: goal, defaults: preferences)
             }
             _ = try await tasks.setLifecycleStatus(taskID, to: .inProgress)
             return goal
-        case "pause": return try await client.setGoal(threadID: threadID, status: "paused", workspace: workspace)
-        case "resume": return try await client.setGoal(threadID: threadID, status: "active", workspace: workspace)
+        case "pause": return try await client.setGoal(threadID: threadID, status: "paused", workspace: workspace, modelID: model, developerInstructions: instructions)
+        case "resume": return try await client.setGoal(threadID: threadID, status: "active", workspace: workspace, modelID: model, developerInstructions: instructions)
         case "clear":
-            let previousGoal = try await client.getGoal(threadID: threadID, workspace: workspace)
-            try await client.clearGoal(threadID: threadID, workspace: workspace)
+            let previousGoal = try await client.getGoal(threadID: threadID, workspace: workspace, modelID: model, developerInstructions: instructions)
+            try await client.clearGoal(threadID: threadID, workspace: workspace, modelID: model, developerInstructions: instructions)
             GoalGenerationStore.recordClear(taskID: taskID, goal: previousGoal, defaults: preferences)
             return nil
         default: throw BridgeCommandError(code: "invalid_argument", message: "Goal action must be get, set, pause, resume, or clear.")
         }
+    }
+
+    /// The task instructions a Codex thread needs when a goal call starts or loads it.
+    private func goalThreadInstructions(for task: any ConversationSubject) -> String {
+        TaskThreadDeveloperInstructions.make(
+            taskID: task.id,
+            repositories: task.repositoryWorktrees,
+            contextFolders: task.contextFolderPaths,
+            repositoryRootPath: task.isStandaloneChat ? nil : settingsManager.defaultParentFolderURL?.path,
+            isStandaloneChat: task.isStandaloneChat,
+            isPluginEditor: task.authoringPluginID != nil,
+            isArchived: task.status == .done,
+            pluginPlacement: task.authoringPluginPlacement,
+            pluginID: task.authoringPluginID,
+            pluginName: (task as? StandaloneChat)?.pluginAuthoringName,
+            pluginPresentation: (task as? StandaloneChat)?.pluginAuthoringPresentation,
+            pluginsDirectory: task.authoringPluginID != nil ? task.contextFolderPaths.first : clients.skills?.pluginsDirectory,
+            isOptimizedContext: task.conversationContextMode == .optimized,
+            provider: .codex
+        )
     }
 
     /// A Claude task's goal, which Claude Code's own `/goal` command keeps in the session (see

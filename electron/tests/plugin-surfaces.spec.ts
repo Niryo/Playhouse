@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { pluginContextSource, refreshPlugins, writeInstalledPlugin } from './support/plugins'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * Installed plugin surfaces (PlayhouseUITests+Cases31): each placement's context in
@@ -43,6 +44,7 @@ async function openTask(page: Page, title: string) {
   // At the title, clear of the card's pull request mode pill.
   await card(page, title).click({ position: { x: 24, y: 14 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 15_000 })
+  await settleFixturePrompt(page)
 }
 
 const task = (playhouse: Playhouse, id: string) => playhouse.cli<{ title: string; status: string }>('task', 'get', id)

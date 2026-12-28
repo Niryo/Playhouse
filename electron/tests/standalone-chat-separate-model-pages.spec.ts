@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
-import { attachScreenshot } from './support/board'
+import type { Locator, Page } from '@playwright/test'
+import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { attachRegionScreenshot } from './support/chatPages'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
 import {
@@ -11,11 +12,10 @@ import {
 import { openTask, returnToBoard, revealWholeTranscript } from './support/transcript'
 import { noTurnIsRunning } from './support/transcript-history'
 import { fixtureTurnCount, transcriptMessage } from './support/transcript-live'
-import { cliResponse } from './support/transcript-turns'
 
 const CASE = 'test_standalone_chat_separate_model_and_pages_round_trip'
 
-const box = async (page: Page, testID: string) => {
+const box = async (page: Page | Locator, testID: string) => {
   const frame = await page.getByTestId(testID).first().boundingBox()
   expect(frame, `${testID} is rendered.`).toBeTruthy()
   return frame!
@@ -52,6 +52,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect(chatEntry).toHaveAttribute('aria-label', 'Chat')
   await expect(chatEntry, 'The Chat entry is not selected while the chat is hidden.').toHaveAttribute('data-accessibility-value', 'Hidden')
   await expect(page.getByTestId('kanban-header').getByTestId('chat-sidebar-button'), 'The header no longer has a Chat button.').toHaveCount(0)
+  await attachElementScreenshot(page.getByTestId('kanban-sidebar'), CASE, 'Board sidebar with its Chat entry')
   await attachScreenshot(page, CASE, 'Chat entry at the top of the board sidebar')
 
   await chatEntry.click()
@@ -106,11 +107,12 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   // Anchor on the rendered placeholder first: while history loads neither it nor the
   // title exists, so an unanchored absence check would pass even without the fix.
   await expect(chatSidebar(page).getByTestId('empty-conversation'), 'The standalone chat should show its empty-conversation placeholder.').toBeVisible({ timeout: 10_000 })
-  // Not ported: the placeholder's send-a-message prompt (model-prompt), which the Electron chat's
-  // empty state does not render.
+  await expect(chatSidebar(page).getByTestId('model-prompt'), 'The placeholder should keep its send-a-message prompt.').toBeVisible()
   await expect(page.getByTestId('empty-conversation-add-repository-button'), 'Standalone chat must not offer the add-repository +.').toHaveCount(0)
   await expect(page.getByTestId('empty-conversation-repository-title'), 'Standalone chat must not show the no-repository-selected banner.').toHaveCount(0)
   await attachScreenshot(page, CASE, 'Standalone chat sidebar opened')
+  await attachRegionScreenshot(page, CASE, [page.getByTestId('kanban-header'), page.getByTestId('kanban-sidebar'), chatSidebar(page)],
+    'Chat under the header beside the board sidebar, with Chat selected, close up')
 
   // The Chat entry hides the chat and shows it again.
   await chatEntry.click()
@@ -118,6 +120,8 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect(chatEntry, 'The Chat entry is deselected once the chat hides.').toHaveAttribute('data-accessibility-value', 'Hidden')
   expect(await box(page, 'kanban-sidebar'), 'Hiding chat should leave the sidebar in place.').toEqual(sidebarBefore)
   await attachScreenshot(page, CASE, 'Chat hidden with the Chat entry deselected')
+  await attachRegionScreenshot(page, CASE, [page.getByTestId('kanban-header'), page.getByTestId('kanban-sidebar')],
+    'Chat hidden with the Chat entry deselected, close up')
   await chatEntry.click()
   await expect(chatSidebar(page), 'Pressing the Chat entry once more should show the chat.').toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('message-composer'), 'The reopened chat shows its composer.').toBeVisible({ timeout: 10_000 })
@@ -173,8 +177,17 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect.poll(chatContentFillsPanel, { timeout: 5_000, message: "The narrowed chat's transcript reflows to the panel once the drag ends." }).toBe(true)
   await expect(chatHandle(), 'The handle reports the minimum width.').toHaveAttribute('data-accessibility-value', '320 points')
   await attachScreenshot(page, CASE, 'Standalone chat at its minimum width')
-  // Not ported: the composer moving its provider, model and send to a row under its actions at the
-  // minimum width; the composer's model picker and Send are Electron 09's.
+  // Too narrow for one toolbar row, the composer moves its model and send under its actions
+  // instead of squeezing the model button's name and widening the chat.
+  const chatModelButton = await box(page, 'model-picker-menu')
+  expect(chatModelButton.y, `At its minimum width the chat's model button sits on a row under the composer's actions: model=${JSON.stringify(chatModelButton)}`)
+    .toBeGreaterThanOrEqual((await box(page, 'composer-attach-button')).y + (await box(page, 'composer-attach-button')).height)
+  expect(chatModelButton.height, `The model button's name wraps onto at most a second line: ${JSON.stringify(chatModelButton)}`).toBeLessThanOrEqual(40)
+  const chatSend = await box(page, 'send-message-button')
+  expect(chatSend.x + chatSend.width, 'Send stays inside the chat panel.').toBeLessThanOrEqual((await handleBox()).x + 1)
+  await attachScreenshot(page, CASE, "Standalone chat at its minimum width with the composer's controls on their own row")
+  await attachRegionScreenshot(page, CASE, [page.getByTestId('composer-attach-button'), page.getByTestId('send-message-button')],
+    'Chat composer at its minimum width, close up')
   await drag(await center(), chatNarrowed - 320)
   await expect.poll(async () => Math.abs(await chatWidth() - chatNarrowed), { timeout: 5_000, message: 'Dragging right widens the chat again.' }).toBeLessThanOrEqual(6)
   // The chat widens only until it, the 217-point main sidebar and the board's 980-point minimum fill
@@ -190,6 +203,8 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect.poll(async () => Math.abs(await chatWidth() - chatNarrowed), { timeout: 5_000, message: 'Reopening after a relaunch keeps the dragged width.' }).toBeLessThanOrEqual(6)
   await expect.poll(chatContentFillsPanel, { timeout: 5_000, message: "The reopened chat's transcript fills its remembered width." }).toBe(true)
   await attachScreenshot(page, CASE, 'Standalone chat reopened at its dragged width with the transcript reflowed')
+  await drag(await center(), screenWidth)
+  await expect.poll(async () => Math.abs(await chatWidth() - expectedMaximum), { timeout: 5_000, message: 'Dragging far right again stops at the cap.' }).toBeLessThanOrEqual(6)
   // The rest of the case asserts positions at the default width, so the chat is dragged back to it.
   await drag(await center(), 460 - await chatWidth())
   await expect.poll(async () => Math.abs(await chatWidth() - 460), { timeout: 5_000, message: 'Dragging back returns the chat to its default width.' }).toBeLessThanOrEqual(1)
@@ -203,7 +218,14 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await openTask(page, 'Covers standalone chat')
   await expect(chatSidebar(page), 'Entering a task must cover the standalone chat, not show both at once.').not.toBeVisible()
   await attachScreenshot(page, CASE, 'Task view covers standalone chat sidebar')
-  // Not ported: the task composer's provider, model and send sharing its actions' row (Electron 09).
+  // A task's wide composer keeps the provider, model and send on the actions' row.
+  const taskView = page.getByTestId('task-conversation')
+  await expect(taskView.getByTestId('composer-attach-button'), 'The task view shows its composer.').toBeVisible({ timeout: 10_000 })
+  const taskAttach = await box(taskView, 'composer-attach-button')
+  for (const control of ['model-picker-menu', 'send-message-button']) {
+    const frame = await box(taskView, control)
+    expect(Math.abs(frame.y + frame.height / 2 - (taskAttach.y + taskAttach.height / 2)), `Where it fits, ${control} shares the composer's one toolbar row.`).toBeLessThanOrEqual(2)
+  }
   await returnToBoard(page)
   await expect(chatSidebar(page), 'Leaving the task should reveal the standalone chat sidebar again.').toBeVisible({ timeout: 10_000 })
 
@@ -213,8 +235,8 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   expect(opened.repositoryWorktrees?.length).toBe(0)
 
   // The chat is its own model, not a task, so task commands cannot reach it by ID.
-  expect(playhouse.cliFailure('task', 'get', chat).code).toBe('not_found')
-  expect(playhouse.cliFailure('task', 'move', chat, 'Done').code).toBe('not_found')
+  expect(playhouse.cliFailure('task', 'get', chat)).toMatchObject({ status: 3, code: 'not_found' })
+  expect(playhouse.cliFailure('task', 'move', chat, 'Done')).toMatchObject({ status: 3, code: 'not_found' })
 
   const kyoto = playhouse.cli('chat', 'page', 'new', '--title', 'Trip to Kyoto').page
   const continued = playhouse.cli('chat', 'page', 'close-turn', chat, '--continues', 'true').page
@@ -310,7 +332,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   expect(pageMessages(playhouse, kyoto.id), 'Messages from the recipes turn must not leak onto an unrelated page.').toEqual([])
   expect(chatStatus(playhouse)?.missedPreviousPageSignal, 'A turn that called close-turn must not be flagged as missed.').toBe(false)
 
-  expect(playhouse.cliFailure('task', 'repository', 'add', chat, '--repo', playhouse.repository('primary')).code).toBe('invalid_argument')
+  expect(playhouse.cliFailure('task', 'repository', 'add', chat, '--repo', playhouse.repository('primary'))).toMatchObject({ status: 2, code: 'invalid_argument' })
   playhouse.cli('settings', 'clear-parent')
   expect(playhouse.cli('settings', 'get').defaultParentFolder ?? undefined).toBeUndefined()
 
@@ -319,9 +341,17 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   const classifierHold = executable + '.hold-classifier', classifierActive = executable + '.classifier-active'
   const classifierRelease = executable + '.classifier-release'
   writeFileSync(classifierHold, '')
-  // Electron 09 composer: sent through the CLI. The native case also checks the composer's Send
-  // is enabled without a configured repository root; the composer's Send is Electron 09's.
-  const saturn = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', "Tell me about Saturn's rings")
+  /** Types a message in the chat's composer and presses its Send, which must be enabled. */
+  const composerSend = async (text: string, enabledMessage = 'The chat composer can send the typed message.') => {
+    const composer = chatSidebar(page).getByTestId('message-composer')
+    await expect(composer).toBeVisible({ timeout: 10_000 })
+    await composer.fill(text)
+    const send = chatSidebar(page).getByTestId('send-message-button')
+    await expect(send, enabledMessage).toBeEnabled({ timeout: 10_000 })
+    await send.click()
+  }
+  // Exercise the actual sidebar composer without a default repository root.
+  await composerSend("Tell me about Saturn's rings", 'Standalone chat should send without a configured repository root.')
   await expect.poll(() => existsSync(classifierActive), {
     timeout: 15_000, message: 'The fallback classifier should run after the primary answer and be held independently.'
   }).toBe(true)
@@ -333,18 +363,16 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   expect(codexNudges[0]).toContain(`chat page close-turn ${chat}`)
   expect(codexNudges[0]).not.toContain('task outcome')
   await expectAutomaticMessageBubble(page, playhouse, chat, 'This is the only reminder for that reply.')
-  // Not ported: the composer's error banner (codex-chat-error) staying absent, Electron 09's.
+  await expect(page.getByTestId('codex-chat-error'), 'The Codex chat nudge turn completes without an error.').toHaveCount(0)
   await expect(page.getByTestId('chat-active-page-title'), 'Page titles should appear in transcript separators, not the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice'), 'Page evaluation should stay visually quiet while pending.').toHaveCount(0)
   await expect(chatSidebar(page).getByRole('progressbar'), 'Page evaluation should not show a loader in the chat sidebar.').toHaveCount(0)
   await expect(transcriptMessage(page, 'Answers received: Blue / fixture-secret.'), 'The primary answer should render before the background classifier is released.')
     .toBeAttached({ timeout: 10_000 })
   await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'The background classifier must not keep the chat turn running.' }).toBe(true)
-  await saturn.finish(30_000)
   expect(await scanChat(page, () => separatorShows(page, 'Dinner recipes')),
     'The current title should remain in its transcript separator until classification completes.').toBe(true)
-  // Electron 09 composer: sent through the CLI.
-  const more = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', 'One more thought about Saturn')
+  await composerSend('One more thought about Saturn')
   await page.waitForTimeout(3_000)
   expect(fixtureTurnCount(executable, 'One more thought about Saturn'), 'A new send should queue behind the held fallback decision.').toBe(0)
   writeFileSync(classifierRelease, 'Release classifier.\n')
@@ -362,7 +390,6 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
       throw new Error(`${error.message}\nstatus: missed=${status?.missedPreviousPageSignal} title=${status?.activePage?.title}; separators: ${JSON.stringify(shown)}; ` +
         `page texts: ${JSON.stringify(status?.activePage ? pageMessages(playhouse, status.activePage.id).map(message => message.text) : [])}`)
     })
-  await more.finish(30_000)
   await expect(page.getByTestId('chat-active-page-title'), 'The page title should remain in the transcript, not the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice'), 'The warning should disappear after the fallback persists its result.').toHaveCount(0)
   const fallbackPage = chatStatus(playhouse)!.activePage
@@ -394,9 +421,10 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   // Hold only Neptune's classifier: a generic hold is taken by whichever classifier runs
   // next, which can be the previous turn's still-running decision.
   writeFileSync(executable + '.hold-neptune-classifier', '')
-  // Electron 09 composer: sent through the CLI.
-  const neptune = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', 'Tell me about Neptune')
+  await composerSend('Tell me about Neptune')
   await expect.poll(() => existsSync(classifierActive), { timeout: 15_000 }).toBe(true)
+  // The window's send has returned once its answer is in, before it reopens.
+  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 15_000 }).toBe(true)
   const explicitPage = playhouse.cli('chat', 'page', 'new', '--title', 'Explicit topic').page
   ;({ app, page } = await refreshChatSidebar(playhouse, app))
   // A page's title separator is drawn before its first message, so the new page shows
@@ -405,7 +433,6 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   writeFileSync(classifierRelease, 'Release classifier.\n')
   await expect.poll(() => chatStatus(playhouse)?.activePage?.id, { timeout: 30_000, message: 'The late classifier must not replace the explicit page.' })
     .toBe(explicitPage.id)
-  await neptune.finish(30_000)
   expect(pageMessages(playhouse, explicitPage.id)).toEqual([])
   const oldPageMessages = pageMessages(playhouse, priorPageID)
   expect(oldPageMessages.some(message => message.text === 'Tell me about Neptune')).toBe(true)
@@ -413,10 +440,12 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
 
   const classifierFailure = executable + '.fail-classifier'
   writeFileSync(classifierFailure, '')
-  // Not ported: resting the pointer on the composer until the page labels fold (the native
-  // pointer's path to the composer crosses their handle); the CLI send needs no pointer.
-  // Electron 09 composer: sent through the CLI.
-  const mars = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', 'Tell me about Mars')
+  // The pointer's path to the composer can cross the page labels' handle, sliding the labels out
+  // and reflowing the composer under the click; rest on the composer until the labels fold back.
+  await chatSidebar(page).getByTestId('message-composer').hover()
+  await expect.poll(async () => (await page.getByTestId('chat-page-anchors-handle').getAttribute('data-accessibility-value').catch(() => null)) !== 'open',
+    { timeout: 5_000, message: 'The page labels fold once the pointer rests on the composer.' }).toBe(true)
+  await composerSend('Tell me about Mars')
   await expect.poll(() => chatStatus(playhouse)?.missedPreviousPageSignal, {
     timeout: 30_000, message: 'Malformed helper results should keep the pending decision visible and durable.'
   }).toBe(true)
@@ -427,12 +456,10 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect(page.getByTestId('chat-missed-page-signal-notice'), 'Unresolved classification should remain visually quiet.').toHaveCount(0)
   await expect(chatSidebar(page).getByRole('progressbar'), 'Unresolved classification should not show a loader.').toHaveCount(0)
   await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'The Mars turn should finish before the next send.' }).toBe(true)
-  await mars.finish(30_000)
-  // Electron 09 composer: sent through the CLI. Not ported: the composer's error banner
-  // (codex-chat-error), Electron 09's; the CLI send reports the same refusal.
-  const blocked = cliResponse(playhouse, {}, 'conversation', 'send', chat, '--message', 'Do not overtake Mars')
-  expect(blocked.status, 'A later send should be refused while the prior page decision is still pending.').not.toBe(0)
-  expect(String(blocked.response.error?.message ?? '')).toContain('still pending')
+  await composerSend('Do not overtake Mars')
+  await expect(page.getByTestId('codex-chat-error'), 'A later send should explain that the prior page decision is still pending.')
+    .toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('codex-chat-error')).toContainText('still pending')
   expect(fixtureTurns(executable).some(turn => turn.userMessage === 'Do not overtake Mars'), 'The blocked follow-up must not reach the provider.').toBe(false)
   rmSync(classifierFailure, { force: true })
   playhouse.cli('chat', 'status')
@@ -443,14 +470,12 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect.poll(() => separatorShows(page, 'Mars'), { timeout: 10_000 }).toBe(true)
   await expect(page.getByTestId('chat-active-page-title'), 'The resolved title should remain in the transcript, not the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
-  // Electron 09 composer: sent through the CLI.
-  const another = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', 'Another thought about Mars')
+  await composerSend('Another thought about Mars')
   await expect.poll(() => {
     const status = chatStatus(playhouse)
     if (status?.missedPreviousPageSignal !== false || status.activePage?.title !== 'Mars') return false
     return pageMessages(playhouse, status.activePage.id).some(message => message.text === 'Another thought about Mars')
   }, { timeout: 30_000, message: 'A new send should work once the pending page decision has recovered.' }).toBe(true)
-  await another.finish(30_000)
 
   // Page sessions rotate, so earlier pages must stay visible rather than disappearing.
   await revealWholeTranscript(page)
@@ -459,7 +484,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
     'An earlier page keeps its messages in the chat transcript.').toBe(true)
   const boardTask: string = playhouse.cli('task', 'create', '--title', 'Context page rejection', '--prompt', fixtureTaskPrompt).id
   const activePageID: string = chatStatus(playhouse)?.activePage?.id
-  expect(playhouse.cliFailure('conversation', 'send', boardTask, '--message', 'Hello', '--context-page', activePageID).code).toBe('invalid_argument')
+  expect(playhouse.cliFailure('conversation', 'send', boardTask, '--message', 'Hello', '--context-page', activePageID)).toMatchObject({ status: 2, code: 'invalid_argument' })
 
   // The chat has no back button; the sidebar's Chat entry hides it.
   const entry = page.getByTestId('chat-sidebar-button')

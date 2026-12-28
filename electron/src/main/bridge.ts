@@ -419,7 +419,13 @@ export function turnRequest(request: TurnRequest): [string, Record<string, unkno
       return ['conversation.send', {
         taskID, message: messageText(value.message), images: imageList(value.images), mode: value.mode, reportTurnStarting: true,
         ...(value.model === undefined ? {} : { model: modelID(value.model) }),
-        ...(submission ? { composerSubmission: submission } : {}), ...page
+        ...(submission ? { composerSubmission: submission } : {}), ...page,
+        // The standalone chat's Recalling chips and New page (ConversationManager.send's page bookkeeping).
+        ...(value.contextPages === undefined ? {} : (() => {
+          if (!Array.isArray(value.contextPages) || value.contextPages.length > 50) throw Error('Invalid pages')
+          return { contextPages: value.contextPages.map((id: unknown) => itemID(id, 'page')) }
+        })()),
+        ...(value.newPage === true ? { newPage: true } : {})
       }]
     }
     case 'answer-user-input': {
@@ -852,6 +858,8 @@ const operationTimeout = 120_000
 
 export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
   let startup: Promise<unknown> | undefined
+  /** The standalone chat, once a window opened it: task() reads its record with chat.open. */
+  let chatID: string | undefined
   /**
    * The launcher's first `status`, which replaces a daemon an older binary left running before
    * anything reaches it (BridgeDaemonLauncher greets each socket once); unlike `startup`, a
@@ -870,10 +878,14 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     while (!stopped() && Date.now() < deadline) {
       await delay(300)
       try { await startup } catch { continue }
+      let refused = false
       const watch = stream('conversation.events.subscribe', { taskID, awaitHeldTurn: true }, (type, payload) => {
         if (type !== 'watching' && type !== 'awaiting_turn') event(conversationEvent(type, payload))
-      })
+      }, error => { refused = error.code === 'invalid_argument' })
       const result = await watch.done as { watched?: unknown } | null
+      // The daemon won't watch this conversation (the standalone chat, which is followed through its
+      // history), so there is nothing to wait for. Any other error may pass while it restarts.
+      if (refused) return false
       // No answer means the daemon is still restarting.
       if (result !== null) return result?.watched === true
     }
@@ -1125,7 +1137,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         return task(await request('task.move', undefined, {
           taskID, status,
           allowUnmergedPullRequests: options.allowUnmergedPullRequests === true,
-          allowDiscardingUncommittedChanges: options.allowDiscardingUncommittedChanges === true
+          allowDiscardingUncommittedChanges: options.allowDiscardingUncommittedChanges === true,
+          skipMergeVerification: options.skipMergeVerification === true
         }, operationTimeout))
       })
     },
@@ -1211,6 +1224,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       requireID(taskID)
       await startup
       try {
+        // task.get reads board tasks only; the standalone chat's record comes from chat.open.
+        if (taskID.toLowerCase() === chatID?.toLowerCase()) {
+          const chat = task(await request('chat.open'))
+          return chat.id.toLowerCase() === taskID.toLowerCase() ? chat : null
+        }
         return task(await request('task.get', undefined, { taskID }))
       } catch (error) {
         if (error instanceof BridgeError && error.code === 'not_found') return null
@@ -1499,6 +1517,23 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       return { calls: result.calls.map(conversationActivity), nextOffset: number(result.nextOffset) }
     },
     /**
+     * A subagent's own conversation, read only (conversation subagent-history): Codex's child
+     * thread, OpenCode's child session or Claude Code's sidechain file, as the agent's window reads it.
+     */
+    async subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage> {
+      requireID(taskID)
+      const record = (activity ?? {}) as Record<string, unknown>
+      const field = (key: string) => typeof record[key] === 'string' && (record[key] as string).length <= 1_000_000 ? record[key] as string : undefined
+      if (!field('id') || !field('title') || field('detail') === undefined || !field('status') || !field('childThreadID')) throw Error('Invalid subagent')
+      const sent: Record<string, unknown> = {}
+      for (const key of ['id', 'title', 'detail', 'status', 'childThreadID', 'agentPath', 'model', 'reasoningEffort', 'toolKind', 'server', 'tool', 'turnID']) {
+        if (field(key) !== undefined) sent[key] = field(key)
+      }
+      if (number(record.durationMs) !== undefined) sent.durationMs = Math.round(number(record.durationMs)!)
+      await startup
+      return conversationPage(await request('conversation.subagent_history', undefined, { taskID, activity: sent }, 60_000))
+    },
+    /**
      * Follows the task's running turn, as a window that didn't send it does (conversation watch):
      * a turn a previous daemon held at a restart is waited for, and an idle task's next turn is
      * joined as it begins, so a turn a CLI send or a schedule starts streams from its first update.
@@ -1593,7 +1628,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     async standaloneChat(): Promise<string | null> {
       await startup
       try {
-        return task(await request('chat.open')).id
+        chatID = task(await request('chat.open')).id
+        return chatID
       } catch {
         return null
       }
@@ -1668,6 +1704,7 @@ export function conversationRuntime(value: unknown, connection = 1): Conversatio
       observedThreadIDs: ids(goal.observedThreadIDs),
       turnRevision: revision(goal.turnRevision),
       turnCompletedRevision: revision(goal.turnCompletedRevision),
+      turnCompletedTurnID: typeof goal.turnCompletedTurnID === 'string' && goal.turnCompletedTurnID.length <= 256 ? goal.turnCompletedTurnID : undefined,
       stateRevision: revision(goal.stateRevision),
       stateThreadID: typeof goal.stateThreadID === 'string' && goal.stateThreadID.length <= 256 ? goal.stateThreadID : undefined
     },

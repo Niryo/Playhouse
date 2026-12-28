@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
-import { expect, type Playhouse, type RunningCLI } from './playhouse'
+import { expect, type Playhouse } from './playhouse'
 import { noTurnIsRunning } from './transcript-history'
 import { agentManifest, jsonLines, relaunch } from './transcript-resume'
 
@@ -13,9 +13,7 @@ import { agentManifest, jsonLines, relaunch } from './transcript-resume'
  * fixture's chat turns (launchRestartFixtureChat, startRestartChatTurn, closeHeldChatTurn,
  * sendFiledRestartChatTurn, unfileChatPageForLegacyState).
  *
- * The chat's composer is Electron 09's, so chat messages go through `conversation send <chat-id>`,
- * which reaches the same daemon send path the composer uses; the open chat follows the turn
- * through the daemon's conversation watch.
+ * As natively, chat messages are typed into the chat's composer and sent with its Send button.
  */
 
 export const chatSidebar = (page: Page) => page.getByTestId('chat-sidebar')
@@ -118,20 +116,48 @@ export function appendedSystemPrompt(turn: Record<string, any>): string {
   return args[index + 1] ?? ''
 }
 
+/** The chat composer's Stop button, which shows while the window has a turn running. */
+const chatStop = (page: Page) => chatSidebar(page).getByTestId('pause-response-button')
+
+/** noTurnIsRunning: the daemon runs no turn and the chat's composer shows no Stop button. */
+export const chatIsIdle = async (page: Page, playhouse: Playhouse) => noTurnIsRunning(playhouse) && await chatStop(page).count() === 0
+
 /**
- * Sends a chat message through the CLI (the composer is Electron 09's) and waits for the fixture
- * to have received it and for no turn to run.
+ * sendFromComposer for the chat: once its history has loaded and no turn runs in the window (typed
+ * text would steer that turn), types `text` into the chat's composer and presses Send. It doesn't
+ * wait for the turn.
  */
-export async function sendChat(playhouse: Playhouse, executable: string, chat: string, text: string, ...extra: string[]) {
-  const before = answerTurns(executable).filter(turn => promptOf(turn).includes(text)).length
-  const send = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', text, ...extra)
-  await expect.poll(() => answerTurns(executable).filter(turn => promptOf(turn).includes(text)).length > before && noTurnIsRunning(playhouse), {
-    timeout: 45_000, message: `The chat turn ${text} should finish.`
-  }).toBe(true)
-  const { status, response } = await send.finish(60_000)
-  expect(status, `The chat send ${text} succeeds: ${JSON.stringify(response)}`).toBe(0)
-  return response
+export async function typeAndSendInChat(page: Page, text: string) {
+  const composer = chatSidebar(page).getByTestId('message-composer')
+  await expect(composer, 'The chat shows its composer.').toBeVisible({ timeout: 15_000 })
+  await expect(chatScroll(page), 'The chat has loaded its history.')
+    .not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
+  await expect(chatStop(page), `The chat is ready for ${text}: its last turn has ended in the window.`).toHaveCount(0, { timeout: 10_000 })
+  await expect(composer, 'No earlier message came back to the composer.').toHaveValue('')
+  await composer.click()
+  await composer.pressSequentially(text)
+  await expect(composer, 'The composer holds the typed message.').toHaveValue(text)
+  const send = chatSidebar(page).getByTestId('send-message-button')
+  await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 5_000 })
+  await send.click()
 }
+
+/**
+ * sendFromSidebar: sends `text` from the chat's composer and waits until the provider fixture
+ * received the turn (`received` counts the fixture's turns holding it; without it, the chat's
+ * history holding it) and no turn runs.
+ */
+export async function sendChatFromComposer(page: Page, playhouse: Playhouse, text: string, received?: () => number) {
+  const before = received?.() ?? 0
+  await typeAndSendInChat(page, text)
+  const id = chatID(playhouse)
+  const arrived = () => received ? received() > before
+    : (playhouse.cli('conversation', 'history', id).messages ?? []).some((message: any) => message.role === 'user' && String(message.text ?? '').includes(text))
+  await expect.poll(async () => arrived() && await chatIsIdle(page, playhouse), { timeout: 45_000, message: `The chat turn ${text} should finish.` }).toBe(true)
+}
+
+/** The turns the fixture received whose prompt holds `text`. */
+export const turnsHolding = (executable: string, text: string) => answerTurns(executable).filter(turn => promptOf(turn).includes(text)).length
 
 /** The separators titling a page in the chat's transcript. */
 export const separators = (page: Page, title: string) =>
@@ -251,15 +277,13 @@ export async function launchRestartFixtureChat(playhouse: Playhouse, provider: '
 }
 
 /**
- * startRestartChatTurn: sends a chat message (through the CLI, left running) and waits for the
- * restart fixture to hold its turn.
+ * startRestartChatTurn: sends a chat message from the composer and waits for the restart fixture
+ * to hold its turn. The window's send stays in flight.
  */
-export async function startRestartChatTurn(playhouse: Playhouse, executable: string, chat: string, text: string): Promise<RunningCLI> {
+export async function startRestartChatTurn(page: Page, executable: string, text: string) {
   rmSync(executable + '.reattach-ready', { force: true })
-  // Electron 09 composer: sent through the CLI.
-  const send = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', text)
+  await typeAndSendInChat(page, text)
   await expect.poll(() => existsSync(executable + '.reattach-ready'), { timeout: 20_000, message: `The chat turn ${text} runs.` }).toBe(true)
-  return send
 }
 
 /**
@@ -279,8 +303,8 @@ export async function closeHeldChatTurn(executable: string, newTitle?: string) {
  * sendFiledRestartChatTurn: one ordinary chat turn that runs close-turn (opening a new page titled
  * `newTitle` when set) and is filed by the daemon that sent it. Returns the text the provider received.
  */
-export async function sendFiledRestartChatTurn(playhouse: Playhouse, executable: string, chat: string, text: string, newTitle?: string): Promise<string> {
-  const send = await startRestartChatTurn(playhouse, executable, chat, text)
+export async function sendFiledRestartChatTurn(page: Page, playhouse: Playhouse, executable: string, text: string, newTitle?: string): Promise<string> {
+  await startRestartChatTurn(page, executable, text)
   const ready = readFileSync(executable + '.reattach-ready', 'utf8')
   // Claude's ready file holds the prompt itself, Codex's a JSON record with it.
   let received = ready
@@ -292,7 +316,7 @@ export async function sendFiledRestartChatTurn(playhouse: Playhouse, executable:
       return (playhouse.cli('conversation', 'runtime').activeThreadIDs ?? []).length === 0 && agentManifest(playhouse, 'claude') === undefined
     } catch { return false }
   }, { timeout: 30_000, message: 'The chat turn finishes.' }).toBe(true)
-  await send.finish(30_000)
+  await expect(chatStop(page), "The window's send ends with its turn.").toHaveCount(0, { timeout: 10_000 })
   return received
 }
 

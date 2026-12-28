@@ -10,7 +10,7 @@
   import type { Snippet } from 'svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import ImageViewer from '../../conversation/ImageViewer.svelte'
-  import type { Task } from '../../../api'
+  import type { Annotation, Task } from '../../../api'
   import AtomNode from '../../atoms/AtomNode.svelte'
   import DispatchScope from '../../atoms/DispatchScope.svelte'
   import { goalElapsedSeconds } from '../../conversation/goalAchievements'
@@ -21,6 +21,7 @@
   import ComposerSchedule from '../ComposerSchedule.svelte'
   import PHIcon from '../../design/PHIcon.svelte'
   import { getComments } from '../../conversation/commentState.svelte'
+  import { commentPrompt } from '../../conversation/comments'
   import Alert from '../Alert.svelte'
   import ChatEditor from './ChatEditor.svelte'
   import { composerTree, type ComposerItem, type ComposerModel } from './model'
@@ -29,9 +30,10 @@
   import { ComposerState, effortTitles, providerNames } from './state.svelte'
   import { takeFixPrompt } from '../skills/fixPrompts'
   import { confirmPlugin } from '../../plugins/alerts.svelte'
+  import { needsSuggestionsFolder, requestSuggestionsFolder } from '../suggestionsFolder.svelte'
   import { skillsFocus, type SkillsFocus } from '../../plugins/host'
 
-  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions }: {
+  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions, commentPages, folderPrompt = false, pluginEditor = false }: {
     task: Task; isNew: boolean; transcript: TranscriptStore | undefined; active?: boolean; scheduleHint?: 'recurring'
     /** The provider and model the empty conversation names ("Codex · Luna"). */
     assistantLabel?: (label: string) => void
@@ -39,12 +41,32 @@
     showRepositoryPicker: () => void; openSkills: (focus: SkillsFocus) => void
     /** The composer placement's plugin entry buttons (ComposerView's pluginActions), beside the attach button. */
     pluginActions?: Snippet
+    /** The earlier standalone chat pages a send's comments quote (standaloneChatPageIDs), which travel with it. */
+    commentPages?: (comments: Annotation[]) => string[]
+    /** A board task's send asks for the Suggestions from folder while it has none to run in (isRepositoryRootConfigured). */
+    folderPrompt?: boolean
+    /** A plugin editor's composer isn't offered OpenCode, which doesn't get Playhouse's plugin skill (isProviderOffered). */
+    pluginEditor?: boolean
   } = $props()
+  /** isProviderOffered: ConversationManager.canRun, every provider but OpenCode for a plugin editor. */
+  const offered = (id: string) => !pluginEditor || id !== 'opencode'
 
   // svelte-ignore state_referenced_locally
   const c = new ComposerState(task.id, transcript, transcript?.task ?? task, isNew)
   // The unsent review comments shown in the box (the task view owns them; the chat has none).
   const comments = getComments()
+  // A send takes the unsent comments into its message (annotationPrompt): they leave the chip at
+  // once and come back only when the send never reached the conversation.
+  c.sendContext = {
+    hasComments: () => (comments?.unsent.length ?? 0) > 0,
+    take(text) {
+      const taken = comments?.take() ?? []
+      return {
+        message: commentPrompt(text, taken), contextPages: taken.length ? commentPages?.(taken) : undefined,
+        settle: outcome => { if (taken.length) comments?.delivered(taken, outcome !== 'failed') }
+      }
+    }
+  }
   c.hostCalls = call => {
     if (call.name === 'openSkills') openSkills(skillsFocus(call.arguments as Record<string, unknown> | undefined))
     else if (call.name === 'openURL') {
@@ -65,10 +87,18 @@
     return true
   }
   c.confirm = confirmPlugin
+  c.needsFolder = () => folderPrompt ? needsSuggestionsFolder(task.workspaceRoots) : Promise.resolve(false)
+  c.requestFolder = requestSuggestionsFolder
   /** When a press on a disabled row of the `/` or `@` menu last started. */
   let menuPressedAt = -Infinity
   let schedule: ComposerSchedule | undefined = $state()
   let armed = $state<{ label: string; summary: string; disabled: boolean } | undefined>()
+  /** confirmSchedule: a schedule that would run in the Suggestions from folder asks for it first, keeping the draft. */
+  async function sendSchedule() {
+    if (!armed || armed.disabled) return
+    if (await c.needsFolder?.()) { c.requestFolder?.(); return }
+    await schedule?.send()
+  }
   let fullImage = $state<string | undefined>()
   let goalExpanded = $state(false)
   // The goal's reported time counts from when this window last saw its status (goalStatusUpdatedAt),
@@ -140,7 +170,7 @@
       })
     })
   })
-  // A draft saved elsewhere: from the opening read's reconciled task, or the board's refreshed record.
+  // A draft or a provider saved elsewhere: from the opening read's reconciled task, or the board's refreshed record.
   // svelte-ignore state_referenced_locally
   let seenTask = transcript?.task
   $effect(() => {
@@ -150,7 +180,7 @@
     untrack(() => {
       if (!c.draft && reconciled.hasUnsentDraft && !opened) c.restoreDraft(reconciled)
       else c.adopt(reconciled)
-      if (reconciled.provider && !c.switchingProvider) c.provider = reconciled.provider
+      c.followProvider(reconciled.provider)
     })
   })
   // svelte-ignore state_referenced_locally
@@ -159,7 +189,10 @@
     const record = task
     if (record === seenBoard) return
     seenBoard = record
-    untrack(() => c.adopt(record))
+    untrack(() => {
+      c.adopt(record)
+      c.followProvider(record?.provider)
+    })
   })
 
   // Another caller's change (a CLI send, queue or steer, a suggestion dismissed) raises the
@@ -183,7 +216,7 @@
     const active = c.activeTurn
     untrack(() => {
       if (wasActive && !active) {
-        void c.refreshQueue(); void c.loadSuggestion(); if (c.goal) void c.loadGoal()
+        void c.refreshQueue(); void c.loadSuggestion(); if (c.goal || (c.provider === 'claude' && c.supportsGoals)) void c.loadGoal()
         suggestUntil = Date.now() + 60_000
       }
       wasActive = active
@@ -254,19 +287,19 @@
     } else if (turnShown) {
       primary = { kind: 'stop', disabled: false, help: `Pause ${name} response`, label: 'Stop response', value: '', testID: 'pause-response-button' }
     } else {
-      const disabled = readOnly || (!c.hasContent && !c.enteringGoal) || c.responding || c.historyLoading || !!c.userInputRequest || c.preparing
+      const disabled = readOnly || (!c.hasContent && !c.hasComments && !c.enteringGoal) || c.responding || c.historyLoading || !!c.userInputRequest || c.preparing
       primary = { kind: 'send', disabled, help: 'Send message', label: 'Send message', value: '', testID: 'send-message-button' }
     }
     const canSwitch = c.canSwitchProvider(readOnly) && !done
     // Before the daemon answers every provider is listed, as is the task's own if it was uninstalled.
-    const installed = c.installs.length ? c.installs.filter(install => install.isInstalled || install.provider === c.provider).map(install => install.provider)
-      : Object.keys(providerNames)
+    const installed = c.installs.length ? c.installs.filter(install => (install.isInstalled && offered(install.provider)) || install.provider === c.provider).map(install => install.provider)
+      : Object.keys(providerNames).filter(offered)
     const providerItems: ComposerItem[] = installed.map(id => ({
       id, title: providerNames[id], checked: id === c.provider, help: `Run this task's next turns with ${providerNames[id]}`, testID: `conversation-provider-${id}`
     }))
     // The missing providers, each an install entry ("Add Claude" once one is installed).
     const awaitingInstall = c.awaitingInstall
-    const installItems: ComposerItem[] = c.missingProviders.map(id => ({
+    const installItems: ComposerItem[] = c.missingProviders.filter(offered).map(id => ({
       id: `install:${id}`, title: awaitingInstall ? providerNames[id] : `Add ${providerNames[id]}`, checked: false, icon: 'arrow.down.circle',
       help: `Install ${c.installs.find(install => install.provider === id)?.productName ?? providerNames[id]} with its official installer`,
       testID: `conversation-provider-install-${id}`
@@ -335,7 +368,7 @@
       queue: () => void c.queueDraft(),
       primary: kind => {
         if (kind === 'stop') void c.stop(undefined, c.interaction('pause-response-button', 'stop', 'mouse'))
-        else c.pressSend(readOnly, armed ? () => void schedule?.send() : undefined)
+        else c.pressSend(readOnly, armed ? () => void sendSchedule() : undefined)
       }
     }, b).tree
 
@@ -362,7 +395,7 @@
       }))
     }
     const suggestion = c.visibleSuggestion
-    if (suggestion && !readOnly && !request) above.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion()))
+    if (suggestion && !readOnly && !request) above.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion(), () => c.editSuggestion()))
     const header = c.goal && c.goal.status !== 'complete' && !readOnly && c.supportsGoals
       ? goalRow(b, c.goal, c.activeTurn ? 'Working' : 'Waiting', goalElapsed, goalExpanded, {
         pause: () => void c.goalAction('pause'), resume: () => void c.goalAction('resume'), clear: () => void c.goalAction('clear'),
@@ -427,7 +460,7 @@
 {#snippet editor()}
   <ChatEditor text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
     help={editorHelp} change={text => c.typed(text, readOnly)}
-    submit={() => c.submit(readOnly, armed ? () => void schedule?.send() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
+    submit={() => c.submit(readOnly, armed ? () => void sendSchedule() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
     steer={() => void c.steer()} caret={offset => c.caretMoved(offset)} selected={(location, length) => { c.selection = { location, length } }}
     focusChanged={focused => {
       // A press on the menu's disabled row (no mousedown reaches it to keep the focus here) doesn't close the menu.
@@ -473,6 +506,16 @@
 </div>
 {#if fullImage}
   <ImageViewer src={fullImage} close={() => { fullImage = undefined }} />
+{/if}
+{#if c.suggestionAwaitingReplace}
+  <!-- The alert closes before running a button's action, so Replace keeps the suggestion it was shown for. -->
+  <Alert close={() => { c.suggestionAwaitingReplace = undefined }} alert={{
+    title: 'Replace your draft?', message: 'The message box already has text. Editing the suggestion replaces it.',
+    buttons: [
+      { title: 'Replace', role: 'destructive', testID: 'replace-draft-with-suggestion-button', help: 'Replace your draft with the suggested prompt', action: (awaiting => () => c.putSuggestionInComposer(awaiting))(c.suggestionAwaitingReplace) },
+      { title: 'Keep Draft', role: 'cancel', testID: 'keep-draft-for-suggestion-button', help: 'Leave your draft as it is' }
+    ]
+  }} />
 {/if}
 {#if c.stopConfirmation}
   <!-- The alert closes before running a button's action, so Stop All confirms the ID the state kept. -->

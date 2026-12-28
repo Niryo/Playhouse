@@ -1,15 +1,12 @@
 import type { Locator, Page } from '@playwright/test'
-import type { Annotation } from '../../src/api'
-import { commentPrompt } from '../../src/renderer/conversation/comments'
 import { decodePNG, pixel, type Bitmap } from './pixels'
-import { expect, type Playhouse, type RunningCLI } from './playhouse'
+import { expect } from './playhouse'
 import { revealInConversation } from './transcript-history'
 
 /**
  * The native comment and side chat helpers (PlayhouseUITestSupport01/03/04: addCommentFromSelection,
  * waitForSelectionActionsPill, clickHighlightedText, sendSideChatMessage, orangePixelCount,
- * purplePixelCount) for the Electron transcript, plus the composer's comment serialization, which
- * the CLI sends until the Electron composer can (Electron 09).
+ * purplePixelCount) for the Electron transcript.
  */
 
 /** The element a message's comment sources are measured in: the reply itself or the user bubble inside its row. */
@@ -311,27 +308,4 @@ export async function expectGrayBorderedUserBubble(bubble: Locator) {
     if (stroked(y, edge) && stroked(y, edge.map(x => image.width - 1 - x))) { bordered = true; break }
   }
   expect(bordered, 'The user bubble should have a thin light border on both sides of its gray fill.').toBe(true)
-}
-
-/** The unsent comments saved with a task's draft (task comments <id> list). */
-export function savedComments(playhouse: Playhouse, taskID: string): Annotation[] {
-  return playhouse.cli<{ comments: Annotation[] }>('task', 'comments', taskID, 'list').comments ?? []
-}
-
-/**
- * The composer's send of its unsent comments, through the CLI until the Electron composer sends
- * (Electron 09): the saved comments, in the order they were added, serialized with the freeform
- * text as the composer does, taken off the draft (`task comments --json []`, as the composer's
- * send takes them from the chip) and sent. Returns the message and, with `background`, the
- * running send.
- */
-export function sendPendingComments(playhouse: Playhouse, taskID: string, freeform = '', options: { background?: boolean } = {}):
-  { message: string; comments: Annotation[]; running?: RunningCLI } {
-  const comments = savedComments(playhouse, taskID)
-  expect(comments.length, 'There should be unsent comments to send.').toBeGreaterThan(0)
-  const message = commentPrompt(freeform, comments)
-  playhouse.cli('task', 'comments', taskID, '--json', '[]')
-  if (options.background) return { message, comments, running: playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', message) }
-  playhouse.cli('conversation', 'send', taskID, '--message', message)
-  return { message, comments }
 }

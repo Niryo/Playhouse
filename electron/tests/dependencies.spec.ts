@@ -167,6 +167,7 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   await expect(firstChoice).toBeVisible({ timeout: 5_000 })
   await el('task-dependencies-search').click()
   await page.keyboard.type('First')
+  await expect(el('task-dependencies-search').locator('input'), 'The field keeps the keyboard while its choices change.').toHaveValue('First')
   await expect(secondChoice).toHaveCount(0, { timeout: 5_000 })
   await firstChoice.click()
   await save.click()

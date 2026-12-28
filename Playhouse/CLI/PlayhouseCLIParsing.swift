@@ -329,13 +329,14 @@ extension PlayhouseCLI {
                 }
             case "move":
                 let flags = Array(tail.dropFirst(2))
-                guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes"]), Set(flags).count == flags.count else {
-                    throw CLIError.usage("Use: playhouse task move <task-id> <status> [--allow-unmerged] [--discard-changes]")
+                guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes", "--skip-merge-check"]), Set(flags).count == flags.count else {
+                    throw CLIError.usage("Use: playhouse task move <task-id> <status> [--allow-unmerged] [--discard-changes] [--skip-merge-check]")
                 }
                 return BridgeRequest(command: "task.move", arguments: [
                     "taskID": .string(tail[0]), "status": .string(tail[1]),
                     "allowUnmergedPullRequests": .boolean(flags.contains("--allow-unmerged")),
-                    "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes"))
+                    "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes")),
+                    "skipMergeVerification": .boolean(flags.contains("--skip-merge-check"))
                 ])
             case "pr":
                 let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>, playhouse task pr unlink <task-id> --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>], or playhouse task pr mode <task-id> [set <manual|pr|green|merge>]"

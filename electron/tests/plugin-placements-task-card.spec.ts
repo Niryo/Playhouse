@@ -3,6 +3,7 @@ import { alertNamed, attachElementScreenshot, attachScreenshot, card as cardName
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { clickPluginMenuItem, pluginMenuItem, pluginText, refreshPlugins, writeInstalledPlugin } from './support/plugins'
 import { box, refocusApp, sleep, taskCardButtonSource, taskCardPluginSource, waitForStableFrame } from './support/pluginServices'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The taskItem placement (PlayhouseUITests+Cases31): an inline and a popover plugin on every
@@ -22,6 +23,7 @@ async function openTask(page: Page, title: string) {
   await card.scrollIntoViewIfNeeded()
   await card.click({ position: { x: 24, y: 14 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 15_000 })
+  await settleFixturePrompt(page)
 }
 
 const overlaps = (a: { y: number; height: number }, b: { y: number; height: number }) => a.y < b.y + b.height && b.y < a.y + a.height

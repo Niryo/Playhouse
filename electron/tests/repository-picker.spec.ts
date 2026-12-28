@@ -6,6 +6,7 @@ import {
   accentPixels, attachedPaths, expectLastSelectedRepositories, expectTitleColor, holdRepositoryAllocationLock, lastSelectedRepositories,
   meanDifference, newestBoardTask, openNewTaskConversation, replaceText, repositoryFixture, searchInput, type RepositoryFixture
 } from './support/repositories'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The task header's repositories (PlayhouseUITests+Cases07 and +Cases08): the Add repository
@@ -29,6 +30,7 @@ async function launch(playhouse: Playhouse, fixture: RepositoryFixture): Promise
 async function openTask(page: Page, title: string) {
   await card(page, title).click()
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 /** Opens the header's picker and types into its search (the native search(_:)). */

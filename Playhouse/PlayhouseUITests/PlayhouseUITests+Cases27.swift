@@ -428,7 +428,10 @@ extension PlayhouseUITests {
         XCTAssertEqual(skillInputs.count, 1)
         XCTAssertEqual(skillInputs.first?["type"], "skill")
         XCTAssertEqual(skillInputs.first?["name"], "repo-claude")
-        XCTAssertEqual(realPath(skillInputs.first?["path"] ?? ""), realPath(worktree.appendingPathComponent(".claude/skills/repo-claude/SKILL.md").path),
+        // Codex matches the input by the skill's real path, `/private` included, which `realPath` drops.
+        let registeredPath = realpath(worktree.appendingPathComponent(".claude/skills/repo-claude/SKILL.md").path, nil)
+        defer { free(registeredPath) }
+        XCTAssertEqual(skillInputs.first?["path"], registeredPath.map { String(cString: $0) },
                        "Codex receives a structured skill input naming the skill's SKILL.md.")
         let bridge = try XCTUnwrap(try runCLI(["skills", "bridge", "--task", taskID])["result"] as? [String: Any])
         let ownWrapper = URL(fileURLWithPath: try XCTUnwrap((bridge["codexLinks"] as? [[String: Any]])?.first?["link"] as? String)).deletingLastPathComponent()

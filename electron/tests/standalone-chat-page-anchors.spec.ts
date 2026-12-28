@@ -16,8 +16,8 @@ import { noTurnIsRunning } from './support/transcript-history'
  * hover reveal that widens the chat, the lock that persists across a relaunch, label paging by
  * scrolling, jumps to a page's own window, Latest, Jump to bottom and Recall. As the native case,
  * the chat's 45 pages are built through the CLI before the window opens; the recalling message is
- * sent through the CLI too (the chat composer's Send is Electron 09's), carrying the recalled page
- * as `--context-page`, which is what the composer sends for its Recalling chip.
+ * typed into the chat's composer and sent with its Send button, which carries the Recalling chip's
+ * page as the turn's context page.
  */
 
 const CASE = 'test_standalone_chat_page_anchors_jump_and_recall'
@@ -238,9 +238,9 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   // The labels sit left of the transcript: newest pages only, compact, long titles cut.
   await expect(column(), 'The chat shows its page labels beside the transcript.').toBeVisible({ timeout: 10_000 })
   expect(await valueOf(column()), 'Only the 10 newest pages\' labels are read at first.').toBe('10 pages, older pages above')
-  // Native counts 126 of 144 here: its newest turn's 18 earlier replies fold into the Worked for
-  // row. The Electron transcript counts every stored message, so the total is the CLI's.
-  expect(await until(async () => (await chatValue(page)).startsWith('Showing latest ') && (await chatValue(page)).endsWith(` of ${totalMessages} messages`), 10_000),
+  // The newest turn's 18 earlier replies fold into its Worked for row, leaving 126 of the 144.
+  expect(totalMessages, 'The chat stores every reply.').toBe(144)
+  expect(await until(async () => (await chatValue(page)).startsWith('Showing latest ') && (await chatValue(page)).endsWith(' of 126 messages'), 10_000),
     await chatValue(page)).toBe(true)
   expect(await until(async () => await exists(label('Harbor')) && await exists(label(longTitle)), 5_000), "The newest pages' labels are in view.").toBe(true)
   expect(await labelOf(label('Harbor')), "A label is its page's title.").toBe('Harbor')
@@ -279,6 +279,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
     })
     return `scroll ${pane.scrollTop}/${pane.scrollHeight - pane.clientHeight} (client ${pane.clientHeight}), top row "${first?.getAttribute('aria-label')?.slice(0, 40)}", rows ${rows.join(' | ')}`
   })}.`).toBe(true)
+  expect(await scrollView().evaluate(pane => pane.scrollHeight - pane.clientHeight - pane.scrollTop), 'The transcript stays at its end as the window grows.').toBeLessThanOrEqual(2)
   expect(await exists(page.getByTestId('chat-jump-to-latest'))).toBe(false)
   expect(await valueOf(column()), 'Growing the window reads no more labels.').toBe('10 pages, older pages above')
   await attachScreenshot(page, CASE, 'chat-page-anchors-newest-ten')
@@ -309,7 +310,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   await jump('Topic 03')
   expect(await valueOf(column()), "Scrolling the labels up reads the older pages' labels.").toBe('45 pages')
   let value = await chatValue(page)
-  expect(value.startsWith('Showing earlier ') && value.endsWith(` of ${totalMessages} messages`), value).toBe(true)
+  expect(value.startsWith('Showing earlier ') && value.endsWith(' of 126 messages'), value).toBe(true)
   expect(await renderedCount(page), "A jump renders the page's own window of its first messages, not the pages around it.").toBeLessThanOrEqual(6)
   expect(await chatContains(page, 'Topic 03 reply 1.'), "The page's messages are shown.").toBe(true)
   expect(await chatPageSeparatorIsVisible(page, 'Harbor'), 'The newest page is not rendered below a page jumped to.').toBe(false)
@@ -436,12 +437,14 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   // The turn is held while it starts, so the transcript shows a turn running.
   const launchPause = executable + '.launch-pause', launchReady = executable + '.launch-ready', launchRelease = executable + '.launch-release'
   writeFileSync(launchPause, '')
-  // Electron 09 composer: sent through the CLI. The composer would send its Recalling chip's page
-  // as the turn's context page, so the CLI passes it explicitly.
-  const recalling = playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', 'What did we say before?', '--context-page', pageIDs['Topic 03'])
+  const composer = chatSidebar(page).getByTestId('message-composer')
+  await composer.click()
+  await composer.fill('What did we say before?')
+  const sendButton = chatSidebar(page).getByTestId('send-message-button')
+  await expect(sendButton, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 5_000 })
+  await sendButton.click()
   expect(await until(() => existsSync(launchReady), 30_000), 'The recalling turn starts and is held.').toBe(true)
-  // Not ported: "The composer's note clears once the message is sent." The chip is cleared by the
-  // Electron 09 composer's own send, which the CLI send doesn't go through.
+  expect(await until(async () => !(await exists(topicChip())), 5_000), "The composer's note clears once the message is sent.").toBe(true)
   // While a turn runs, an earlier page offers no Recall; it does again once the turn settles.
   await jump('Glaciers')
   expect(await exists(recallGlaciers()), 'An earlier page offers no Recall while a turn runs.').toBe(false)
@@ -449,7 +452,6 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   writeFileSync(launchRelease, '')
   expect(await until(() => fixtureTurns(executable, 'What did we say before?').length > 0 && noTurnIsRunning(playhouse), 60_000),
     'The recalling turn should finish.').toBe(true)
-  expect((await recalling.finish()).status, 'The recalling send succeeds.').toBe(0)
   rmSync(launchPause, { force: true })
   // At the chat's end its newest turn follows TranscriptLayout, as a task's conversation does: a
   // turn that fits keeps its question at the top with room under it, a taller one ends at its last row.
@@ -468,8 +470,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   expect(recalled.includes('anchor-page:Topic-03:1'), 'The recalled page travels with the turn.').toBe(true)
   expect(recalled.includes('Topic 03 reply 1.')).toBe(true)
   expect(recalled.includes('Topic 04 reply 1.'), 'Only the recalled page is carried.').toBe(false)
-  // Not ported: 'A page dropped from the composer is not carried'. Dropping a recalled page's chip
-  // is the composer's (Electron 09); the CLI send names only the pages it carries.
+  expect(recalled.includes('Glaciers reply 1.'), 'A page dropped from the composer is not carried.').toBe(false)
 
   // The lock persists across a relaunch; unlocked from the handle, the labels fold into it once
   // the pointer leaves them, and stay folded after a relaunch.

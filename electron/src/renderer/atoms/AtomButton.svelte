@@ -54,18 +54,30 @@
     dispatch(node, 'onPress')
   }
 
+  /**
+   * A click hides the help tag until the pointer leaves, as AppKit does; Chromium shows it again as
+   * soon as its text changes ("Show…" to "Hide…"). The empty title on the label is what the pointer
+   * then rests on, while the button keeps its own.
+   */
+  let clicked = $state(false)
+  const labelTitle = $derived(clicked ? '' : undefined)
+  function click(event: MouseEvent) {
+    if (event.detail > 0) clicked = true
+    press()
+  }
+
   useShortcut(() => prop.shortcut, () => !disabled, press)
 </script>
 
 <button type="button" class="ph-atom button {style} {size}" class:bezel class:destructive={prop.destructive === true}
   data-atom="Button" {...attributes} {disabled} aria-pressed={prop.selected === true ? 'true' : prop.selected === false ? 'false' : undefined}
-  style={css(bezelStyle, overhang, frameStyle(frames.outer, { axis }))} onclick={press}>
+  style={css(bezelStyle, overhang, frameStyle(frames.outer, { axis }))} onclick={click} onpointerenter={() => clicked = false} onpointerleave={() => clicked = false}>
   {#if emphasis != null}
-    <span class="emphasis" style={css(`padding:${emphasis}px`, fixed && `margin:${-emphasis}px`)}>
+    <span class="emphasis" title={labelTitle} style={css(`padding:${emphasis}px`, fixed && `margin:${-emphasis}px`)}>
       <span class="label" style={frameStyle(frames.inner, { axis: 'h' })}><AtomChildren nodes={node.children} /></span>
     </span>
   {:else}
-    <span class="label" style={frameStyle(frames.inner, { axis: 'h' })}><AtomChildren nodes={node.children} /></span>
+    <span class="label" title={labelTitle} style={frameStyle(frames.inner, { axis: 'h' })}><AtomChildren nodes={node.children} /></span>
   {/if}
   <AtomOutline atom="Button" />
 </button>
@@ -78,6 +90,8 @@
     transition: background-color var(--ph-duration-fast) var(--ph-ease-standard), opacity var(--ph-duration-fast) var(--ph-ease-standard);
   }
   .button:disabled { cursor: default; }
+  /* The button's text and icons show its hand (or a disabled button's arrow), not their own arrow. */
+  .button :global([data-atom]) { cursor: inherit; }
   .label {
     display: flex; align-items: var(--ph-frame-align, center); justify-content: var(--ph-frame-justify, center);
     box-sizing: border-box; min-width: 0; max-width: 100%;

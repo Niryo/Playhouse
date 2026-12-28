@@ -6,6 +6,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { decodePNG, pixel, pixelAt } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { attachPanel, chooseInPanel } from './support/systemPanels'
 import { openTask, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
 import { revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, transcriptContains, transcriptMessage } from './support/transcript-live'
@@ -17,10 +18,9 @@ import { historyMessages, taskStatus, userMessageContaining } from './support/tr
  * streamed Markdown plan and the Start Implementing handoff (with and without a draft); and the
  * model and effort picker with an unknown mode refused before any turn.
  *
- * The attach button opens Electron's OS file dialog, which Playwright cannot drive, so images
- * reach the editor as a synthetic paste (a ClipboardEvent whose DataTransfer holds image Files)
- * or drop on the `message-composer` element, the paths ChatEditor routes to the same encoding
- * the attach panel uses. Pending thumbnails are named by index (pending-chat-image-<index>), not
+ * The attach button's panel is the system's own, driven by support/systemPanels.ts. Other images reach the editor as a synthetic paste (a ClipboardEvent whose
+ * DataTransfer holds image Files) or drop on the `message-composer` element, the paths ChatEditor
+ * routes to the same encoding the attach panel uses. Pending thumbnails are named by index (pending-chat-image-<index>), not
  * by the native per-image UUID, so they are matched by prefix and position.
  */
 
@@ -227,7 +227,7 @@ db.commit()
 const IMAGES = 'test_conversation_sends_image_attachments'
 
 // case-contract: test_conversation_sends_image_attachments | Backlog draft images persist through fresh CLI/XPC reads and reopening the conversation, with the preview restored; saving more than 8 draft images fails with invalid_argument and preserves the existing attachment. The composer's attach button, left of the Plan button, opens a file panel limited to images, and the chosen image appears in the composer preview and persists as a draft image until removed; with several images attached, any one, including the first, can be removed by its own remove badge, leaving the others attached and persisted in order; a non-image file picked anyway (through Go to Folder) is refused with an image-only error and adds no draft image. The conversation composer also accepts pasted images, compresses large clipboard images to fit the 10 MB payload limit, sends PNG and JPEG data URLs through CLI/XPC and to Codex using the tagged image URL payload, stores those image URLs with the turn in Playhouse's transcript store, and keeps earlier images visible after a later text turn and history refresh. The provider-neutral conversation present-image API is included in agent instructions, validates and persists agent-produced PNG and JPEG files as assistant messages, and reopening the conversation renders each image visibly. Diagnostics record image MIME and encoded size without storing image payloads. Clicking a composer attachment, a user transcript attachment, or an agent-published assistant image opens the original image in a large viewer, which can be closed with its Close button or by clicking the window outside it to return to the conversation; a published assistant image preserves the original file bytes. Large draft image data survives a fresh read. The viewer opens fitted and immediately accepts mouse-wheel zoom in both directions. Clicking the fitted image leaves its scale unchanged. Wheel zoom keeps the image point under the pointer in place. At higher zoom, horizontal scrolling, dragging the image with the mouse, and dragging the vertical scrollbar pan the image. Dragging the sheet borders resizes the viewport and the fitted image follows it. Reopening restores the fitted view and its initial dimensions.
-test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
+test('test_conversation_sends_image_attachments', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(360_000)
   const executable = playhouse.codexFixture('ui')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
@@ -249,18 +249,36 @@ test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
   const attachBox = (await attachButton.boundingBox())!
   const planBox = (await el(page, 'conversation-plan-button').boundingBox())!
   expect(attachBox.x + attachBox.width, 'The attach button sits left of the Plan button.').toBeLessThanOrEqual(planBox.x + 0.5)
-  // A harness limit, not a gap: the attach button opens Electron's OS file dialog, which Playwright
-  // cannot drive, so the native file panel steps (a panel limited to images, Go to Folder picking
-  // notes.txt, Attach closing the panel) are not exercised. The same refusal is checked by dropping
-  // notes.txt on the editor, which goes through the same attachment path as the panel's choice.
   expect(draftImages(playhouse, imageTaskID), 'The task starts with no draft image.').toEqual([])
-  await dropFiles(page, [{ name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('not an image') }])
-  await expect(el(page, 'codex-chat-error'), 'A non-image file is refused with a visible error.')
-    .toContainText('Only images can be attached for now; notes.txt is not an image.', { timeout: 5_000 })
+  const notesPath = join(playhouse.root, 'notes.txt')
+  writeFileSync(notesPath, 'not an image')
+  const attachPath = join(playhouse.root, 'attach-image.png')
+  writeFileSync(attachPath, attachPNG)
+  // The real panel opens; its options are recorded on the way.
+  await app.evaluate(({ dialog }) => {
+    const open = dialog.showOpenDialog.bind(dialog) as (...options: unknown[]) => Promise<Electron.OpenDialogReturnValue>
+    dialog.showOpenDialog = ((...options: unknown[]) => {
+      ;(globalThis as { openPanelOptions?: unknown }).openPanelOptions = options.at(-1)
+      return open(...options)
+    }) as typeof dialog.showOpenDialog
+  })
+  // The panel lists images only, but its location field can still pick another file; the composer refuses it.
+  await chooseInPanel(app, attachPanel, notesPath, () => attachButton.click())
+  const limits = await app.evaluate(() => (globalThis as { openPanelOptions?: { filters?: { extensions: string[] }[] } }).openPanelOptions?.filters?.flatMap(filter => filter.extensions) ?? [])
+  expect(limits, 'The panel is limited to images.').toEqual(expect.arrayContaining(['png', 'jpg', 'jpeg']))
+  expect(limits.filter(extension => ['txt', '*'].includes(extension)), 'The panel offers no other file.').toEqual([])
+  await expect(el(page, 'codex-chat-error'), 'Attaching a non-image file shows an error.')
+    .toContainText('Only images can be attached', { timeout: 5_000 })
+  await expect(el(page, 'codex-chat-error'), 'The error names the refused file.').toContainText('notes.txt is not an image.')
   await expect(el(page, 'pending-chat-images'), 'The refused file adds no preview.').toHaveCount(0)
   expect(draftImages(playhouse, imageTaskID), 'The refused file adds no draft image.').toEqual([])
-  // The chosen image joins the draft: dropped on the editor in place of the panel's choice.
-  await dropFiles(page, [{ name: 'attach-image.png', type: 'image/png', bytes: attachPNG }])
+  // Dropping a non-image on the editor is refused the same way.
+  await dropFiles(page, [{ name: 'notes.txt', type: 'text/plain', bytes: Buffer.from('not an image') }])
+  await expect(el(page, 'codex-chat-error'), 'A dropped non-image file is refused with a visible error.')
+    .toContainText('Only images can be attached for now; notes.txt is not an image.', { timeout: 5_000 })
+  expect(draftImages(playhouse, imageTaskID), 'The dropped file adds no draft image.').toEqual([])
+  // The attach button reopens the panel; the chosen image joins the draft.
+  await chooseInPanel(app, attachPanel, attachPath, () => attachButton.click())
   await expect(el(page, 'pending-chat-images'), 'The chosen image appears in the composer preview.').toBeVisible({ timeout: 5_000 })
   await expect.poll(() => draftImages(playhouse, imageTaskID)[0]?.startsWith('data:image/png;base64,') ?? false, {
     timeout: 5_000, message: 'The attached image persists as a draft image.'
@@ -364,10 +382,16 @@ test('test_conversation_sends_image_attachments', async ({ playhouse }) => {
   const zoomed = await box(viewer)
   await page.mouse.wheel(250, 0)
   await expect.poll(async () => (await box(viewer)).x, { timeout: 5_000, message: 'Horizontal scrolling should pan the zoomed image.' }).toBeLessThan(zoomed.x)
-  // The viewport's vertical scroll bar pans too (dragging the native scroller's thumb).
+  // The viewport's vertical scroll bar pans too: its thumb is dragged, as natively.
   const imageTop = (await box(viewer)).y
-  await zoomViewport.evaluate(element => { element.scrollTop += 80 })
-  await expect.poll(async () => (await box(viewer)).y, { timeout: 5_000, message: 'Scrolling the vertical scroll bar should pan the zoomed image.' }).toBeLessThan(imageTop - 10)
+  const track = viewerSheet.locator('.track.v')
+  await expect(track, 'The scroll bar shows while the pointer is over the image.').toHaveClass(/visible/)
+  const thumb = await box(track.locator('.knob'))
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2 + 80, { steps: 6 })
+  await page.mouse.up()
+  await expect.poll(async () => (await box(viewer)).y, { timeout: 5_000, message: 'Dragging the vertical scroll bar should pan the zoomed image.' }).toBeLessThan(imageTop - 10)
   await attachScreenshot(page, IMAGES, 'Image viewer - panned with the vertical scrollbar')
   await page.mouse.move(viewportCenter.x, viewportCenter.y)
   await page.mouse.wheel(0, 120)

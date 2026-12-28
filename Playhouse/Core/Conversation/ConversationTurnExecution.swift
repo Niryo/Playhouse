@@ -505,7 +505,7 @@ extension ConversationManager {
             } else if let existing = task.activeConversationID, startsOptimizedSession,
                       // A goal belongs to its thread or session; rotating would strand it, so a
                       // task pursuing one keeps it until the goal is cleared or met.
-                      await !Self.threadHasGoal(existing, provider: provider, clients: clients, workspace: workspace) {
+                      await !Self.threadHasGoal(existing, provider: provider, clients: clients, workspace: workspace, modelID: modelID, developerInstructions: standaloneChatInstructions()) {
                 // Optimized context: a follow-up starts like a first message, in a fresh session
                 // seeded with the conversation's outline and the user's own messages, and the
                 // agent reads anything else it needs by position.
@@ -911,10 +911,11 @@ extension ConversationManager {
     /// Whether the provider's thread is pursuing a goal (active, or paused on Codex's thread; a
     /// paused Claude goal is cleared in its session and sent again on resume, so it holds none).
     package static func threadHasGoal(
-        _ threadID: String, provider: ConversationProvider, clients: ConversationClients, workspace: ConversationWorkspaceContext
+        _ threadID: String, provider: ConversationProvider, clients: ConversationClients, workspace: ConversationWorkspaceContext,
+        modelID: String, developerInstructions: String
     ) async -> Bool {
         switch provider {
-        case .codex: return ((try? await clients.codex.getGoal(threadID: threadID, workspace: workspace)) ?? nil) != nil
+        case .codex: return ((try? await clients.codex.getGoal(threadID: threadID, workspace: workspace, modelID: modelID, developerInstructions: developerInstructions)) ?? nil) != nil
         case .claude: return ClaudeGoal.read(sessionID: threadID, configDirectory: clients.claude.configDirectory)?.status == "active"
         case .opencode: return false
         }

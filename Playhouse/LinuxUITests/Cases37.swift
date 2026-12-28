@@ -353,6 +353,61 @@ extension LinuxUIFixture {
         }
     }
 
+    // case-contract: test_prompt_suggestion_edit_into_draft | `conversation suggestion --edit` puts the task's suggested next prompt in the composer draft without sending it: with no draft the task's saved prompt becomes the suggestion's text as an unsent draft, no turn starts and the suggestion stays. With a typed draft `--edit` fails with draft_exists and leaves the draft as it was, and `--edit --replace-draft` replaces the draft's text with the suggestion and keeps its image. With no suggestion `--edit` fails with no_suggestion, and an unknown task is rejected. Editing is Playhouse-owned and provider neutral (the suggestion and the draft are stored the same way for every provider), so one representative provider (Claude) covers it. In the visible UI the chip has an edit button beside its send arrow. With an empty composer clicking it puts the suggestion in the composer without sending it, and the draft is saved. With typed text it first asks whether to replace the draft: Keep Draft leaves the typed text, and Replace puts the suggestion in the composer and saves it as the draft. Nothing is sent until the user changes the text and sends it, which sends the edited text as the user's message.
+    func test_prompt_suggestion_edit_into_draft() throws {
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-suggestion-edit")
+        let executable = URL(fileURLWithPath: try unwrap(environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]))
+        try launchApp(defaultParent: fixture.parent.path)
+        let taskID = try openTaskAndSend37(title: "Edit a suggestion", provider: "claude", message: "Tell me a very short dog story.", environment: environment)
+        let suggestion = Self.nativePromptSuggestion
+        let chip = try waitForPromptSuggestionChip37(suggestion)
+        let editID = "prompt-suggestion-edit-button"
+        let edit = try waitFor(editID)
+        try assert(edit.name == "Edit suggested prompt", "The edit button has a readable label.")
+        try assert(abs(edit.midY - chip.midY) < 4 && edit.left >= chip.right - 2, "Edit follows Send in the chip row.")
+        try attach("Suggestion chip with its edit button")
+        try attach("Edit suggested prompt", elementID: editID)
+        let before = fixtureHistoryTurns(executable).count
+        func checkDraft(_ text: String) throws {
+            try waitUntil(timeout: .seconds(5), "The composer and persisted draft match.") {
+                try self.query("message-composer")?.label == text && self.taskRecord(id: taskID)?["savedPrompt"] as? String == text
+            }
+        }
+        let keep = "keep-draft-for-suggestion-button"
+        let replace = "replace-draft-with-suggestion-button"
+        try click(edit)
+        try checkDraft(suggestion)
+        try assert(try query(keep) == nil && query(replace) == nil, "An empty composer needs no confirmation.")
+        try waitForPromptSuggestionChip37(suggestion, timeout: .seconds(5))
+        try assert(fixtureHistoryTurns(executable).count == before, "Editing sends nothing.")
+        try attach("Suggestion in the composer")
+        try replaceText(in: waitFor("message-composer"), with: Self.promptSuggestionDraft37)
+        try checkDraft(Self.promptSuggestionDraft37)
+        try click(waitFor(editID))
+        _ = try waitFor(keep)
+        _ = try waitFor(replace)
+        try assert(windowShows("Replace your draft?"), "Editing over text asks before replacing it.")
+        try attach("Replace your draft confirmation")
+        try click(waitFor(keep))
+        try waitForAbsence(keep, timeout: .seconds(5))
+        Thread.sleep(forTimeInterval: 1)
+        try checkDraft(Self.promptSuggestionDraft37)
+        try click(waitFor(editID))
+        try click(waitFor(replace))
+        try checkDraft(suggestion)
+        try attach("Replaced draft")
+        try assert(fixtureHistoryTurns(executable).count == before, "Replacing sends nothing.")
+        let edited = suggestion + " and report any failures"
+        try replaceText(in: waitFor("message-composer"), with: edited)
+        try click(waitFor("send-message-button") { $0.enabled })
+        try waitUntil(timeout: .seconds(30), "The edited prompt reaches Claude.") {
+            fixtureHistoryTurns(executable).dropFirst(before).contains { ($0["userText"] as? String ?? "").hasSuffix(edited) }
+        }
+        try waitUntil(timeout: .seconds(30), "The edited prompt is in history.") { try historyTexts37(taskID).contains(edited) }
+        _ = try waitFor("user-message-*", containing: edited, timeout: .seconds(15))
+        try attach("Edited suggestion sent")
+    }
+
     // case-contract: test_prompt_suggestion_codex_missing_updates | A Codex update after dismissal leaves no chip. Failed, null and absent updates each yield one generated suggestion for the new turn.
     func test_prompt_suggestion_codex_missing_updates() throws {
         let executable = try installCodexFixtureExecutable(named: "codex-fixture-ui-missing-updates-unique-turns-success")
@@ -919,6 +974,7 @@ extension LinuxUIFixture {
 
     static let cases37: [String: LinuxUICase] = [
         "test_prompt_suggestion_claude_native": { try $0.test_prompt_suggestion_claude_native() },
+        "test_prompt_suggestion_edit_into_draft": { try $0.test_prompt_suggestion_edit_into_draft() },
         "test_prompt_suggestion_codex_missing_updates": { try $0.test_prompt_suggestion_codex_missing_updates() },
         "test_prompt_suggestion_codex_native": { try $0.test_prompt_suggestion_codex_native() },
         "test_prompt_suggestion_codex_inline": { try $0.test_prompt_suggestion_codex_inline() },

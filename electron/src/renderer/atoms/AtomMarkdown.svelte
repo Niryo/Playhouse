@@ -27,6 +27,8 @@
   // The transcript's replies color code blocks (syntaxHighlight) and open their links (opensLinks).
   const colorsCode = $derived(prop.syntaxHighlight === true)
   const opensLinks = $derived(prop.opensLinks === true)
+  // Select All in a transcript reply takes the whole reply, its code cards included, as the native
+  // reply's one text view does; a plugin's Markdown selects only the prose run clicked, as natively.
   const tid = $derived(typeof prop.testID === 'string' && prop.testID ? prop.testID : undefined)
   const document = $derived(parseMarkdown(nodeText(node), prop.frontmatter != null))
   const runs = $derived(segments(document.blocks))
@@ -114,7 +116,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events -->
-<div class="ph-atom markdown" class:selectable data-atom="Markdown" role="group" data-selectable-group={selectable ? '' : undefined}
+<div class="ph-atom markdown" class:selectable data-atom="Markdown" role="group" data-selectable-group={selectable && colorsCode ? '' : undefined}
   {...accessibility(prop)} style={rootStyle} onclick={inert} onauxclick={inert}>
   {#if showFrontmatter}
     <div class="frontmatter" data-testid={tid ? `${tid}-frontmatter` : undefined} style={`font-size:${size - 1}px`}>

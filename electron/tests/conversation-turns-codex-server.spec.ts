@@ -247,11 +247,52 @@ test('test_codex_window_and_cli_share_one_app_server', async ({ playhouse }) => 
   expect(cleared.response.result === null || cleared.response.result === undefined, 'Clearing returns no Goal.').toBe(true)
   await expect(row, "The CLI's clear should reach the open window.").toHaveCount(0, { timeout: 10_000 })
 
-  // OUTSTANDING (the board sidebar's Agents info section is Electron 12's): the native case reads
-  // the Codex account in agents-info-codex-account; the CLI's usage read above checks it here.
+  // Codex marks a Goal met before its turn writes the answer: the achievement waits for that answer.
+  const metObjective = 'Finish from the command line.'
+  cliGoal([taskID, 'set', '--text', metObjective])
+  await expect(page.getByTestId('active-goal-title')).toContainText(metObjective, { timeout: 10_000 })
+  await expect.poll(() => answerCount(page, firstProgress), { timeout: 15_000 }).toBe(3)
+  const achievement = page.getByTestId('conversation-scroll-view').getByTestId('goal-achievement-timeline-row')
+  touch(join(stateDirectory, 'complete-goal'))
+  cliGoal([taskID, 'get'])
+  expect(cliGoal([taskID, 'get'])?.status).toBe('complete')
+  await expect(row, 'The window sees the Goal met.').toHaveCount(0, { timeout: 10_000 })
+  expect(await goalWorking(), 'Its turn is still running.').toBe(true)
+  await expect(achievement, 'No achievement shows before the turn has answered.').toHaveCount(0)
+  // A follow-up queued meanwhile starts as soon as that turn ends, and stays below the achievement.
+  playhouse.cli('conversation', 'queue', taskID, '--message', 'After the met goal.')
+  touch(join(stateDirectory, 'finish-goal-turn'))
+  cliGoal([taskID, 'get'])
+  const metReply = transcriptMessage(page, `Goal work: ${metObjective}`)
+  await expect(metReply).toBeAttached({ timeout: 15_000 })
+  await expect(achievement, 'The met Goal shows its achievement once.').toHaveCount(1, { timeout: 15_000 })
+  await expect.poll(async () => {
+    const [reply, achieved] = [await metReply.boundingBox(), await achievement.boundingBox()]
+    return !!reply && !!achieved && reply.y + reply.height <= achieved.y + 0.5
+  }, { timeout: 10_000, message: 'The achievement follows the answer of the turn that met the Goal.' }).toBe(true)
+  const followUp = transcriptMessage(page, 'After the met goal.')
+  await expect(followUp, 'The queued follow-up runs next.').toBeAttached({ timeout: 20_000 })
+  await expect(stopControl(page)).toHaveCount(0, { timeout: 30_000 })
+  await expect(achievement).toHaveCount(1)
+  // The follow-up's own answer can scroll the view between two readings.
+  await expect.poll(async () => {
+    const [achieved, next] = [await achievement.boundingBox(), await followUp.boundingBox()]
+    return !!achieved && !!next && achieved.y < next.y
+  }, { timeout: 5_000, message: 'The achievement stays above the follow-up.' }).toBe(true)
+  await expect.poll(async () => {
+    const [reply, achieved] = [await metReply.boundingBox(), await achievement.boundingBox()]
+    return !!reply && !!achieved && reply.y < achieved.y
+  }, { timeout: 5_000, message: 'The achievement stays below the answer that met the Goal.' }).toBe(true)
+  await reveal(metReply)
+  await attachScreenshot(page, SHARED, 'shared-codex-server-achievement-after-the-answer')
+
+  // The board's Agents info block shows the Codex account read through the shared server.
   await returnToBoard(page)
+  const account = page.getByTestId('agents-info-codex-account')
+  await expect(account).toBeVisible({ timeout: 15_000 })
+  await expect(account, 'Agents info shows the Codex account read through the shared app-server.').toContainText('codex-fixture@example.com', { timeout: 15_000 })
   assertOneLiveServer('With the window and the CLI both done', pid)
-  await attachScreenshot(page, SHARED, 'shared-codex-server-5-board')
+  await attachScreenshot(page, SHARED, 'shared-codex-server-5-board-agents-info')
 })
 
 const LEGACY = 'test_codex_legacy_keyed_server_retires_after_restart'

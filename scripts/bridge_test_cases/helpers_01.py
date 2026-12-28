@@ -160,13 +160,26 @@ class BridgeTestHelpers01:
         # a fresh CLI read no longer implies a fresh provider. Stop this test's own
         # fixture provider (its path is unique to the test) so the next call
         # relaunches it and loads the thread again, as after a provider restart.
-        subprocess.run(["pkill", "-f", str(executable)], check=False)
+        # The daemon may relaunch it on its own at once, which is a fresh provider too, so only the
+        # processes running now have to go.
+        def running():
+            return set(subprocess.run(["pgrep", "-f", str(executable)], capture_output=True, text=True).stdout.split())
+
+        stopping = running()
+        if stopping:
+            subprocess.run(["kill", *stopping], check=False, capture_output=True)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            if subprocess.run(["pgrep", "-f", str(executable)], capture_output=True).returncode != 0:
+            if not stopping & running():
                 return
             time.sleep(0.05)
-        self.fail(f"The fixture provider did not stop: {executable}")
+        survivors = []
+        for pid in sorted(stopping & running()):
+            listing = subprocess.run(["ps", "-o", "pid=,ppid=,pgid=,stat=,args=", "-p", pid], capture_output=True, text=True).stdout.strip()
+            status = Path(f"/proc/{pid}/status")
+            signals = [line for line in status.read_text().splitlines() if line.startswith(("State", "Sig", "ShdPnd"))] if status.exists() else []
+            survivors.append(f"{listing} {signals}")
+        self.fail(f"The fixture provider did not stop: {executable}: {survivors}")
     def assert_success(self, response):
         self.assertTrue(response.get("ok"), response.get("error"))
         return response.get("result")

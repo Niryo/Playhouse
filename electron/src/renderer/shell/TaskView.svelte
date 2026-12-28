@@ -20,6 +20,7 @@
   import DependencyLinks from './DependencyLinks.svelte'
   import { accents, type Status } from './board/model'
   import Transcript from '../conversation/Transcript.svelte'
+  import SubagentPanel from '../conversation/SubagentPanel.svelte'
   import { transcriptFor } from '../conversation/store.svelte'
   import TodosOverlay from '../conversation/TodosOverlay.svelte'
   import CommentLayer from '../conversation/CommentLayer.svelte'
@@ -306,7 +307,6 @@
         {#if pluginActive('changes')}{@render changes(false)}{/if}
         {#if transcript?.loaded}<PluginInlineSlot placement="conversationSidebar" taskID={task.id} props={pluginProps} actions={pluginActions} />{/if}
       {/if}
-      <span class="grow"></span>
       <!-- sidebarCommandRow: quick actions, right-aligned along the sidebar's bottom. -->
       <div class="sidebar-bottom" data-testid="sidebar-command-row" role="group" aria-label="Task commands">
         {#if task}
@@ -319,6 +319,8 @@
     </aside>
   {/if}
   <div class="main">
+    <!-- An open agent conversation covers this one, which then leaves the keyboard's and accessibility's reach (accessibilityHidden). -->
+    <div class="covered" inert={!!transcript?.subagent}>
     <header class="conversation-header" data-testid="conversation-header">
       <button type="button" class="back" data-testid="back-to-board-button" aria-label="Back to Kanban board"
         title={hint('Back to Kanban', AppShortcut.back)} disabled={leaving} onclick={() => void back()}>
@@ -360,11 +362,16 @@
     {:else}
       {@render conversationBody()}
     {/if}
+    </div>
     {#if diffShown && selectedChange && task}
       <div class="diff-layer" transition:phFly={{ x: -60, speed: 'base' }}>
         <DiffOverlay taskID={task.id} entry={selectedChange} revision={workspaceRevision} close={() => { diffShown = false }}
           entryChanged={entry => { if (entry) selectedChange = entry }} />
       </div>
+    {/if}
+    {#if transcript?.subagent}
+      <!-- An agent's read-only conversation covers this one, header included (subagentConversation). -->
+      <div class="subagent-layer" transition:phFly={{ x: 60, speed: 'base' }}><SubagentPanel store={transcript} agent={transcript.subagent} /></div>
     {/if}
   </div>
   {#if terminalShown && terminal}
@@ -405,7 +412,7 @@
   {#if task}
     <Composer bind:this={composer} {task} {isNew} {transcript} active={active && !skillsShown} {scheduleHint} scheduled={leaves => void scheduled(leaves)}
       removed={scheduleRemoved} fail={message => { failure = message }} showRepositoryPicker={() => { pickerRequest += 1 }}
-      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} />
+      openSkills={openSkillsOn} assistantLabel={label => { assistant = label }} pluginActions={composerPlugins} folderPrompt />
   {/if}
 {/snippet}
 
@@ -462,7 +469,7 @@
   .sidebar { width: 232px; }
   .rail { width: 38px; align-items: center; padding: 10px 0; }
   .sidebar-top { display: flex; padding: 12px 10px; box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
-  .sidebar-bottom { display: flex; justify-content: flex-end; gap: 4px; padding: 6px 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
+  .sidebar-bottom { margin-top: auto; display: flex; justify-content: flex-end; gap: 4px; padding: 6px 10px; box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); }
   .grow { flex: 1 1 auto; }
   .sidebar-plugins { display: flex; flex-direction: column; padding: 8px 10px 0; }
   .sidebar-plugins:empty { display: none; }
@@ -475,6 +482,7 @@
   .tool:disabled { opacity: 0.35; }
   .tool:disabled:hover { background: none; }
   .diff-layer { position: absolute; inset: 0; z-index: 3; display: flex; }
+  .subagent-layer { position: absolute; inset: 0; z-index: 4; display: flex; }
   .terminal-layer {
     position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; display: flex;
     box-shadow: -4px 0 12px rgb(0 0 0 / 0.22);
@@ -485,6 +493,7 @@
   .terminal-handle { position: absolute; top: 0; bottom: 0; left: -8px; width: 17px; display: flex; z-index: 1; }
   .terminal-handle > :global(*) { flex: 1 1 auto; }
   .main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .covered { display: contents; }
   .conversation-header {
     display: flex; align-items: center; gap: 12px; padding: 15px 26px; flex-shrink: 0;
     background: color-mix(in srgb, var(--ph-color-window) 96%, transparent);

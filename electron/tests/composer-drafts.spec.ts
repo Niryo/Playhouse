@@ -879,8 +879,7 @@ test('test_conversation_composer_rejects_blank_and_supports_live_turn_controls',
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   ;({ app, page } = await relaunch(playhouse, app, fixture.parent))
   await open(page, 'Blank message')
-  // The native case's live-provider branch (isLiveIntegration: Pause, Queue and Stop against the
-  // real Codex CLI) runs only in scripts/test-live-integration.sh; the Electron suite has no live mode.
+  // The live-provider branch is live_conversation_turn_controls (live-providers.spec.ts).
   await attachScreenshot(page, LIVE_CONTROLS, 'Blank composer leaves send disabled')
 })
 

@@ -7,13 +7,27 @@
   narrower spacers, a separator titling each page (Recall on earlier ones), and the page labels
   beside it (PageAnchors), whose room widens the chat while they are out; Latest returns from an
   earlier page. Below it: the New page plus on the divider, the New page and Recalling chips,
-  and the composer with Send in parallel. Beside it: the parallel pages' bubbles.
+  and the composer with Send in parallel. Beside it: the parallel pages' bubbles. Text selected in
+  the transcript takes comments and side chats as a task's does (CommentLayer); a send carries the
+  unsent comments and, whole, each earlier page they quote. The composer's toolbar puts the attach
+  button and the actions first, then the model button, Send in parallel and Send, which move to a
+  row of their own when the chat is too narrow for one.
 -->
 <script lang="ts">
   import SkillsPage from '../SkillsPage.svelte'
   import { queueFixPrompt } from '../skills/fixPrompts'
   let skillsShown = $state(false)
-  import { onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import AtomNode from '../../atoms/AtomNode.svelte'
+  import DispatchScope from '../../atoms/DispatchScope.svelte'
+  import { TreeBuilder } from '../board/model'
+  import { notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
+  import { ComposerState, effortTitles } from '../composer/state.svelte'
+  import { modelPicker } from '../composer/model'
+  import CommentLayer from '../../conversation/CommentLayer.svelte'
+  import { CommentState, setComments } from '../../conversation/commentState.svelte'
+  import { commentPrompt } from '../../conversation/comments'
+  import ImageViewer from '../../conversation/ImageViewer.svelte'
   import PHIcon from '../../design/PHIcon.svelte'
   import Transcript from '../../conversation/Transcript.svelte'
   import { transcriptFor } from '../../conversation/store.svelte'
@@ -61,8 +75,166 @@
   const pages = new ChatPages(transcript, bubbles)
   setChatPages(pages)
 
+  // The chat's composer runs the task composer's send, stop and question answers (the native chat
+  // uses the same TaskConversationComposerView): sends carry the Recalling chips and New page.
+  // svelte-ignore state_referenced_locally
+  const c = new ComposerState(chatID, transcript, transcript.task, false)
+  c.chatPages = () => {
+    const extras = { contextPages: pages.recalled.map(page => page.id), newPage: pages.startsNewPage }
+    pages.startsNewPage = false
+    for (const page of pages.recalled) pages.forget(page.id)
+    return extras
+  }
+  // Comments and side chats on the chat's text, as on a task's (the chat's are never read-only).
+  // svelte-ignore state_referenced_locally
+  const comments = new CommentState(chatID, transcript, () => false)
+  setComments(comments)
+  let history: HTMLElement | undefined = $state()
+  /**
+   * A send takes the unsent comments into its message (annotationPrompt), and each earlier page a
+   * comment quotes travels with it (standaloneChatPageIDs). A send that never got there gives the
+   * comments, the Recalling chips and the New page back; one whose prompt got there but failed
+   * keeps the New page, as its turn was never filed on it.
+   */
+  c.sendContext = {
+    hasComments: () => comments.unsent.length > 0,
+    take(text) {
+      const taken = comments.take()
+      const recalled = pages.recalled, newPage = pages.startsNewPage, active = pages.activePageID
+      const quoted = [...new Set(taken.map(item => pages.pageOf(transcript.messages.find(message => message.id === item.messageID))))]
+        .filter((id): id is string => !!id && id !== active)
+      return {
+        message: commentPrompt(text, taken), contextPages: quoted,
+        settle(outcome) {
+          if (taken.length) comments.delivered(taken, outcome !== 'failed')
+          if (outcome === 'failed') pages.recalled = [...pages.recalled, ...recalled.filter(page => !pages.recalled.some(item => item.id === page.id))]
+          if (outcome !== 'sent' && newPage) pages.startsNewPage = true
+        }
+      }
+    }
+  }
+  let composerOpened = false
+  $effect(() => {
+    if (composerOpened || !transcript.loaded) return
+    composerOpened = true
+    untrack(() => {
+      c.followProvider(transcript.task?.provider)
+      void c.open()
+      void c.readSavedTask()
+      void comments.load()
+    })
+  })
+  // A draft saved elsewhere (the CLI) arrives with the opening read, as it does in a task's composer.
+  let seenTask = transcript.task
+  $effect(() => {
+    const reconciled = transcript.task
+    if (!reconciled || reconciled === seenTask) return
+    seenTask = reconciled
+    untrack(() => {
+      if (!c.draft && reconciled.hasUnsentDraft && !composerOpened) c.restoreDraft(reconciled)
+      else c.adopt(reconciled)
+      c.followProvider(reconciled.provider)
+    })
+  })
+  // The chat isn't on the board, so what another client saves is read when the store changes.
+  onMount(() => window.playhouse.onChange(() => { if (composerOpened) void c.readSavedTask() }))
+  // Closing the chat saves what was typed since the last autosave; the kept transcript holds it meanwhile.
+  onDestroy(() => { void c.flush().catch(() => {}); c.dispose(); comments.dispose() })
+  // The prompt suggestion arrives a moment after its turn ends (a Claude prediction): read when the
+  // turn ends or the history changes, and for a minute after the turn, as a task's composer does.
+  let suggestUntil = 0, wasActive = false
+  $effect(() => {
+    const active = c.activeTurn
+    untrack(() => {
+      if (wasActive && !active) { void c.loadSuggestion(); suggestUntil = Date.now() + 60_000 }
+      wasActive = active
+    })
+  })
+  $effect(() => {
+    void transcript.revision
+    untrack(() => { if (composerOpened && !c.activeTurn && !c.suggestion) void c.loadSuggestion() })
+  })
+  onMount(() => {
+    const poll = setInterval(() => {
+      if (!c.suggestion && !c.activeTurn && Date.now() < suggestUntil) void c.loadSuggestion()
+    }, 2000)
+    return () => clearInterval(poll)
+  })
+  /** The composer's notices (the agent's action notice, the provider notice and a send's error) above the box. */
+  let fullImage = $state<string | undefined>()
+  const above = $derived.by(() => {
+    const b = new TreeBuilder()
+    const nodes = [
+      ...(c.images.length ? [pendingImages(b, c.images, { open: url => { fullImage = url }, remove: index => c.removeImage(index) })] : []),
+      ...notices(b, transcript.actionNotice ?? '', c.providerNotice, c.error)
+    ]
+    const suggestion = c.visibleSuggestion
+    if (suggestion && !c.userInputRequest) nodes.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion(), () => c.editSuggestion()))
+    return nodes.length ? { b, tree: b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true }, nodes) } : undefined
+  })
+  /** The model button and its popover, as a task's composer shows them (ComposerModelPicker). */
+  const picker = $derived.by(() => {
+    const b = new TreeBuilder()
+    const model = c.pickerOpen ? c.pickerModel : c.modelID
+    const tree = modelPicker(b, {
+      name: c.modelName, effort: effortTitles[c.effort], label: `Model: ${c.modelName}, effort: ${effortTitles[c.effort]}`, open: c.pickerOpen,
+      models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === model, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
+      effortChoices: c.offeredEfforts.map(value => ({ value, label: effortTitles[value] })), selectedEffort: c.pickerOpen ? c.pickerEffort : c.effort
+    }, {
+      toggleModelPicker: () => void c.togglePicker(), dismissModelPicker: () => void c.closePicker(),
+      selectModel: id => c.selectModel(id), selectEffort: value => c.selectEffort(value)
+    })
+    return { b, tree }
+  })
+  // A new question starts with no answers.
+  const questionID = $derived(c.userInputRequest?.id)
+  $effect(() => {
+    void questionID
+    untrack(() => { c.answers = {} })
+  })
+  /** The agent's question form, drawn as the transcript's last row as in a task's conversation. */
+  const question = $derived.by(() => {
+    const request = c.userInputRequest
+    if (!request) return undefined
+    const b = new TreeBuilder()
+    const tree = questionForm(b, request, c.answers, c.answersComplete(request), {
+      choose: (question, choice) => c.answer(question, { choice }),
+      other: (question, text) => c.answer(question, { other: text, choice: '__other__' }),
+      text: (question, text) => c.answer(question, { text }),
+      submit: () => void c.submitAnswers(request)
+    })
+    return { key: request.id, builder: b, tree }
+  })
+  const questionKey = $derived(question?.key)
+  $effect(() => {
+    const key = questionKey
+    transcript.trailing = key ? { key, render: questionRow } : undefined
+    return () => { if (transcript.trailing?.key === key) transcript.trailing = undefined }
+  })
+  /**
+   * TaskConversationComposerView's primary button: Stop while a turn runs or a question waits (Send
+   * takes its place once the draft has text, except while a question waits), else Send.
+   */
+  const primary = $derived.by(() => {
+    const hasQuestion = !!c.userInputRequest || !!transcript.userInputRequest
+    if (!c.pausing && (hasQuestion || c.responding || c.providerTurnActive)) {
+      if (c.hasContent && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
+      return { kind: 'stop' as const, disabled: false, help: `Pause ${c.providerName} response` }
+    }
+    return { kind: 'send' as const, disabled: (!c.hasContent && !c.hasComments) || c.responding || c.historyLoading || c.preparing, help: 'Send message' }
+  })
+  function pressPrimary() {
+    if (primary.kind === 'stop') void c.stop(undefined, c.interaction('pause-response-button', 'stop', 'mouse'))
+    else if (!primary.disabled) c.pressSend(false)
+  }
+  /** Return sends (or steers while a turn runs); Shift-Return adds a line. */
+  function composerKey(event: KeyboardEvent) {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
+    event.preventDefault()
+    if (primary.kind === 'send' && !primary.disabled) c.submit(false, undefined, c.interaction('message-composer', 'send', 'return'))
+  }
+
   let anchorsShown = $state(false)
-  let draft = $state('')
   let presented = $state<PluginRecord>()
   let focus = $state<SkillsFocus>(null)
   let selection = $state({ location: 0, length: 0, text: '' })
@@ -71,7 +243,7 @@
     const { selectionStart: start, selectionEnd: end, value } = composer
     selection = { location: start, length: end - start, text: value.slice(start, end) }
   }
-  const pluginProps = () => ({ composer: { draft, selection } })
+  const pluginProps = () => ({ composer: { draft: c.draft, selection } })
   const actions: PluginUIActions = {
     alert: alertPlugin, confirm: confirmPlugin, openTask: id => void nav.openTask(id),
     openSkills: target => { focus = target; skillsShown = true },
@@ -85,7 +257,7 @@
         if (edit.kind === 'insertText') composer.setRangeText(edit.text, end, end, 'end')
         else composer.setRangeText(edit.text, selection.location, end, 'select')
       }
-      draft = composer.value
+      c.typed(composer.value, false)
       readSelection()
     }
   }
@@ -156,11 +328,11 @@
   })
 
   function sendInParallel() {
-    const text = draft
+    const text = c.draft
     if (!text.trim()) return
-    draft = ''
+    c.typed('', false)
     composer?.focus()
-    void bubbles.send(text, restored => { if (!draft.trim()) draft = restored })
+    void bubbles.send(text, restored => { if (!c.draft.trim()) c.typed(restored, false) })
   }
 </script>
 
@@ -177,7 +349,8 @@
       </select>
     </div>
   {/if}
-  <div class="history">
+  <div class="history" bind:this={history}>
+    {#if history}<CommentLayer {comments} container={history} />{/if}
     <Transcript store={transcript} standalone empty={emptyChat} inset={anchorsShown ? anchorsPushWidth : 0} />
     <!-- The history is the chat's width plus the labels' push: the labels measure the chat's own width,
       which their push doesn't change, so opening them can't fold them again before the layout catches up. -->
@@ -229,16 +402,32 @@
         {/each}
       </div>
     {/if}
+    {#if above}
+      <DispatchScope dispatch={(node, event, value) => above?.b.dispatch(node, event, value)}><AtomNode node={above.tree} /></DispatchScope>
+    {/if}
     <div class="composer" data-testid="chat-composer">
-      <textarea onselect={readSelection} onkeyup={readSelection} onclick={readSelection} oninput={readSelection} onblur={readSelection} ondrop={event => {
+      {#if comments.unsent.length}
+        <!-- The unsent review comments' chip (pending-comment-count) with its Discard comments badge. -->
+        <div class="comment-chips">
+          <span class="comment-chip" data-testid="pending-comment-count">
+            <PHIcon name="text.bubble" size={13} />{comments.unsent.length} comment{comments.unsent.length === 1 ? '' : 's'}
+            <button type="button" class="discard-comments" data-testid="discard-pending-comments-button" aria-label="Discard comments"
+              title="Discard comments" onclick={() => comments.discardAll()}><PHIcon name="xmark.circle.fill" size={14} /></button>
+          </span>
+        </div>
+      {/if}
+      <textarea onkeydown={composerKey} onselect={readSelection} onkeyup={readSelection} onclick={readSelection} oninput={readSelection} onblur={readSelection} ondrop={event => {
         if (!embedded) return
         const text = event.dataTransfer?.getData('text/plain')
         if (!text) return
         event.preventDefault()
-        draft = draft ? draft + ' ' + text : text
+        c.typed(c.draft ? c.draft + ' ' + text : text, false)
         void focusComposer()
-      }} bind:this={composer} bind:value={draft} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
+      }} bind:this={composer} bind:value={() => c.draft, text => c.typed(text, false)} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
       <div class="controls">
+        <div class="leading">
+        <button type="button" class="attach" data-testid="composer-attach-button" aria-label="Attach files" title="Attach images"
+          disabled={c.preparing} onclick={() => void c.attach()}><PHIcon name="paperclip" size={13} /></button>
         <!-- The composer placement's plugins (and Add Plugin mode's placeholder), as the native chat's composer shows them. -->
         {#if !embedded}
           <button class="parallel" type="button" data-testid="open-skills-button" aria-label="Skills"
@@ -246,10 +435,21 @@
         {/if}
         <PluginSlot placement="composerActions" taskID={chatID} axis="h" add={placement => void startPluginAuthoring(placement, nav, () => {})}
           props={pluginProps} {actions} open={plugin => { presented = plugin }} openPluginID={presented?.id} />
-        <span class="grow"></span>
+        </div>
+        <div class="trailing">
+        <DispatchScope dispatch={(node, event, value) => picker.b.dispatch(node, event, value)}><AtomNode node={picker.tree} /></DispatchScope>
+        {#if primary.kind === 'stop'}
+          <button type="button" class="primary stop" data-testid="pause-response-button" aria-label="Stop response" title={primary.help}
+            onclick={pressPrimary}><PHIcon name="stop.fill" size={11} /></button>
+        {:else}
+          <button type="button" class="primary send" data-testid="send-message-button" aria-label="Send message" title={primary.help}
+            disabled={primary.disabled} onclick={pressPrimary}><PHIcon name="arrow.up" size={13} /></button>
+        {/if}
+        <!-- Send in parallel sits just after Send (ParallelChatSendButton). -->
         <button type="button" class="parallel" data-testid="composer-send-in-parallel-button" aria-label="Send in parallel"
           title="Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
-          disabled={!draft.trim()} onclick={sendInParallel}><PHIcon name="square.on.square" size={13} /></button>
+          disabled={!c.draft.trim()} onclick={sendInParallel}><PHIcon name="square.on.square" size={13} /></button>
+        </div>
       </div>
     </div>
   </div>
@@ -269,7 +469,7 @@
     <SkillsPage taskID={chatID} {focus} close={() => { skillsShown = false }}
       use={token => {
         skillsShown = false
-        if (draft.trim() !== token && !draft.trim().startsWith(token + ' ')) draft = token + ' ' + draft.trim()
+        if (c.draft.trim() !== token && !c.draft.trim().startsWith(token + ' ')) c.typed(token + ' ' + c.draft.trim(), false)
         void focusComposer()
       }}
       fixTask={(id, prompt) => { skillsShown = false; queueFixPrompt(id, prompt); void nav.openTask(id) }} />
@@ -280,10 +480,41 @@
   <Alert alert={{ title: 'Parallel page', message: bubbles.failure, buttons: [{ title: 'OK', role: 'default' }] }} close={() => { bubbles.failure = undefined }} />
 {/if}
 
+{#snippet questionRow()}
+  {#if question}
+    <DispatchScope dispatch={(node, event, value) => question?.builder.dispatch(node, event, value)}>
+      <AtomNode node={question.tree} />
+    </DispatchScope>
+  {/if}
+{/snippet}
+
+{#if fullImage}
+  <ImageViewer src={fullImage} close={() => { fullImage = undefined }} />
+{/if}
+{#if c.suggestionAwaitingReplace}
+  <Alert close={() => { c.suggestionAwaitingReplace = undefined }} alert={{
+    title: 'Replace your draft?', message: 'The message box already has text. Editing the suggestion replaces it.',
+    buttons: [
+      { title: 'Replace', role: 'destructive', testID: 'replace-draft-with-suggestion-button', help: 'Replace your draft with the suggested prompt', action: (awaiting => () => c.putSuggestionInComposer(awaiting))(c.suggestionAwaitingReplace) },
+      { title: 'Keep Draft', role: 'cancel', testID: 'keep-draft-for-suggestion-button', help: 'Leave your draft as it is' }
+    ]
+  }} />
+{/if}
+{#if c.stopConfirmation}
+  <Alert close={() => c.dismissStopConfirmation()} alert={{
+    title: 'Stop background work?', message: 'This conversation has running background work. Stopping will end that work.',
+    buttons: [
+      { title: 'Stop All', role: 'destructive', testID: 'stop-background-work-button', help: 'Stop the turn and end its background work', action: () => void c.confirmStop() },
+      { title: 'Keep Running', role: 'cancel', testID: 'keep-background-work-button', help: 'Leave the turn and its background work running' }
+    ]
+  }} />
+{/if}
+
 {#snippet emptyChat()}
   <div class="empty" data-testid="empty-conversation">
     <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
     <span>Chat</span>
+    <span class="model-prompt" data-testid="model-prompt" aria-label={`Send a message to ${c.assistantLabel}.`}>Send a message to {c.assistantLabel}.</span>
   </div>
   <!-- A parallel page asked before the chat's first message returns at its end. -->
   {#if pages.placeholders.end.length}
@@ -340,13 +571,38 @@
     background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
   }
   textarea::placeholder { color: var(--ph-color-tertiary); }
-  .controls { display: flex; align-items: center; gap: 4px; padding-top: 8px; }
-  .grow { flex: 1 1 auto; }
+  /* The leading actions, then the model, Send in parallel and Send, which wrap onto their own row as one when they don't fit. */
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 4px; padding-top: 8px; }
+  .leading, .trailing { display: flex; align-items: center; gap: 4px; }
+  .trailing { margin-left: auto; gap: 8px; }
+  .attach {
+    all: unset; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 13px;
+    color: var(--ph-color-secondary); cursor: default;
+  }
+  .attach:disabled { opacity: 0.45; }
+  .model-prompt { font-size: 12px; color: var(--ph-color-tertiary); }
+  .comment-chips { display: flex; gap: 8px; padding-bottom: 8px; }
+  .comment-chip {
+    position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 13px;
+    background: color-mix(in srgb, var(--ph-color-primary) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 8%, transparent);
+    font-size: 13px; font-weight: 500; color: color-mix(in srgb, var(--ph-color-primary) 82%, transparent);
+  }
+  .discard-comments {
+    all: unset; position: absolute; top: -6px; right: -6px; display: inline-flex; color: rgb(0 0 0 / 0.7); cursor: default;
+    border-radius: 50%; background: white;
+  }
   .parallel {
     all: unset; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 13px; cursor: default;
     color: var(--ph-color-accent); background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent);
   }
   .parallel:disabled { opacity: 0.45; }
+  /* The composer's primary button (ComposerView's 31-point Send or Stop circle). */
+  .primary {
+    all: unset; display: inline-flex; align-items: center; justify-content: center; width: 31px; height: 31px; border-radius: 15.5px;
+    margin-left: 4px; cursor: default; color: white; background: var(--ph-color-accent);
+  }
+  .primary.stop { border-radius: 9px; color: var(--ph-color-primary); background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
+  .primary:disabled { opacity: 0.45; }
   .resize { position: absolute; top: 0; bottom: 0; right: -8px; width: 9px; z-index: 3; cursor: col-resize; touch-action: none; }
   button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

@@ -30,9 +30,9 @@ const test = base.extend<{ updates: UpdateFixtures }>({
   }
 })
 
-// These cases install macOS .app bundles. On Linux the installed .deb's update through APT is
-// tested by scripts/test-linux-electron-update-docker.sh (scripts/linux/test-electron-update-installation.sh).
-test.skip(process.platform !== 'darwin', 'Linux updates are tested on the installed .deb (test-linux-electron-update-docker.sh).')
+// These cases install macOS .app bundles, so playwright.config.ts runs them only on macOS. On Linux
+// each has an installed-package port on the .deb: scripts/test-linux-electron-update-docker.sh
+// (scripts/linux/electron-installed-cases/).
 
 const pill = (page: Page) => page.getByTestId('update-pill')
 const notice = (page: Page) => page.getByTestId('update-notice')
@@ -175,6 +175,7 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   await expect(settings.getByTestId('update-auto-check-toggle'), 'Settings has no daily-check toggle.').toHaveCount(0)
   expect(updateStatus(playhouse, update.environment).autoCheck).toBeUndefined()
   await summary(settings).scrollIntoViewIfNeeded()
+  await expect(summary(settings), 'The Updates section should be in view.').toBeInViewport({ ratio: 1 })
   await attachElementScreenshot(settings.getByTestId('update-settings-section'), CHECK, 'settings-updates-section-check-now-and-no-toggle')
   await quit(playhouse, app)
 

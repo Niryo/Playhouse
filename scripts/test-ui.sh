@@ -7,8 +7,28 @@ script_path="${repository_root}/scripts/test-ui.sh"
 
 # Visible UI automation must run in the isolated Tart guest. The VM runner
 # supplies this marker only inside its source snapshot on virtual Mac hardware.
+# One exception: PLAYHOUSE_LIVE_UI_ON_HOST=1 runs live provider cases (PLAYHOUSE_RUN_LIVE_INTEGRATION=1,
+# each named with --case) on this Mac, where the providers are signed in. Set it only when the user
+# asked for that: the run takes over the screen, and macOS asks for a password to allow automation.
 vm_model="$(sysctl -n hw.model 2>/dev/null || true)"
-if [[ "${PLAYHOUSE_UI_TART_GUEST:-}" != "1" || "$vm_model" != VirtualMac* ]]; then
+host_live_run=0
+if [[ "${PLAYHOUSE_LIVE_UI_ON_HOST:-0}" == "1" && "${PLAYHOUSE_UI_TART_GUEST:-}" != "1" ]]; then
+	if [[ "${PLAYHOUSE_RUN_LIVE_INTEGRATION:-0}" != "1" || " $* " != *" --case "* ]]; then
+		printf 'PLAYHOUSE_LIVE_UI_ON_HOST=1 needs PLAYHOUSE_RUN_LIVE_INTEGRATION=1 and at least one --case.\n' >&2
+		exit 2
+	fi
+	# Only the live provider cases (scripts/live-ui-cases.txt) may use the host.
+	expects_case=0
+	for argument in "$@"; do
+		if (( expects_case == 1 )) && ! grep -qE "^(all|codex) ${argument}\$" "${repository_root}/scripts/live-ui-cases.txt"; then
+			printf '%s is not a live provider case, so it runs in Tart, not on this Mac.\n' "$argument" >&2
+			exit 2
+		fi
+		expects_case=0
+		[[ "$argument" == "--case" ]] && expects_case=1
+	done
+	host_live_run=1
+elif [[ "${PLAYHOUSE_UI_TART_GUEST:-}" != "1" || "$vm_model" != VirtualMac* ]]; then
 	if [[ "${1:-}" == "--locked" ]]; then
 		shift
 		export PLAYHOUSE_UI_TART_HOST_LOCKED=1
@@ -22,6 +42,11 @@ if [[ "${PLAYHOUSE_UI_TART_GUEST:-}" != "1" || "$vm_model" != VirtualMac* ]]; th
 	exec "${repository_root}/scripts/test-ui-tart.sh" "$@"
 fi
 
+# A live run on this Mac doesn't hold up the VM's runs, but two of them would share the screen, the
+# /tmp fixtures and the provider marker, so they take turns on a lock of their own.
+if (( host_live_run == 1 )) && [[ "${1:-}" != "--locked" ]]; then
+	exec python3 "${repository_root}/scripts/with-file-lock.py" /tmp/playhouse-live-ui-host.lock bash "${script_path}" --locked "$@"
+fi
 if [[ "${1:-}" != "--locked" ]]; then
 	exec "${repository_root}/scripts/with-e2e-lock.sh" -- bash "${script_path}" --locked "$@"
 fi
@@ -295,6 +320,7 @@ inputs = [
     root / "Playhouse.xcodeproj" / "project.pbxproj",
     root / "scripts" / "app-profile.sh",
     root / "scripts" / "build-bridge.sh",
+    root / "scripts" / "write-scheduler-agent.py",
 ]
 files = []
 for item in inputs:
@@ -313,6 +339,14 @@ PY
 build_stamp="${derived_data_dir}/playhouse-ui-build-input.sha256"
 test_runner_product="${derived_data_dir}/Build/Products/Debug/PlayhouseUITests-Runner.app"
 compiled_app="${derived_data_dir}/Build/Products/Debug/Playhouse.app"
+# The guest is dedicated to the run, so any Playhouse there is a leftover. The user's own Playhouse
+# may be open on the host, so a host run only ever stops its own build.
+app_process=(-x Playhouse)
+runner_process=(-x PlayhouseUITests-Runner)
+if (( host_live_run == 1 )); then
+  app_process=(-f "^${compiled_app}/Contents/MacOS/Playhouse( |$)")
+  runner_process=(-f "^${test_runner_product}/")
+fi
 compiled_bundle_is_compatible=0
 # The bridge daemon and CLI ship flat in Contents/MacOS and read their identity
 # from this same Info.plist via `Bundle.main` (no separate XPC bundle anymore),
@@ -471,8 +505,8 @@ if [[ -n "${perf_harness}" ]]; then
     xcodebuild_status="${PIPESTATUS[0]}"
     set -e
     if (( xcodebuild_status != 0 )); then perf_status=1; fi
-    pkill -x Playhouse >/dev/null 2>&1 || true
-    pkill -x PlayhouseUITests-Runner >/dev/null 2>&1 || true
+    pkill "${app_process[@]}" >/dev/null 2>&1 || true
+    pkill "${runner_process[@]}" >/dev/null 2>&1 || true
   done
   exit "${perf_status}"
 fi
@@ -520,31 +554,33 @@ for (( batch_index=0; batch_index<batch_count; batch_index++ )); do
   # XCTest teardown is skipped when the watchdog terminates xcodebuild. The
   # VM is dedicated to this run, so clean up the app and runner after every
   # case to prevent a timed-out case from contaminating the next one.
-  pkill -x Playhouse >/dev/null 2>&1 || true
-  pkill -x PlayhouseUITests-Runner >/dev/null 2>&1 || true
-  pkill -x "Diagnostics Reporter" >/dev/null 2>&1 || true
+  pkill "${app_process[@]}" >/dev/null 2>&1 || true
+  pkill "${runner_process[@]}" >/dev/null 2>&1 || true
+  if (( host_live_run == 0 )); then
+    pkill -x "Diagnostics Reporter" >/dev/null 2>&1 || true
+  fi
   for _ in $(seq 1 20); do
-    if ! pgrep -x Playhouse >/dev/null 2>&1 &&
-      ! pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1; then
+    if ! pgrep "${app_process[@]}" >/dev/null 2>&1 &&
+      ! pgrep "${runner_process[@]}" >/dev/null 2>&1; then
       break
     fi
     sleep 0.25
   done
-  if pgrep -x Playhouse >/dev/null 2>&1; then
-    pkill -KILL -x Playhouse >/dev/null 2>&1 || true
+  if pgrep "${app_process[@]}" >/dev/null 2>&1; then
+    pkill -KILL "${app_process[@]}" >/dev/null 2>&1 || true
   fi
-  if pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1; then
-    pkill -KILL -x PlayhouseUITests-Runner >/dev/null 2>&1 || true
+  if pgrep "${runner_process[@]}" >/dev/null 2>&1; then
+    pkill -KILL "${runner_process[@]}" >/dev/null 2>&1 || true
   fi
   for _ in $(seq 1 8); do
-    if ! pgrep -x Playhouse >/dev/null 2>&1 &&
-      ! pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1; then
+    if ! pgrep "${app_process[@]}" >/dev/null 2>&1 &&
+      ! pgrep "${runner_process[@]}" >/dev/null 2>&1; then
       break
     fi
     sleep 0.25
   done
-  if pgrep -x Playhouse >/dev/null 2>&1 ||
-    pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1; then
+  if pgrep "${app_process[@]}" >/dev/null 2>&1 ||
+    pgrep "${runner_process[@]}" >/dev/null 2>&1; then
     printf 'Could not clean up the prior UI case processes before continuing.\n' >&2
     overall_failed=1
   fi

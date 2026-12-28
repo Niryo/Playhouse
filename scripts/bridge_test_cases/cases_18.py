@@ -647,7 +647,8 @@ class BridgeTestCases18:
         self.assertEqual(len(first["skillInputs"]), 1)
         self.assertEqual(first["skillInputs"][0]["type"], "skill")
         self.assertEqual(first["skillInputs"][0]["name"], "repo-claude")
-        self.assertSamePath(first["skillInputs"][0]["path"], worktree / ".claude" / "skills" / "repo-claude" / "SKILL.md")
+        self.assertEqual(first["skillInputs"][0]["path"], os.path.realpath(worktree / ".claude" / "skills" / "repo-claude" / "SKILL.md"),
+                         "Codex matches a skill input by the skill's real path, so it must have no symbolic links.")
 
         # A restarted app-server loads the thread again, and must get the bridge again.
         self.restart_provider(self.data_directory / "codex-fixture-skills")

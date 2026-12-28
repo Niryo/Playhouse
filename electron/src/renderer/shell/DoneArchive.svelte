@@ -115,8 +115,7 @@
     const press = (action: () => void) => (event: string) => { if (event === 'onPress') action() }
 
     const content = [
-      // SwiftUI's Spacer makes the native header span the panel; these atoms stretch a stack only
-      // when it says so, so the header fills the width explicitly, as the search row does.
+      // The header fills the width explicitly, as the search row does.
       b.node('Stack', { axis: 'h', padding: 16, fillWidth: true }, [
         b.node('Text', { text: 'Done tasks', size: 14, weight: 'semibold', testID: 'done-archive-title' }),
         b.node('Spacer'),
@@ -124,10 +123,12 @@
           [b.node('Icon', { name: 'xmark' })], press(() => { nav.archiveShown = false }), ['onPress'])
       ]),
       b.node('Divider'),
-      b.node('Stack', { axis: 'v', fillWidth: true, padding: 12 }, [
-        b.node('Stack', { axis: 'h', spacing: 8, fill: 'primary', fillOpacity: 0.045, cornerRadius: 9, fillWidth: true, padding: 10 }, [
+      // Keyed up to the field: the clear button comes with the first letter, and a shifted ID would
+      // remount the field and drop its focus.
+      b.keyed('archive-search-row', 'Stack', { axis: 'v', fillWidth: true, padding: 12 }, [
+        b.keyed('archive-search-box', 'Stack', { axis: 'h', spacing: 8, fill: 'primary', fillOpacity: 0.045, cornerRadius: 9, fillWidth: true, padding: 10 }, [
           b.node('Icon', { name: 'magnifyingglass', color: 'secondary' }),
-          b.node('TextField', { text: search, placeholder: 'Search tasks and conversations', style: 'plain', testID: 'done-archive-search' }, [],
+          b.keyed('archive-search', 'TextField', { text: search, placeholder: 'Search tasks and conversations', style: 'plain', testID: 'done-archive-search' }, [],
             (event, value) => { if (event === 'onChange') search = value ?? '' }, ['onChange']),
           ...(search ? [b.node('Button', { testID: 'clear-archive-search-button', label: 'Clear archive search', help: 'Clear archive search' },
             [b.node('Icon', { name: 'xmark.circle.fill', color: 'secondary' })], press(() => { search = '' }), ['onPress'])] : [])

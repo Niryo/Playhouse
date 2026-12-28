@@ -58,9 +58,7 @@ ui_providers=("$provider")
 [[ "$provider" == all ]] && ui_providers=(claude codex)
 for ui_provider in "${ui_providers[@]}"; do
   # Shared live UI cases run for every provider; Goal is Codex-only.
-  ui_cases=(test_conversation_composer_rejects_blank_and_supports_live_turn_controls test_task_worktree_preparation_serializes_auto_branch_claims)
-  [[ "$ui_provider" == codex ]] && ui_cases+=(test_thread_goal_lifecycle_persists_through_cli_xpc)
-  for ui_case in "${ui_cases[@]}"; do
+  for ui_case in $(awk -v provider="$ui_provider" '$1 == "all" || $1 == provider { print $2 }' "${repository_root}/scripts/live-ui-cases.txt"); do
     PLAYHOUSE_LIVE_PROVIDER="${ui_provider}" "${repository_root}/scripts/test-ui.sh" --case "${ui_case}"
   done
 done

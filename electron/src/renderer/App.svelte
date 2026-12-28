@@ -18,6 +18,8 @@
   import PluginAlertHost from './plugins/PluginAlertHost.svelte'
   import PluginEditorHost from './plugins/authoring/PluginEditorHost.svelte'
   import PluginModeBanner from './plugins/PluginModeBanner.svelte'
+  import SuggestionsFolderPrompt from './shell/SuggestionsFolderPrompt.svelte'
+  import { needsSuggestionsFolder, requestSuggestionsFolder } from './shell/suggestionsFolder.svelte'
   import { pluginRegistry } from './plugins/registry.svelte'
 
   const client = new QueryClient()
@@ -52,10 +54,17 @@
   const linux = currentPlatform() === 'linux'
   let title = $state('')
   let debug = $state(false)
-  // Acknowledge an upgrade only after the deferred board has rendered.
+  // Acknowledge an upgrade only after the deferred board has rendered. A launch with no Suggestions
+  // from folder then asks for it, once (SuggestionsFolderPromptModifier's hasPromptedAtLaunch).
   $effect(() => {
-    if (sidebarReady) void window.playhouse.windowInfo(true).then(info => { title = info.title; debug = info.debug })
+    if (sidebarReady) void window.playhouse.windowInfo(true).then(async info => {
+      title = info.title
+      debug = info.debug
+      if (info.asksForFolder && await needsSuggestionsFolder([])) requestSuggestionsFolder()
+    })
   })
+  // The board and what opens over it take the main window's tint (tokens.css), as the native scene sets it.
+  document.documentElement.dataset.window = 'main'
   onMount(() => {
     client.mount()
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
@@ -121,6 +130,7 @@
     {#if nav.page === 'settings'}<SettingsPage close={() => void nav.closePage()} {refresh} />{/if}
     <TokenStatsHost />
     <PluginAlertHost />
+    <SuggestionsFolderPrompt />
   </div>
 </div>
 

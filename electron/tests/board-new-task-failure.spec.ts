@@ -19,6 +19,7 @@ test('test_new_task_failure_diagnostics', async ({ playhouse }) => {
   await page.getByTestId('new-task-button').click()
   const saveAlert = alertNamed(page, "Couldn't save changes")
   await expect(saveAlert, 'A real store-lock open failure should be shown to the user.').toBeVisible({ timeout: 10_000 })
+  await expect(saveAlert.locator('.ph-alert-title'), 'The store-lock failure sheet should identify the failed save.').toHaveText("Couldn't save changes")
   await expect(saveAlert.locator('.ph-alert-message'), 'The store-lock failure sheet should explain the real lock-open error.').toHaveText(/^Couldn't open the/)
   await attachScreenshot(page, CASE, 'new-task-save-error')
   await expect.poll(() => playhouse.diagnostics().some(event => event.event === 'ui.new_task.failed'), {

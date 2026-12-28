@@ -4,8 +4,11 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, expectTaskIn } from './support/board'
 import { git } from './support/git'
+import { closeMonitors, openMonitors } from './support/monitorsPage'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { pluginText } from './support/plugins'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { settleFixturePrompt } from './support/transcript'
 
 /** Where to hover a card: over its title, clear of the mode pill and the controls on its rows. */
 const OVER_TITLE = { x: 24, y: 20 }
@@ -16,10 +19,8 @@ const OVER_TITLE = { x: 24, y: 20 }
  * request numbers and the merged check, and the task header's repository chips. The mode and its
  * passes live in the daemon's PullRequestModeService, shared by both providers, so one
  * representative provider (the Codex fixture, as the native cases) covers them; the preset case's
- * dependent uses the Claude fixture as natively. The native cases send each turn from the composer
- * and answer its questions in the question form, which Electron 08 and 09 port: here the CLI sends
- * the same message with the same answers while the fixture holds the turn, and the outstanding
- * steps are listed in the parity matrix.
+ * dependent uses the Claude fixture as natively. Each turn is sent from the task's composer and its
+ * questions are answered in the question form while the fixture holds the turn, as natively.
  */
 
 type Event = Record<string, any>
@@ -117,6 +118,7 @@ async function openTask(page: Page, title: string) {
   await backToBoard(page)
   await card(page, title).click()
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 async function backToBoard(page: Page) {
@@ -647,7 +649,7 @@ const MERGE_OBSERVER_SOURCE = [  "Playhouse.service.on(\"task.pullRequestMerged\
   ""
 ].join('\n')
 const MERGE = 'test_task_pr_merge_mode_merges_green_pull_request'
-// case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task.
+// case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task. The merged checkmark then moves the task to Done on the merge its card shows, without asking GitHub again, while an ordinary move asks and is refused when GitHub answers that the pull request is unmerged.
 test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) => {
   test.setTimeout(300_000)
   // writeInstalledPlugin: the merge observer's service keeps each merge payload as its state; its
@@ -725,6 +727,10 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   await expect(el(`task-complete-merged-pr-${taskID}`), 'Once green, merge mode should merge the PR and the card should offer completion.').toBeVisible({ timeout: 20_000 })
   expect(merges(playhouse).filter(line => line.includes('\t811\t')), 'The PR is merged once with the first allowed method.').toEqual(['merged\t811\t--squash'])
   expect(record(playhouse, taskID).status, 'Merging leaves the task in Review for the user to complete.').toBe('Review')
+  // The mounted task card plugin hears only its own task's merge.
+  await expect.poll(() => pluginText(el(`merge-count-${taskID}`)).catch(() => ''), { timeout: 10_000, message: "The merged task's card plugin heard its merge." })
+    .toBe('Merge events: 1')
+  expect(await pluginText(el(`merge-count-${refusedID}`)), "Another task's card plugin hears nothing of it.").toBe('Merge events: 0')
   await attachScreenshot(page, MERGE, 'merge-mode-merged-the-green-pr-and-the-card-offers-completion')
 
   // Long past the grace with still no checks (a repository without CI): merge mode still attempts
@@ -754,17 +760,23 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   expect(pluginState(playhouse, 'merge-observer')[refusedID]).toBeUndefined()
   editState(playhouse, '812=unmerged', '812=merged')
   for (let index = 0; index < 2; index++) playhouse.cli('task', 'pr', 'status', refusedID)
+  await expect.poll(() => pluginText(el(`merge-count-${refusedID}`)).catch(() => ''), { timeout: 10_000, message: "The externally merged task's card plugin heard its merge once." })
+    .toBe('Merge events: 1')
   await expect.poll(() => {
     const state = pluginState(playhouse, 'merge-observer')
     return [taskID, refusedID].every(id => state[id]?.targetBranch === 'main')
   }, { timeout: 10_000, message: 'The plugin service receives the merge payload of each task.' }).toBe(true)
+  await openMonitors(page)
   for (const monitor of [direct, external]) {
+    await expect(el(`monitor-unread-${monitor}`), "The Monitors page shows the merge monitor's unread run.").toBeVisible({ timeout: 10_000 })
     await expect.poll(() => (playhouse.cli<{ message?: string }[]>('monitor', 'history', monitor) ?? []).map(entry => entry.message), {
       timeout: 10_000, message: 'Direct and externally confirmed merges each reach their monitor once.'
     }).toEqual(['Poll action ran'])
   }
+  await expect(el(`monitor-status-${unrelated}`), 'A monitor on another target branch never runs.').toContainText('Never run', { timeout: 5_000 })
   expect(playhouse.cli('monitor', 'get', unrelated).lastRun ?? null, 'A monitor on another target branch never runs.').toBeNull()
   await attachScreenshot(page, MERGE, 'direct-and-externally-confirmed-merges-reached-their-monitors')
+  await closeMonitors(page)
 
   // The merged checkmark completes the task: it moves it to Done as the card menu's Move to Done
   // does, asking nothing about its merged pull request (only uncommitted changes would ask).
@@ -773,6 +785,8 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   const mergedWorktree = worktrees(playhouse, taskID)[0].worktreePath
   const uncommitted = git(mergedWorktree, 'status', '--porcelain').trim() !== ''
   await completeMerged.scrollIntoViewIfNeeded()
+  // The card already showed the merge, so completing doesn't ask GitHub again: its answer would now refuse the move.
+  editState(playhouse, '811=merged', '811=unmerged')
   await completeMerged.click()
   if (uncommitted) await el('discard-changes-confirm-button').click({ timeout: 10_000 })
   await expect.poll(() => record(playhouse, taskID).status, { timeout: 15_000, message: 'Completing the merged pull request moves the task to Done.' }).toBe('Done')
@@ -922,6 +936,9 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
   await attachScreenshot(page, RENEW, 'done-archive-lists-the-merged-pr-beside-the-new-one')
   await el(`done-archive-task-${taskID}`).click()
   await expect(page.getByTestId('task-view-title')).toHaveText('Renew merged work UI', { timeout: 10_000 })
+  const archivedHint = el('archived-conversation-follow-up-hint')
+  await expect(archivedHint, "The Done task's conversation says a follow-up reopens it.").toBeVisible({ timeout: 10_000 })
+  await attachScreenshot(page, RENEW, 'the-done-tasks-conversation-shows-the-follow-up-hint')
   let reopenedRecord: TaskRecord | undefined
   await completeTaskWithFixtureAnswers(playhouse, page, taskID, {
     prompt: 'Please make one more change.',
@@ -931,6 +948,12 @@ test('test_merged_task_renew_opens_fresh_worktree_and_new_pr', async ({ playhous
       expect(reopenedRecord.status, 'A follow-up moves the Done task back to In Progress.').toBe('In Progress')
     }
   })
+  // The conversation the follow-up was sent from is still open, and drops its hint without being reopened.
+  await expect(page.getByTestId('task-view-title')).toHaveText('Renew merged work UI')
+  await expect(archivedHint, 'The reopened task is no longer archived.').toHaveCount(0)
+  await openTask(page, 'Renew merged work UI')
+  await expect(page.getByTestId('message-composer'), 'The reopened task shows its composer.').toBeVisible({ timeout: 10_000 })
+  await expect(archivedHint, 'The reopened task is no longer archived.').toHaveCount(0)
   await backToBoard(page)
   expect(pastNumbers(reopenedRecord!)).toEqual([123, 501])
   await expectTaskIn(page, 'Renew merged work UI', 'Review')

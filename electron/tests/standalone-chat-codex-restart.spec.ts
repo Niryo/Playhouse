@@ -11,9 +11,9 @@ import { agentIsAlive, agentManifest, killDaemon } from './support/transcript-re
 const CASE = 'test_standalone_chat_codex_turns_survive_daemon_restart'
 
 /**
- * The native case sends from the chat's composer (Electron 09); here the CLI sends the same
- * messages and is left running. When its daemon dies the open window starts the next daemon
- * while it reconnects, which follows the turn in its shared app-server.
+ * Every message is sent from the chat's composer, and the window's send is in flight when its
+ * daemon dies. The open window starts the next daemon while it reconnects, which follows the turn
+ * in its shared app-server.
  */
 // case-contract: test_standalone_chat_codex_turns_survive_daemon_restart | A Codex standalone chat turn survives daemon restarts, each of its agent messages stored on its own as the turn streamed it. A turn still running in its shared app-server when its daemon dies is followed by the next daemon, and when it ends with close-turn --continues false that daemon files its question and answers once on the new titled page, found from the turn's durable in-flight record and close-turn record, with no page decision left pending. A turn whose daemon and app-server both die after its close-turn opened a new page is filed on that page, with what its stored transcript holds, by the next daemon as it starts, before the next send seeds; that send's fresh page session carries the recovered turn, and the recovery is recorded in diagnostics.
 test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhouse }) => {
@@ -22,7 +22,7 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   const { executable, chat } = launched
   let app: ElectronApplication = launched.app
   let page: Page = launched.page
-  await sendFiledRestartChatTurn(playhouse, executable, chat, 'Name a moon of Mars.')
+  await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   // Each agent message is stored on its own, as the turn streamed it.
   const answer = ['Before restart.', 'After restart.']
@@ -32,7 +32,7 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   // The window reconnects to the next daemon, which follows the running turn; its agent
   // opens a new page with close-turn and finishes.
   const question = 'Could the Android build be split into parallel steps?'
-  await startRestartChatTurn(playhouse, executable, chat, question)
+  await startRestartChatTurn(page, executable, question)
   await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-codex-restart-1-turn-in-flight')
   await closeHeldChatTurn(executable, 'Parallel Android build')
@@ -58,7 +58,7 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   // A turn opens a new page with close-turn; then the window closes, its daemon dies, and
   // its app-server too.
   const lostQuestion = 'Could the iOS build run its tests in parallel?'
-  await startRestartChatTurn(playhouse, executable, chat, lostQuestion)
+  await startRestartChatTurn(page, executable, lostQuestion)
   await closeHeldChatTurn(executable, 'Parallel iOS tests')
   const server = agentManifest(playhouse, 'codex')?.manifest.process
   expect(server, "The chat's turns run on a shared Codex app-server.").toBeTruthy()
@@ -76,7 +76,7 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
 
   // The next daemon files the lost turn from its stored transcript as it starts, before the
   // next send seeds its page's session.
-  const seeded = await sendFiledRestartChatTurn(playhouse, executable, chat, 'Which suite is slowest?')
+  const seeded = await sendFiledRestartChatTurn(page, playhouse, executable, 'Which suite is slowest?')
   expect(pageTexts(playhouse, lostPageID).slice(0, 2), 'The lost Codex turn is filed on the page its close-turn opened.').toEqual([lostQuestion, 'Before restart.'])
   expect(seeded.includes(lostQuestion) && seeded.includes('Before restart.'), "The recovered turn seeds its page's first session.").toBe(true)
   expect(seeded, "Another page's turn never reaches this page's session.").not.toContain(question)

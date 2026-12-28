@@ -69,12 +69,16 @@
   function pointerDown(event: PointerEvent) {
     // A press outside what's open closes it; the next selection or click decides what opens.
     if (layer?.contains(event.target as Node)) return
+    // The side chat's own popovers (its model picker) are drawn outside the layer.
+    if (event.target instanceof Element && event.target.closest('.ph-popover')) return
     if (comments.action === 'sideChat') comments.closeBubble()
     if (comments.selection) comments.dismiss()
   }
 
   function keyDown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || !comments.selection) return
+    // Escape closes an open popover of the side chat first.
+    if (document.querySelector('.ph-popover:not([data-hint])')) return
     event.preventDefault()
     if (comments.action === 'sideChat') comments.closeBubble()
     comments.dismiss()

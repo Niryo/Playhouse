@@ -30,6 +30,8 @@ for command in check download install; do
   if output="$(development_cli update "$command")"; then exit 1; fi
   python3 -c 'import json,sys; assert json.loads(sys.argv[1])["error"]["code"]=="development_build",sys.argv[1]' "$output"
 done
+# Without a Suggestions from folder the window would open on the prompt for one.
+development_cli settings set-parent "$work" >/dev/null
 # The installed window steps aside meanwhile, as the GTK case's does.
 kill "$first_app"
 poll 15 bash -c '! kill -0 "$1" 2>/dev/null' _ "$first_app"

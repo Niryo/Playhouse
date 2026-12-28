@@ -71,14 +71,20 @@ extension CodexAppServerClient {
         return true
     }
 
-    package func getGoal(threadID: String, workspace: ConversationWorkspaceContext) async throws -> ThreadGoal? {
-        try await resumeThreadIfNeeded(id: threadID, workspace: workspace, reusingLoadedThread: true)
+    /// `modelID` and `developerInstructions` are the task's: a Goal call can be what loads the
+    /// thread, and the turns a Goal runs on its own then run with whatever it was loaded with. A
+    /// thread Codex still has open keeps its own model, which is no reason to refuse the call.
+    package func getGoal(threadID: String, workspace: ConversationWorkspaceContext, modelID: String, developerInstructions: String?) async throws -> ThreadGoal? {
+        try await resumeThreadIfNeeded(
+            id: threadID, workspace: workspace, modelID: modelID, developerInstructions: developerInstructions,
+            reusingLoadedThread: true, confirmingModel: false
+        )
         let response = try await request(method: "thread/goal/get", params: ["threadId": threadID])
         guard let value = response["goal"] as? [String: Any] else { return nil }
         return Self.decodeGoal(value)
     }
 
-    package func setGoal(threadID: String, objective: String? = nil, status: String? = nil, workspace: ConversationWorkspaceContext, observeRuntime: Bool = false) async throws -> ThreadGoal? {
+    package func setGoal(threadID: String, objective: String? = nil, status: String? = nil, workspace: ConversationWorkspaceContext, modelID: String, developerInstructions: String?, observeRuntime: Bool = false) async throws -> ThreadGoal? {
         let startRevision = goalTurnStartRevision
         // Only a window's own Goal set follows the turns Codex starts for it; a CLI set on the
         // same app-server just sets the Goal.
@@ -86,7 +92,10 @@ extension CodexAppServerClient {
             followGoalTurns(threadID: threadID)
             goalTurnStartedThreadID = nil
         }
-        try await resumeThreadIfNeeded(id: threadID, workspace: workspace, reusingLoadedThread: true)
+        try await resumeThreadIfNeeded(
+            id: threadID, workspace: workspace, modelID: modelID, developerInstructions: developerInstructions,
+            reusingLoadedThread: true, confirmingModel: false
+        )
         var params: [String: Any] = ["threadId": threadID]
         if let objective { params["objective"] = objective }
         if let status { params["status"] = status }
@@ -100,8 +109,11 @@ extension CodexAppServerClient {
         return Self.decodeGoal(value)
     }
 
-    package func clearGoal(threadID: String, workspace: ConversationWorkspaceContext) async throws {
-        try await resumeThreadIfNeeded(id: threadID, workspace: workspace, reusingLoadedThread: true)
+    package func clearGoal(threadID: String, workspace: ConversationWorkspaceContext, modelID: String, developerInstructions: String?) async throws {
+        try await resumeThreadIfNeeded(
+            id: threadID, workspace: workspace, modelID: modelID, developerInstructions: developerInstructions,
+            reusingLoadedThread: true, confirmingModel: false
+        )
         _ = try await request(method: "thread/goal/clear", params: ["threadId": threadID])
     }
 

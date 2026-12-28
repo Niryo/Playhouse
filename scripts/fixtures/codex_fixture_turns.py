@@ -161,7 +161,7 @@ def start_turn(runtime, _session_state, message):
         saved = _session_state.serial_history()
         _session_state.instructions = (
             _session_state.turn_history.get("developerInstructions")
-            or saved.get("threadStartDeveloperInstructions")
+            or _protocol.thread_instructions(saved, runtime.THREAD_ID)
             or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1])
             or ""
         )
@@ -237,7 +237,7 @@ def start_turn(runtime, _session_state, message):
         saved = _session_state.serial_history()
         _session_state.instructions = (
             _session_state.turn_history.get("developerInstructions")
-            or saved.get("threadStartDeveloperInstructions")
+            or _protocol.thread_instructions(saved, runtime.THREAD_ID)
             or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1])
             or ""
         )

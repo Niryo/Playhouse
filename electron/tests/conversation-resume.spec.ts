@@ -5,6 +5,8 @@ import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
 import { noTurnIsRunning, scrollTranscriptUntilExists } from './support/transcript-history'
+import { selectMessageText, sendSideChatMessage, waitForSideChatBubble } from './support/sideChats'
+import { waitForStableFrame } from './support/transcript-live'
 import { fixtureHistory, transcriptContains, transcriptMessage, visibleText } from './support/transcript-live'
 import { revealAllMessages } from './support/transcript-tools'
 import { conversationTurnLock, isLockHeld } from './support/locks'
@@ -16,8 +18,8 @@ import { assistantRows, daemonPID, processRunning, relaunch, resolved, restartPr
  * daemon serves from the local store.
  *
  * The native cases type into the composer and click Send, answer the Codex fixture's questions in
- * the question form and switch providers from the composer's menu, and so do these. The side chat
- * bubble is Electron 10's, so `conversation side-chat` stands in for it.
+ * the question form and switch providers from the composer's menu, and ask in the side chat bubble
+ * opened on a reply's selected text, and so do these.
  */
 
 const story = 'BISCUIT-7 waited by the gate every evening. One night the boy finally came home.'
@@ -277,20 +279,25 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
   const replies = ordinaryMessages(playhouse.cli('conversation', 'history', taskID).messages ?? []).filter(message => message.role === 'assistant')
   const reply = replies.at(-1)
   expect(reply, 'The story turn stored a reply.').toBeTruthy()
-  await expect(page.getByTestId(`assistant-message-${reply.id}`), 'The story reply should be visible.').toBeAttached({ timeout: 10_000 })
-  // A side chat forks the session from, and keeps, the folder the session recorded. The native
-  // case selects the reply's text and asks in the side chat bubble, which the conversation-panels
-  // port brings; here `conversation side-chat` opens it on the same selection and continues it.
-  // OUTSTANDING (Electron 10): the side chat bubble, its two answers and closing it with Escape.
-  const opened = playhouse.cli('conversation', 'side-chat', taskID, '--selection', String(reply.text), '--message', 'Why a dog?')
+  const replyText = page.getByTestId(`assistant-message-${reply.id}`)
+  await expect(replyText, 'The story reply should be visible.').toBeAttached({ timeout: 10_000 })
+  expect(await scrollTranscriptUntilExists(page, replyText)).toBe(true)
+  expect(await waitForStableFrame(replyText), 'The reply should settle before its text is selected.').toBe(true)
+  // A side chat forks the session from, and keeps, the folder the session recorded: the reply's
+  // text is selected and asked about in the side chat bubble, twice, then Escape closes it.
+  const selection = await selectMessageText(page, replyText, story)
+  await waitForSideChatBubble(page, CASE, selection.bounds)
+  await sendSideChatMessage(page, 'Why a dog?', 1, 'Side chat about')
   const fork = await historyTurn(turn => turn.forkedFrom === first.sessionID, 'The side chat turn should be recorded.')
   expect(resolved(fork.cwd), 'A side chat forks a rootless session in its recorded folder.').toBe(resolved(parent))
-  playhouse.cli('conversation', 'side-chat', taskID, '--side-chat', opened.sideChatID, '--message', 'And then?')
+  await sendSideChatMessage(page, 'And then?', 3, 'Side chat follow-up 2 on')
   const followUp = await historyTurn(turn => String(turn.userText ?? '').includes('And then?'), 'The side chat follow-up should be recorded.')
   expect(followUp.sessionID).toBe(fork.sessionID)
   expect(followUp.resumed).toBe(true)
   expect(resolved(followUp.cwd), "A continued side chat resumes in its fork's recorded folder.").toBe(resolved(parent))
-  await attachScreenshot(page, CASE, 'Rootless Claude task after its side chat continued in its recorded folder')
+  await attachScreenshot(page, CASE, 'Side chat on a rootless Claude task continued in its recorded folder')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('side-chat-bubble'), 'Escape should close the side chat bubble.').toHaveCount(0, { timeout: 5_000 })
   const resumed = await sendIn('Rootless Claude resume', 'Please inspect the workspace.')
   expect(resumed.resumed).toBe(true)
   expect(resumed.sessionID).toBe(first.sessionID)

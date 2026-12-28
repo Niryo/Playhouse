@@ -6,20 +6,21 @@ import {
 import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachPopoverScreenshot, attachScreenshot, card } from './support/board'
+import { attachRegionScreenshot } from './support/chatPages'
 import { git } from './support/git'
 import { conversationTurnLock, holdLock, taskOperationLock } from './support/locks'
 import { expect, fixtureTaskPrompt, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The task header's repositories, worktrees and their settings (PlayhouseUITests+Cases07, 08 and
  * 30): a chip per repository, its settings popover (branch, branch-from, merge target, the
  * worktree menu, Remove worktree and Add worktree), the +N overflow and the remove badge, through
  * the daemon's `task repository` operations, with the CLI changes the native cases make between.
- * The native cases send their turns from the composer and answer the fixture's questions in the
- * conversation, which Electron 08 and 09 port; here completeTaskWithFixtureAnswers sends the same
- * turn and answers through the CLI. Repository settings are shared Playhouse workspace logic, so
- * one representative provider (the Codex fixture) covers them, as the native cases do.
+ * Turns are sent from the composer and the fixture's questions answered in the conversation
+ * (completeTaskWithFixtureAnswers), as the native cases do. Repository settings are shared
+ * Playhouse workspace logic, so one representative provider (the Codex fixture) covers them.
  */
 
 type Worktree = Record<string, any> & { repositoryPath: string; worktreePath: string; branch: string; isPending: boolean }
@@ -67,6 +68,7 @@ async function openTask(page: Page, title: string) {
   // Pressed where the title is: a card's pull request controls can cover its centre.
   await card(page, title).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 /** replaceText: a TextField atom's input, its text replaced. */
@@ -284,6 +286,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await expect(firstChoice).toBeVisible({ timeout: 5_000 })
   await expect(el('conversation-repository-worktree-second-line')).toBeVisible()
   await attachScreenshot(page, SEVERAL, 'the-branch-menu-lists-every-worktree-of-the-repository')
+  await attachRegionScreenshot(page, SEVERAL, [firstChoice, el('conversation-repository-worktree-second-line')], 'the-open-branch-menu')
   await firstChoice.click()
   await expect(branchValue, 'Choosing the first branch shows its settings.').toContainText(firstBranch, { timeout: 5_000 })
   await expect(el('conversation-repository-settings-locked'), 'A started worktree\'s settings stay read-only.').toBeVisible()
@@ -456,6 +459,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await worktreeMenu.click()
   for (const branch of startedBranches) await expect(el(`conversation-repository-worktree-${branch}`)).toBeVisible({ timeout: 10_000 })
   await attachScreenshot(page, SEVERAL, 'both-started-worktrees-of-the-repeated-repository-in-its-branch-menu')
+  await attachRegionScreenshot(page, SEVERAL, startedBranches.map(branch => el(`conversation-repository-worktree-${branch}`)), 'the-started-worktrees-in-the-branch-menu')
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
   await expect(branchValue).toHaveCount(0, { timeout: 5_000 })

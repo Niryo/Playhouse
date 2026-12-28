@@ -98,7 +98,7 @@ package final class TranscriptScrollController {
     private var intent = Intent.reading(nil)
     private var last: Metrics?
     private var isApplying = false
-    private var isKeptAliveHidden = false
+    package private(set) var isKeptAliveHidden = false
     /// Older messages were revealed and have not laid out yet.
     private var isRevealPending = false
     /// Newer messages were revealed below a window that ends early and have not laid out yet.
