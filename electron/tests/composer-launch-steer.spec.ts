@@ -3,7 +3,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { holdLock, taskOperationLock, type HeldLock } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
-import { clickStop, openTask, returnToBoard } from './support/transcript'
+import { clickStop, openTask, returnToBoard, scrollView } from './support/transcript'
 import { scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, transcriptContains, transcriptMessage, until, visibleText, waitForStableFrame } from './support/transcript-live'
 import { createOpenCodeTask, historyTexts, jsonLines, openCodeServerTurns, openTaskFromAnywhere, useOpenCodeFixture, waitForOpenCodeTurn, waitForStatus } from './support/transcript-opencode'
@@ -74,9 +74,17 @@ const userBubbles = (page: Page, text: string) =>
 const assistantBubbles = (page: Page, text: string) =>
   page.locator(`[data-testid^="assistant-message-"][aria-label=${JSON.stringify(text)}]`)
 
-/** The rendered frame of the first match, or NaNs (which fail every comparison) while it isn't laid out. */
+/**
+ * The rendered frame of the first match. A streamed row can be redrawn between finding it and reading
+ * its frame, so a missing frame is read again; NaNs, which fail every comparison, if it stays missing.
+ */
 async function box(locator: Locator) {
-  return (await locator.first().boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const frame = await locator.first().boundingBox()
+    if (frame) return frame
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return { x: NaN, y: NaN, width: NaN, height: NaN }
 }
 const maxY = (frame: { y: number; height: number }) => frame.y + frame.height
 
@@ -303,8 +311,8 @@ test('test_codex_stop_during_turn_launch_stops_before_agent_starts', async ({ pl
     const pendingSend = playhouse.startCLI({}, 'conversation', 'send', pendingTask, '--message', prompt)
     await waitForFile(`${executable}.thread-start-ready`, 15_000, 'Codex should hold the CLI send while starting the thread.')
     await openTaskFromAnywhere(page, pendingTitle)
-    // The native openTask returns once the conversation has loaded; here the bubble is awaited.
-    await expect(transcriptMessage(page, prompt)).toBeAttached({ timeout: 10_000 })
+    await expect(scrollView(page)).not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
+    expect(await transcriptMessage(page, prompt).count(), 'The loaded conversation shows the pending prompt at once.').toBe(1)
     expect(await userMessageGroups(page).count()).toBe(1)
     await attachScreenshot(page, CASE, 'launch-pending-prompt-on-open')
     const pendingStop = playhouse.startCLI({}, 'conversation', 'stop', pendingTask)

@@ -1,8 +1,10 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { activateOtherAppThenReturn } from './support/screen'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, expectTaskIn } from './support/board'
+import { decodePNG, inkColor } from './support/pixels'
 import { git } from './support/git'
 import { closeMonitors, openMonitors } from './support/monitorsPage'
 import { expect, test, type Playhouse } from './support/playhouse'
@@ -167,34 +169,13 @@ async function selectMode(page: Page, taskID: string, mode: string) {
   await expect.poll(() => pillValue(page, taskID), { timeout: 5_000, message: `The pill should fold back onto ${mode}.` }).toBe(mode)
 }
 
-/** activateOtherAppThenReturn: the window loses focus to nothing of the app's own and comes back, raising app.focus. */
-async function leaveAndReturn(app: ElectronApplication) {
-  const left = await app.evaluate(async ({ BrowserWindow }) => {
-    const window = BrowserWindow.getAllWindows()[0]
-    window.minimize()
-    const deadline = Date.now() + 5_000
-    while (BrowserWindow.getFocusedWindow() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
-    const unfocused = BrowserWindow.getFocusedWindow() === null
-    // Let the app's blur handler see that no window of its own has focus.
-    await new Promise(resolve => setTimeout(resolve, 200))
-    window.restore()
-    window.show()
-    window.focus()
-    return unfocused
-  })
-  expect(left, 'Another app comes to the front.').toBe(true)
-}
-
-/** The colour a pull request number is drawn in, as [r, g, b]. */
-const numberColor = (link: Locator) => link.evaluate(element => {
-  const leaf = [...element.querySelectorAll('*')].filter(node => node.children.length === 0 && node.textContent?.trim().startsWith('#')).pop() ?? element
-  return (getComputedStyle(leaf).color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number)
-})
-/** assertPullRequestNumberColor: merged reads purple, open green. */
+/** assertPullRequestNumberColor: merged is drawn purple, open green. */
 async function expectNumberColor(link: Locator, state: 'merged' | 'open') {
-  const [r, g, b] = await numberColor(link)
-  if (state === 'merged') expect(r > g && b > g, `A merged pull request's number is purple: rgb(${r}, ${g}, ${b})`).toBe(true)
-  else expect(g > r && g > b, `An open pull request's number is green: rgb(${r}, ${g}, ${b})`).toBe(true)
+  const ink = inkColor(decodePNG(await link.screenshot({ scale: 'css', animations: 'disabled' })))
+  expect(ink, "The pull request's number is drawn in a colour.").toBeTruthy()
+  const [r, g, b] = ink!
+  if (state === 'merged') expect(r > g && b > g, `A merged pull request's number is purple: ${ink}`).toBe(true)
+  else expect(g > r + 0.1 && g > b + 0.1, `An open pull request's number is green: ${ink}`).toBe(true)
 }
 
 const box = async (locator: Locator) => (await locator.boundingBox())!
@@ -417,7 +398,7 @@ os.replace(staging.name, path)
 
 const CHOSEN = 'test_pull_request_mode_chosen_in_review_opens_pull_request'
 // case-contract: test_pull_request_mode_chosen_in_review_opens_pull_request | A task that reached Review in Manual mode with no pull request gets one when another mode is chosen for it in Review, with no click: choosing a mode there does what reaching Review in it would. While its branch can't be published (no Git remote), choosing Green opens nothing and records the failure, and a Green pass that then finds no linked pull request (here on focus) records that and stops instead of polling. Once the branch is publishable, choosing PR opens the pull request exactly once and starts no autopilot pass, and choosing Merge afterward opens no second one and merges the green pull request; the task stays in Review.
-test('test_pull_request_mode_chosen_in_review_opens_pull_request', async ({ playhouse }) => {
+test('test_pull_request_mode_chosen_in_review_opens_pull_request', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   playhouse.ghFixture([])
@@ -447,7 +428,7 @@ test('test_pull_request_mode_chosen_in_review_opens_pull_request', async ({ play
   expect(createdNumbers(playhouse)).toEqual([])
   expect(taskEvents('plugin.pull_request_mode.follow'), "A pull request that couldn't be opened isn't followed.").toEqual([])
   // A Green pass with no linked pull request (here on focus) stops: nothing it can poll for would link one.
-  await leaveAndReturn(app)
+  expect(await activateOtherAppThenReturn(app), 'Another app comes to the front and Playhouse returns.').toBe(true)
   await expect.poll(() => taskEvents('plugin.pull_request_mode.no_pull_request', { trigger: 'focus' }).length, { timeout: 15_000, message: 'A pass with no linked pull request says so.' }).toBeGreaterThan(0)
   await expect.poll(() => taskEvents('plugin.pull_request_mode.followed', { trigger: 'focus' }).at(-1)?.action, { timeout: 10_000 }).toBe('inactive')
   expect(await staysFalse(() => taskEvents('plugin.pull_request_mode.follow', { trigger: 'poll' }).length > 0, 5_000), "A pass with no linked pull request isn't polled again.").toBe(true)
@@ -791,6 +772,10 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   if (uncommitted) await el('discard-changes-confirm-button').click({ timeout: 10_000 })
   await expect.poll(() => record(playhouse, taskID).status, { timeout: 15_000, message: 'Completing the merged pull request moves the task to Done.' }).toBe('Done')
   await expect(alertNamed(page, 'This task has an unmerged pull request'), 'A merged pull request needs no confirmation.').toHaveCount(0)
+  await expect(el(`task-card-${taskID}`), 'The completed card leaves the board.').toHaveCount(0, { timeout: 10_000 })
+  for (const monitor of [direct, external]) {
+    expect((playhouse.cli<{ message?: string }[]>('monitor', 'history', monitor) ?? []).map(entry => entry.message), 'Completing the task runs no monitor again.').toEqual(['Poll action ran'])
+  }
   await el('done-archive-button').click()
   await expect(el(`done-archive-task-${taskID}`), 'The completed task is listed in the Done archive.').toBeVisible({ timeout: 10_000 })
   await attachScreenshot(page, MERGE, 'completing-the-merged-pr-moved-the-task-to-the-done-archive')

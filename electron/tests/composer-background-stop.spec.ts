@@ -34,6 +34,16 @@ const backgroundWorkConfirmation = (page: Page) => page.getByRole('alertdialog',
 
 const CASE = 'test_claude_confirms_stop_of_background_process'
 
+/** assertMenuRowsUnique: every row of the open provider menu has its own identifier and title. */
+async function expectMenuRowsUnique(page: Page) {
+  const rows = await page.getByRole('menu').locator('[role^="menuitem"]').evaluateAll(items => items.map(item =>
+    ({ id: item.getAttribute('data-testid') ?? '', title: item.textContent?.trim() ?? '' })))
+  expect(rows.length, 'The menu lists its providers.').toBeGreaterThan(1)
+  expect(rows.every(row => row.id && row.title), `Every row is named: ${JSON.stringify(rows)}`).toBe(true)
+  expect(new Set(rows.map(row => row.id)).size, `Each row is listed once: ${JSON.stringify(rows)}`).toBe(rows.length)
+  expect(new Set(rows.map(row => row.title)).size, `Each row is titled once: ${JSON.stringify(rows)}`).toBe(rows.length)
+}
+
 // case-contract: test_claude_confirms_stop_of_background_process | Stopping a Claude turn with a running background process asks for confirmation. Declining keeps the turn and its process alive. Confirming stops the turn and kills its child even when the child is in a separate process group. A provider switch can then be saved, and a fresh task read keeps the selected provider and Waiting Response status.
 test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) => {
   test.setTimeout(120_000)
@@ -93,8 +103,7 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
     await menu.click()
     const choice = page.getByTestId('conversation-provider-codex')
     await expect(choice).toBeVisible({ timeout: 5_000 })
-    // assertMenuRowsUnique
-    for (const id of ['codex', 'claude', 'opencode']) expect(await page.getByTestId(`conversation-provider-${id}`).count(), `The ${id} row appears at most once.`).toBeLessThanOrEqual(1)
+    await expectMenuRowsUnique(page)
     await choice.click()
     await expect.poll(() => taskRecord(playhouse, taskID).conversationProvider, {
       timeout: 15_000, message: 'Selecting a different provider should save after Stop even without a terminal event.'
@@ -158,11 +167,11 @@ test('test_codex_confirms_stop_of_active_background_terminal', async ({ playhous
 
     // switchProviderAfterStop(taskID:provider: "claude")
     const menu = page.getByTestId('conversation-provider-menu')
-    await expect(menu).toBeEnabled({ timeout: 15_000 })
+    await expect(menu).toBeEnabled({ timeout: 5_000 })
     await menu.click()
     const choice = page.getByTestId('conversation-provider-claude')
     await expect(choice).toBeVisible({ timeout: 5_000 })
-    for (const id of ['codex', 'claude', 'opencode']) expect(await page.getByTestId(`conversation-provider-${id}`).count(), `The ${id} row appears at most once.`).toBeLessThanOrEqual(1)
+    await expectMenuRowsUnique(page)
     await choice.click()
     await expect.poll(() => taskRecord(playhouse, taskID).conversationProvider, {
       timeout: 15_000, message: 'Selecting Claude should save after Stop even though the interrupt is unanswered.'

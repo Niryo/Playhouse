@@ -140,9 +140,6 @@ export function turnIsActive(playhouse: Playhouse, taskID: string, provider: 'cl
   return (runtime?.activeThreadIDs ?? []).includes(thread)
 }
 
-/** noTurnIsRunning: the daemon runs no conversation turn. */
-export const noTurnIsRunning = (playhouse: Playhouse) => (playhouse.cli('conversation', 'runtime').turns?.length ?? 0) === 0
-
 /** Element frame helpers: the top and bottom of a locator's box (undefined when not laid out). */
 export async function frame(locator: Locator) {
   return (await locator.first().boundingBox()) ?? undefined

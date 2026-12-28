@@ -9,7 +9,7 @@ import {
   until, valueOf,
   newestTurnAtEnd, spaceUnderLoadedEnd,
 } from './support/chatPages'
-import { noTurnIsRunning } from './support/transcript-history'
+import { noTurnIsRunning } from './support/transcript-live'
 
 /**
  * The standalone chat's page labels (PageAnchors.svelte): the folded handle, a quick pass, the
@@ -261,6 +261,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   expect(Math.abs(labelsFrame.height - 332), 'The column is as tall as 10 labels.').toBeLessThanOrEqual(3)
   expect(labelsFrame.height, 'The column stops at 10 labels with transcript height to spare.').toBeLessThan(viewport.height - 52 - 8)
   expect(await column().evaluate((element: HTMLElement) => element.offsetWidth - element.clientWidth), 'The labels scroll without a scroll bar.').toBe(0)
+  expect(await column().evaluate(element => getComputedStyle(element).scrollbarWidth), 'Not even an overlay scroll bar is drawn over the labels.').toBe('none')
   const longFrame = await frameOf(label(longTitle))
   const harborFrame = await frameOf(label('Harbor'))
   expect(longFrame.x + longFrame.width, 'A long title is cut to the labels\' width instead of running under the messages.').toBeLessThanOrEqual(labelsFrame.x + labelsFrame.width + 1)
@@ -439,7 +440,8 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   writeFileSync(launchPause, '')
   const composer = chatSidebar(page).getByTestId('message-composer')
   await composer.click()
-  await composer.fill('What did we say before?')
+  await page.keyboard.type('What did we say before?')
+  await expect(composer, 'The composer holds the typed message.').toHaveValue('What did we say before?')
   const sendButton = chatSidebar(page).getByTestId('send-message-button')
   await expect(sendButton, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 5_000 })
   await sendButton.click()
@@ -450,7 +452,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   expect(await exists(recallGlaciers()), 'An earlier page offers no Recall while a turn runs.').toBe(false)
   await attachScreenshot(page, CASE, 'chat-page-recall-hidden-while-turn-runs')
   writeFileSync(launchRelease, '')
-  expect(await until(() => fixtureTurns(executable, 'What did we say before?').length > 0 && noTurnIsRunning(playhouse), 60_000),
+  expect(await until(async () => fixtureTurns(executable, 'What did we say before?').length > 0 && await noTurnIsRunning(playhouse, page), 60_000),
     'The recalling turn should finish.').toBe(true)
   rmSync(launchPause, { force: true })
   // At the chat's end its newest turn follows TranscriptLayout, as a task's conversation does: a

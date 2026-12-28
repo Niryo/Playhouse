@@ -3,8 +3,7 @@ import type { Page } from '@playwright/test'
 import { attachScreenshot, expectTaskIn } from './support/board'
 import { expect, fixtureTaskPrompt, test } from './support/playhouse'
 import { openTask, returnToBoard, revealWholeTranscript } from './support/transcript'
-import { fixtureHistory, fixtureTurnCount, replyContaining, transcriptMessage } from './support/transcript-live'
-import { noTurnIsRunning } from './support/transcript-history'
+import { fixtureHistory, fixtureTurnCount, replyContaining, transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 import { disclosure, expandActivityDetails, exists, waitForFile } from './support/transcript-tools'
 import { diagnosticsText, historyMessages, taskRecord, taskStatus, userMessageContaining } from './support/transcript-turns'
 
@@ -55,7 +54,7 @@ test('test_conversation_runs_concurrent_claude_sends_in_parallel', async ({ play
     // An earlier turn with a tool call stays inline above the held turn; it is not this turn's activity.
     const earlierPrompt = 'Summarize the release notes.'
     await sendFromComposer(page, earlierPrompt)
-    await expect.poll(() => fixtureTurnCount(executable, earlierPrompt) > 0 && noTurnIsRunning(playhouse), {
+    await expect.poll(async () => fixtureTurnCount(executable, earlierPrompt) > 0 && await noTurnIsRunning(playhouse, page), {
       timeout: 30_000, message: 'The earlier tool-using turn should finish before the held turn starts.'
     }).toBe(true)
     const earlierActivityIDs = new Set<string>((playhouse.cli('conversation', 'history', firstID).activities ?? []).map((activity: any) => activity.id))
@@ -251,7 +250,11 @@ test('test_conversation_serializes_concurrent_sends', async ({ playhouse }) => {
       timeout: 15_000, message: 'The UI send should finish after the fixture is released.'
     }).toBe(true)
     await waitForFile(secondStarted, 15_000, 'The CLI send should start after the UI turn releases its reservation.')
-    expect((await secondTurn.finish(60_000)).response.ok).toBe(true)
+    const second = await secondTurn.finish(60_000)
+    expect(second.status).toBe(0)
+    expect(second.response.ok).toBe(true)
+    await expect(page.getByTestId('send-message-button'), 'Send returns in the window once both turns have ended.').toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('pause-response-button')).toHaveCount(0)
 
     expect(exists(secondStarted), 'The second app-server turn should begin after the first releases its reservation.').toBe(true)
     const saved = fixtureHistory(executable)

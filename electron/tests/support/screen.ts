@@ -7,13 +7,14 @@
  * to use (macOS only).
  * Rectangles are in screen points with a top-left origin, as Electron's window bounds are.
  */
-import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decodePNG, pixel, type Bitmap } from './pixels'
+import { refocusApp } from './pluginServices'
 
 export type Rect = { x: number; y: number; width: number; height: number }
 
@@ -91,6 +92,42 @@ export async function bringToFront(app: ElectronApplication) {
   systemUI('front', await appPID(app))
 }
 
+let finderPID = 0
+/**
+ * activateOtherAppThenReturn: Finder comes to the front and then the app does again, as a person
+ * switches apps. Quick enough to repeat within a probe's cooldown, unlike minimizing the window
+ * (refocusApp), which Linux uses as it has no other app to switch to. Returns whether the app came back.
+ */
+export async function activateOtherAppThenReturn(app: ElectronApplication): Promise<boolean> {
+  if (process.platform !== 'darwin') {
+    await refocusApp(app)
+    return true
+  }
+  finderPID ||= automation<number>(`ObjC.import('AppKit')
+    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.finder')
+    JSON.stringify(apps.count ? apps.objectAtIndex(0).processIdentifier : 0)`)
+  if (!finderPID) throw Error('Finder is not running.')
+  systemUI('front', finderPID)
+  const deadline = Date.now() + 5_000
+  const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() !== null)
+  while (await focused()) {
+    if (Date.now() > deadline) throw Error('The app did not leave the front.')
+    await new Promise(resolve => setTimeout(resolve, 30))
+  }
+  // The app counts as left once no window of its own takes the focus (main's 100 ms).
+  await new Promise(resolve => setTimeout(resolve, 150))
+  await bringToFront(app)
+  const back = Date.now() + 5_000
+  while (!(await focused()) && Date.now() < back) await new Promise(resolve => setTimeout(resolve, 30))
+  return focused()
+}
+
+/** Brings the app to the front with the window it last had in front, which its menus then act on. */
+async function bringForward(app: ElectronApplication) {
+  await app.evaluate(({ app: electron }) => electron.focus({ steal: true }))
+  systemUI('front', await appPID(app))
+}
+
 export type MenuFrames = { title: Rect; menu: Rect; rows: (Rect & { name: string | null })[] }
 
 /** The frames of the menu bar titles named `titles`. */
@@ -111,6 +148,36 @@ export function menuBarMenuOpen(pid: number): boolean {
 /** Presses Escape as the keyboard does, for whatever has the system's key focus (a menu, a sheet). */
 export function pressEscape() {
   systemUI('escape', process.pid)
+}
+
+/** The key codes of the shortcuts the cases press. */
+const commandKeys = { ',': '43', w: '13', v: '9' } as const
+
+/** Presses Command and `key` as the keyboard does, for the app in front: its menu bar takes the shortcut. */
+export async function pressCommandKey(app: ElectronApplication, key: keyof typeof commandKeys) {
+  await bringForward(app)
+  systemUI('command-key', process.pid, commandKeys[key])
+}
+
+/**
+ * Whether the running case may use the real menu bar and keyboard: on macOS, with the app-focus
+ * lock its annotation takes, so no other worker's app is in front.
+ */
+export const ownsMenuBar = () => process.platform === 'darwin' && test.info().annotations.some(annotation => annotation.type === 'app-focus')
+
+/** Chooses an item of the app's menu bar, through its submenus, as a person does. */
+export async function chooseMenuItem(app: ElectronApplication, path: string[]) {
+  await bringForward(app)
+  // macOS titles the app menu after the running bundle, whatever its label says.
+  if (path[0] === 'Playhouse') systemUI('app-menu-item', await appPID(app), path[1])
+  else systemUI('menu-item', await appPID(app), ...path)
+}
+
+/** Pastes `text` from the system clipboard into the field with the keyboard's focus. */
+export async function pasteText(app: ElectronApplication, page: Page, text: string) {
+  await app.evaluate(({ clipboard }, value) => clipboard.writeText(value), text)
+  if (ownsMenuBar()) await pressCommandKey(app, 'v')
+  else await page.keyboard.press('ControlOrMeta+V')
 }
 
 /** How many sheets the app's front window shows (the folder chooser). */

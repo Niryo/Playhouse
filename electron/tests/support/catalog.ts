@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, type Playhouse } from './playhouse'
+import { chooseMenuItem, ownsMenuBar } from './screen'
 
 /**
  * The Linux title bar's path to each menu bar command: Linux has no menu bar, so a person opens
@@ -16,13 +17,30 @@ const titleBarPaths: Record<string, string[]> = {
 
 /**
  * Picks a menu bar command by its menu item ID, as a person does: from the macOS menu bar, or
- * from the board window's title bar on Linux.
+ * from the board window's title bar on Linux. A case that holds the app-focus lock uses the real
+ * menu bar; the others, which run beside other apps, have the menu's own item clicked.
  */
 export async function clickMenuItem(app: ElectronApplication, id: string) {
   if (process.platform === 'linux' && id !== 'plugin-catalog') {
     const board = app.windows().find(window => !window.url().endsWith('#catalog'))
     if (!board || !titleBarPaths[id]) throw Error(`No title bar path to ${id}`)
     for (const testID of titleBarPaths[id]) await board.getByTestId(testID).click()
+    return
+  }
+  if (ownsMenuBar()) {
+    const path = await app.evaluate(({ Menu }, itemID) => {
+      const find = (items: Electron.MenuItem[], above: string[]): string[] | undefined => {
+        for (const item of items) {
+          if (item.id === itemID) return [...above, item.label]
+          const found = item.submenu && find(item.submenu.items, [...above, item.label])
+          if (found) return found
+        }
+        return undefined
+      }
+      return find(Menu.getApplicationMenu()?.items ?? [], [])
+    }, id)
+    if (!path) throw Error(`No menu item ${id}`)
+    await chooseMenuItem(app, path)
     return
   }
   await app.evaluate(({ BrowserWindow, Menu }, itemID) => {
@@ -36,6 +54,13 @@ export async function clickMenuItem(app: ElectronApplication, id: string) {
 /** Whether the Debug ▸ Highlight Native Atoms item is checked. */
 export async function highlightChecked(app: ElectronApplication) {
   return app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('highlight-native-atoms')?.checked === true)
+}
+
+/** Whether the item gets the given check within 5 seconds: a press in the real menu bar reaches the app a moment later. */
+export async function highlightSettles(app: ElectronApplication, checked: boolean) {
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; await new Promise(resolve => setTimeout(resolve, 50)))
+    if (await highlightChecked(app) === checked) return true
+  return false
 }
 
 /** Plugins ▸ Plugin Catalog: opens (or focuses) the catalog window and returns its page. */

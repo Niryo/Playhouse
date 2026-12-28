@@ -9,10 +9,11 @@ import {
 import { blueGlyphExtent } from './support/b-conversation'
 import { expect, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
-import { openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
+import { openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, scrollView, wheel } from './support/transcript'
 import { frame, revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { waitForStableFrame } from './support/transcript-live'
 import { relaunch } from './support/transcript-resume'
+import { waitForSideChatBubble } from './support/sideChats'
 
 /**
  * Ordered comments on conversation text and the numbered replies to them (PlayhouseUITests+Cases14).
@@ -127,7 +128,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const userView = () => page.getByTestId(`user-message-${sourceID}`)
   expect(await scrollTranscriptUntilExists(page, userView())).toBe(true)
   // The message is the transcript's first, so its top is the transcript's.
-  await scrollView(page).evaluate(element => { element.scrollTop = 0 })
+  await wheel(page, -40_000)
   expect(await waitForStableFrame(userView()), "The first message should settle at the transcript's top.").toBe(true)
   const transcriptBox = (await scrollView(page).boundingBox())!
   const userBox = (await frame(userView()))!
@@ -154,14 +155,14 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await expect(initialPill.pill, 'The Comment and Side chat actions should be one pill.').toBeVisible()
   await attachElementScreenshot(initialPill.pill, CASE, 'Divided Comment and Side chat pill')
   await attachElementScreenshot(scrollView(page), CASE, "Selection pill pinned above the transcript's first message (transcript)")
-  const selectionBox = await page.evaluate(() => { const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect(); return { left: rect.left, right: rect.right } })
-  await initialPill.sideChat.click()
-  const initialBubble = page.getByTestId('side-chat-bubble')
-  await expect(initialBubble, "The pill's Side chat should open the side chat bubble.").toBeVisible({ timeout: 8_000 })
-  await expect(initialPill.pill, 'Opening the bubble hides the pill.').toHaveCount(0)
+  expect(pillBox.y, "Without room above it, the pill is pinned at the transcript's top edge.").toBeLessThanOrEqual(transcriptBox.y + 12)
+  const selectionBox = await page.evaluate(() => {
+    const { x, y, width, height } = window.getSelection()!.getRangeAt(0).getBoundingClientRect()
+    return { x, y, width, height }
+  })
+  const initialBubble = await waitForSideChatBubble(page, CASE, selectionBox, undefined, { userMessage: true, centered: true })
   const bubbleBox = (await frame(initialBubble))!
-  expect(bubbleBox.x < selectionBox.right && bubbleBox.x + bubbleBox.width > selectionBox.left, 'The bubble should open at the selected lines.').toBe(true)
-  expect(Math.abs(bubbleBox.x + bubbleBox.width / 2 - (selectionBox.left + selectionBox.right) / 2), 'The bubble should be centred on the selection.').toBeLessThanOrEqual(24)
+  expect(Math.abs(bubbleBox.x + bubbleBox.width / 2 - (selectionBox.x + selectionBox.width / 2)), 'The bubble should be centred on the selection.').toBeLessThanOrEqual(24)
   await expect(page.getByTestId('side-chat-input')).toBeVisible({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await expect(initialBubble, 'Escape should close the side chat bubble.').toHaveCount(0, { timeout: 5_000 })

@@ -106,7 +106,10 @@ export class Playhouse {
 
   cliFailureWith(environment: NodeJS.ProcessEnv, ...args: string[]): CLIFailure {
     const { result, response } = this.run(args, environment)
-    expect(result.status, `CLI ${args.join(' ')} should fail`).not.toBe(0)
+    // The CLI's exit status names the kind of failure (PlayhouseCLIUtilities.exitStatus).
+    const statuses: Record<string, number> = { invalid_argument: 2, unsupported_version: 2, unknown_command: 2, not_found: 3, service_unavailable: 69 }
+    expect(result.status, `CLI ${args.join(' ')} should fail with its error's exit status: ${result.stdout} ${result.stderr}`)
+      .toBe(statuses[response.error?.code ?? ''] ?? 1)
     return { ok: response.ok, status: result.status, code: response.error?.code, message: response.error?.message }
   }
 

@@ -12,15 +12,6 @@ import { conversationRows, scrollMetrics, scrollValue, scrollView, wheel } from 
  * renders only near the viewport (scrollTranscriptUntilExists, revealInConversation).
  */
 
-/** noTurnIsRunning, from the daemon alone (transcript-live's also reads the composer's Stop button). */
-export function noTurnIsRunning(playhouse: Playhouse): boolean {
-  try {
-    return (playhouse.cli('conversation', 'runtime').activeThreadIDs ?? []).length === 0
-  } catch {
-    return false
-  }
-}
-
 /** fixtureTurnCount: the turns a provider fixture recorded whose prompt contains `text`. */
 export function fixtureTurnCount(executable: string, text: string): number {
   const history = executable + '.history'

@@ -10,8 +10,7 @@ import {
   separatorShows
 } from './support/chatTurns'
 import { openTask, returnToBoard, revealWholeTranscript } from './support/transcript'
-import { noTurnIsRunning } from './support/transcript-history'
-import { fixtureTurnCount, transcriptMessage } from './support/transcript-live'
+import { fixtureTurnCount, transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 
 const CASE = 'test_standalone_chat_separate_model_and_pages_round_trip'
 
@@ -145,10 +144,13 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   expect((await handleBox()).x, 'The resize strip must not overlap the transcript\'s scroller.')
     .toBeGreaterThanOrEqual((await transcriptBox()).x + (await transcriptBox()).width - 1)
   const center = async () => { const frame = await handleBox(); return { x: frame.x + frame.width / 2, y: frame.y + frame.height / 2 } }
-  const cursorAt = (point: { x: number; y: number }) => page.evaluate(({ x, y }) => {
-    const element = document.elementFromPoint(x, y)
-    return element ? getComputedStyle(element).cursor : ''
-  }, point)
+  const cursorAt = async (point: { x: number; y: number }) => {
+    await page.mouse.move(point.x, point.y)
+    return page.evaluate(({ x, y }) => {
+      const element = document.elementFromPoint(x, y)
+      return element ? getComputedStyle(element).cursor : ''
+    }, point)
+  }
   const handleCenter = await center()
   const insideBorder = { x: (await handleBox()).x - 5, y: handleCenter.y }
   expect(await cursorAt(handleCenter), "Hovering the chat's border should show the resize cursor.").toBe('col-resize')
@@ -345,7 +347,11 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   const composerSend = async (text: string, enabledMessage = 'The chat composer can send the typed message.') => {
     const composer = chatSidebar(page).getByTestId('message-composer')
     await expect(composer).toBeVisible({ timeout: 10_000 })
-    await composer.fill(text)
+    await composer.click()
+    // A blocked send gives its message back to the composer, so it is typed over.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type(text)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(text)
     const send = chatSidebar(page).getByTestId('send-message-button')
     await expect(send, enabledMessage).toBeEnabled({ timeout: 10_000 })
     await send.click()
@@ -369,7 +375,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect(chatSidebar(page).getByRole('progressbar'), 'Page evaluation should not show a loader in the chat sidebar.').toHaveCount(0)
   await expect(transcriptMessage(page, 'Answers received: Blue / fixture-secret.'), 'The primary answer should render before the background classifier is released.')
     .toBeAttached({ timeout: 10_000 })
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'The background classifier must not keep the chat turn running.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 10_000, message: 'The background classifier must not keep the chat turn running.' }).toBe(true)
   expect(await scanChat(page, () => separatorShows(page, 'Dinner recipes')),
     'The current title should remain in its transcript separator until classification completes.').toBe(true)
   await composerSend('One more thought about Saturn')
@@ -424,7 +430,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await composerSend('Tell me about Neptune')
   await expect.poll(() => existsSync(classifierActive), { timeout: 15_000 }).toBe(true)
   // The window's send has returned once its answer is in, before it reopens.
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 15_000 }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000 }).toBe(true)
   const explicitPage = playhouse.cli('chat', 'page', 'new', '--title', 'Explicit topic').page
   ;({ app, page } = await refreshChatSidebar(playhouse, app))
   // A page's title separator is drawn before its first message, so the new page shows
@@ -455,7 +461,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect(page.getByTestId('chat-active-page-title'), 'Unresolved classification should not add a page title to the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice'), 'Unresolved classification should remain visually quiet.').toHaveCount(0)
   await expect(chatSidebar(page).getByRole('progressbar'), 'Unresolved classification should not show a loader.').toHaveCount(0)
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'The Mars turn should finish before the next send.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 10_000, message: 'The Mars turn should finish before the next send.' }).toBe(true)
   await composerSend('Do not overtake Mars')
   await expect(page.getByTestId('codex-chat-error'), 'A later send should explain that the prior page decision is still pending.')
     .toBeVisible({ timeout: 15_000 })
@@ -470,6 +476,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect.poll(() => separatorShows(page, 'Mars'), { timeout: 10_000 }).toBe(true)
   await expect(page.getByTestId('chat-active-page-title'), 'The resolved title should remain in the transcript, not the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
+  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveValue('Do not overtake Mars', { timeout: 10_000 })
   await composerSend('Another thought about Mars')
   await expect.poll(() => {
     const status = chatStatus(playhouse)

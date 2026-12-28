@@ -5,9 +5,9 @@ import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './suppo
 import { expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
 import { clickStop, openTask, revealWholeTranscript, scrollView, transcriptRow, wheel } from './support/transcript'
-import { transcriptContains, transcriptMessage, until } from './support/transcript-live'
+import { transcriptContains, transcriptMessage, until, noTurnIsRunning } from './support/transcript-live'
 import { agentManifest, killDaemon, waitForStatus } from './support/transcript-resume'
-import { expandActivityDetails, expandLatestWorkedFor, noTurnIsRunning, scrollTranscriptUntilExists, waitForFile } from './support/transcript-tools'
+import { expandActivityDetails, expandLatestWorkedFor, scrollTranscriptUntilExists, waitForFile } from './support/transcript-tools'
 import { historyMessages, historyTexts, taskRecord, taskStatus } from './support/transcript-turns'
 
 /**
@@ -73,9 +73,17 @@ async function staysFalse(condition: () => Promise<boolean> | boolean, milliseco
   return !(await condition())
 }
 
-/** The rendered frame of the first match, or NaNs (which fail every comparison) while it isn't laid out. */
+/**
+ * The rendered frame of the first match. A streamed row can be redrawn between finding it and reading
+ * its frame, so a missing frame is read again; NaNs, which fail every comparison, if it stays missing.
+ */
 async function box(locator: Locator) {
-  return (await locator.first().boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const frame = await locator.first().boundingBox()
+    if (frame) return frame
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return { x: NaN, y: NaN, width: NaN, height: NaN }
 }
 const maxY = (frame: { y: number; height: number }) => frame.y + frame.height
 
@@ -163,8 +171,7 @@ const cardMessage = (page: Page, taskID: string) => el(page, `task-status-messag
 
 /** transcriptScan: runs `found` from the top of the transcript to its end, as rows render only near the viewport. */
 async function transcriptScan(page: Page, found: () => Promise<boolean>): Promise<boolean> {
-  await scrollView(page).evaluate(element => { element.scrollTop = 0 })
-  await page.waitForTimeout(100)
+  await wheel(page, -40_000)
   for (let step = 0; step < 80; step++) {
     if (await found()) return true
     const before = await scrollView(page).evaluate(element => element.scrollTop)
@@ -173,7 +180,7 @@ async function transcriptScan(page: Page, found: () => Promise<boolean>): Promis
     if (after === before && await found()) return true
     if (after === before) return false
   }
-  return found()
+  throw Error('The scan did not reach the end of the transcript.')
 }
 
 /**
@@ -183,10 +190,10 @@ async function transcriptScan(page: Page, found: () => Promise<boolean>): Promis
 async function sendLaterTurnAndAssertNudgedCallInline(page: Page, playhouse: Playhouse, taskID: string, callID: string, visibleTexts: string[]) {
   const message = "Thanks, that's all."
   await sendFromComposer(page, message)
-  await expect.poll(() => {
+  await expect.poll(async () => {
     const messages = historyMessages(playhouse, taskID)
     const user = messages.map(entry => entry.role === 'user' && entry.text === message).lastIndexOf(true)
-    return user >= 0 && messages.slice(user + 1).some(entry => entry.role === 'assistant' && entry.phase === 'final_answer') && noTurnIsRunning(playhouse)
+    return user >= 0 && messages.slice(user + 1).some(entry => entry.role === 'assistant' && entry.phase === 'final_answer') && await noTurnIsRunning(playhouse, page)
   }, { timeout: 60_000, message: 'The later ordinary turn should finish with an answer.' }).toBe(true)
   await revealWholeTranscript(page)
   const input = el(page, `conversation-tool-call-command-${callID}`)
@@ -931,7 +938,7 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
       // The final answer folds agent rows into a collapsed Worked for; expand only when it is collapsed.
       if (!(await subagentRow.count())) await expandActivityDetails(page, 2_000)
       return await finishedRow.count() > 0
-    }, { timeout: 15_000, message: 'The row must resolve to completed only once the real notification arrives, not the launch confirmation.' }).toBe(true)
+    }, { timeout: 10_000, message: 'The row must resolve to completed only once the real notification arrives, not the launch confirmation.' }).toBe(true)
     expect(await scrollTranscriptUntilExists(page, reportRow), 'The completed background-agent result should appear in the parent conversation transcript.').toBe(true)
     await expect(reportRow, 'The result should appear exactly once in the parent conversation.').toHaveCount(1)
     await expect(reportRow, "The result should appear as the agent's row, not as a reply bubble.").toHaveAttribute('aria-label', /Explore finished working/)

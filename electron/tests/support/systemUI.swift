@@ -133,8 +133,21 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             // The app menu follows the Apple menu.
             let menu = try open(menuBarItems()[1])
             guard let row = children(menu).first(where: { text($0, kAXTitleAttribute) == rest[0] }) else { throw Failure(text: "No \(rest[0]) in the app menu") }
+            guard value(row, kAXEnabledAttribute) as? Bool == true else { throw Failure(text: "\(rest[0]) is disabled") }
             try press(row)
             return true
+        case "menu-item":
+            // Opens a menu bar menu and presses the item its remaining titles lead to, through submenus.
+            let menu = try open(menuBarItem(rest[0]))
+            var rows = children(menu)
+            for (index, name) in rest.dropFirst().enumerated() {
+                guard let row = rows.first(where: { text($0, kAXTitleAttribute) == name })
+                else { throw Failure(text: "No \(name) in \(rest[0]): \(rows.map { text($0, kAXTitleAttribute) ?? "" })") }
+                guard value(row, kAXEnabledAttribute) as? Bool == true else { throw Failure(text: "\(name) is disabled") }
+                if index == rest.count - 2 { try press(row); return true }
+                rows = children(row).first { role($0) == kAXMenuRole }.map(children) ?? []
+            }
+            throw Failure(text: "No menu item named")
         case "sheets":
             return (value(app, kAXWindowsAttribute) as? [AXUIElement])?.first.map { sheets($0).count } ?? 0
         case "panel-sheets":
@@ -148,6 +161,9 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             try press(button)
             return true
         case "escape": key(53)
+        case "command-key":
+            guard let code = CGKeyCode(rest[0]) else { throw Failure(text: "command-key takes a key code") }
+            key(code, .maskCommand)
         case "go-to-folder": key(5, [.maskCommand, .maskShift])
         case "type-path":
             key(0, .maskCommand)

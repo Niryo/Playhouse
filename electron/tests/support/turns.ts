@@ -70,7 +70,7 @@ export async function completeTaskWithFixtureAnswers(playhouse: Playhouse, page:
     }
     writeFileSync(release, 'Release the answered fixture turn.\n')
     if (options.whileHeld) opened = await openTaskByID(playhouse, page, taskID)
-    const answer = page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'Answers received: Blue / fixture-secret.' }).first()
+    const answer = page.locator('[data-testid^="assistant-message-"]').getByText('Answers received: Blue / fixture-secret.', { exact: true }).first()
     await expect(answer, 'The transcript shows the answered turn\'s reply.').toBeAttached({ timeout: 10_000 })
     await expect.poll(() => playhouse.cli('task', 'get', taskID).status, { timeout: settle, message: `The completed turn should settle in ${expected}.` }).toBe(expected)
     // Review is written before the turn finishes; other statuses can hand straight on to a follow-up turn.

@@ -309,6 +309,13 @@ test('test_conversation_loads_newest_messages_before_older_history', async ({ pl
   }, 15_000), 'The opening window should stop growing once the buffer is ready.').toBe(true)
   // Six messages open the window; one-line replies that short leave the viewport to fill.
   expect(settledCount, `The messages above the newest few should render to fill the viewport and its buffer; rendered=${settledCount}.`).toBeGreaterThan(6)
+  // `settledCount` counts loaded messages, which this transcript virtualizes; these rows are really drawn.
+  const drawn = await scrollView(page).locator('[data-testid^="assistant-message-"]').evaluateAll(rows => {
+    const frames = rows.map(row => row.getBoundingClientRect()).filter(frame => frame.height > 0)
+    return { count: frames.length, top: Math.min(...frames.map(frame => frame.top)) }
+  })
+  expect(drawn.count, 'More than the newest few replies are drawn.').toBeGreaterThan(6)
+  expect(drawn.top, 'The drawn replies fill the viewport to its top.').toBeLessThanOrEqual((await viewport()).y + 1)
   {
     const reply = (await renderedFrame(newestLiveReply))!
     const area = await viewport()

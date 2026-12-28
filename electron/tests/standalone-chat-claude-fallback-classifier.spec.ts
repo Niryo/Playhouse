@@ -4,8 +4,7 @@ import { expect, test } from './support/playhouse'
 import {
   chatSidebar, chatStatus, classifierTurns, fixtureTurns, openChatSidebar, pageMessages, refreshChatSidebar, separatorShows
 } from './support/chatTurns'
-import { noTurnIsRunning } from './support/transcript-history'
-import { fixtureTurnCount, transcriptMessage } from './support/transcript-live'
+import { fixtureTurnCount, transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 
 const CASE = 'test_standalone_chat_claude_fallback_classifier'
 
@@ -38,7 +37,11 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   const send = async (text: string) => {
     const composer = chatSidebar(page).getByTestId('message-composer')
     await expect(composer).toBeVisible({ timeout: 10_000 })
-    await composer.fill(text)
+    await composer.click()
+    // A blocked send gives its message back to the composer, so it is typed over.
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type(text)
+    await expect(composer, 'The composer holds the typed message.').toHaveValue(text)
     const button = chatSidebar(page).getByTestId('send-message-button')
     await expect(button, 'Standalone chat should remain sendable without a repository parent.').toBeEnabled({ timeout: 10_000 })
     await button.click()
@@ -50,7 +53,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   await expect.poll(() => existsSync(active), { timeout: 15_000, message: 'The Haiku fallback should remain held after the primary Claude turn finishes.' }).toBe(true)
   await quietPageEvaluation('while the fallback is held')
   await expect(transcriptMessage(page, 'OK.'), 'The primary Claude answer should be visible while fallback classification is pending.').toBeAttached({ timeout: 10_000 })
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'A background classifier must not keep the chat turn running.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 10_000, message: 'A background classifier must not keep the chat turn running.' }).toBe(true)
   await expect.poll(() => separatorShows(page, 'General chat'), { timeout: 10_000, message: 'The pending turn shows under its current page.' }).toBe(true)
   await attachScreenshot(page, CASE, 'Page evaluation stays quiet while the fallback is held')
 
@@ -71,6 +74,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
     return JSON.stringify(texts(status.activePage.id)) === JSON.stringify(["Tell me about Saturn's rings", 'OK.', 'One more thought about Saturn', 'OK.'])
   }, { timeout: 30_000, message: 'The related follow-up must finish on the selected page in transcript order.' }).toBe(true)
   await expect.poll(() => separatorShows(page, 'Saturn Rings'), { timeout: 10_000 }).toBe(true)
+  await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
 
   const activePage = chatStatus(playhouse)!.activePage
   expect(activePage.id).not.toBe(firstPage.id)
@@ -102,7 +106,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   await send('Tell me about Neptune')
   await expect.poll(() => existsSync(active), { timeout: 15_000 }).toBe(true)
   // The window's send has returned once its answer is in, before it reopens.
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 15_000 }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000 }).toBe(true)
   const explicitPage = playhouse.cli('chat', 'page', 'new', '--title', 'Explicit topic').page
   ;({ app, page } = await refreshChatSidebar(playhouse, app))
   // A page's title separator is drawn before its first message, so the new page shows
@@ -123,7 +127,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   await expect.poll(() => separatorShows(page, 'Explicit topic'), {
     timeout: 10_000, message: "The explicit page's title should appear with its first message."
   }).toBe(true)
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 10_000, message: 'The Mars turn should finish before the next send.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 10_000, message: 'The Mars turn should finish before the next send.' }).toBe(true)
   await quietPageEvaluation('while the decision is unresolved')
   await send('Do not overtake Mars')
   await expect(page.getByTestId('codex-chat-error'), 'Claude chat should explain when a prior page decision is still unresolved.').toBeVisible({ timeout: 15_000 })
@@ -138,6 +142,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   await expect.poll(() => separatorShows(page, 'Mars'), { timeout: 10_000 }).toBe(true)
   await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
   await attachScreenshot(page, CASE, 'Recovered fallback titled the Mars page')
+  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveValue('Do not overtake Mars', { timeout: 10_000 })
   await send('Another thought about Mars')
   await expect.poll(() => {
     const status = chatStatus(playhouse)
@@ -146,7 +151,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   }, { timeout: 30_000, message: 'A new send should work once the pending page decision has recovered.' }).toBe(true)
 
   // A provider another client saves while the chat is open reaches the window with its own model.
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 15_000 }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000 }).toBe(true)
   const claudeModel: string = playhouse.cli('conversation', 'model', chat).modelID
   const claudeModelName: string = (playhouse.cli('conversation', 'models', chat).models as any[]).find(model => model.id === claudeModel)?.name
   expect(claudeModelName, 'Claude lists the chat\'s model.').toBeTruthy()
@@ -167,5 +172,5 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
     { timeout: 30_000, message: 'The message runs on Codex.' }).toBe(true)
   const codexTurn: any = fixtureTurns(codexExecutable).find(turn => String(turn.userMessage ?? '').includes('Continue with Codex'))
   expect(codexTurn.modelID, "The send runs Codex's model.").toBe(codexModel)
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000 }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
 })

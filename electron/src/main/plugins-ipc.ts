@@ -12,12 +12,16 @@ const placementTitles: Record<string, string> = {
 
 /** A menu row's icon box in points: each symbol is centered in it, so every title starts at one inset. */
 const menuIconSize = { width: 18, height: 16 }
-/** createFromNamedImage draws a symbol several times a menu row's size; this brings it to the menu font's. */
-const menuIconScale = 0.22
+/**
+ * createFromNamedImage draws a symbol several times a menu row's size, in the display's pixels: twice
+ * as many on a Retina display. The square symbol's width tells which, and is this wide in a menu row.
+ */
+const menuSquareWidth = 15.4
 
 /** A symbol at the menu's size, drawn for both display scales. */
 function menuSized(symbol: NativeImage): NativeImage {
   const { width, height } = symbol.getSize()
+  const menuIconScale = menuSquareWidth / nativeImage.createFromNamedImage('square').getSize().width
   const fit = Math.min(menuIconScale, menuIconSize.width / width, menuIconSize.height / height)
   const icon = nativeImage.createEmpty()
   for (const scaleFactor of [1, 2]) {

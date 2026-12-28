@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { alertNamed, attachElementScreenshot, attachScreenshot, card, dragToDone } from './support/board'
 import { git } from './support/git'
 import { holdLock, taskOperationLock } from './support/locks'
 import { decodePNG } from './support/pixels'
+import { activateOtherAppThenReturn, pasteText } from './support/screen'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { newestBoardTask, openNewTaskConversation, replaceText, repositoryFixture, searchInput } from './support/repositories'
 import { completeTaskWithFixtureAnswers } from './support/turns'
@@ -38,13 +39,6 @@ async function launch(playhouse: Playhouse, parent: string): Promise<{ app: Elec
   return { app, page }
 }
 
-/** activateOtherAppThenReturn: the window loses focus and gets it back (as pull-requests.spec.ts). */
-async function refocus(page: Page) {
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('blur'))
-    window.dispatchEvent(new Event('focus'))
-  })
-}
 
 async function backToBoard(page: Page) {
   const back = page.getByTestId('back-to-board-button')
@@ -174,7 +168,7 @@ async function expectArchivedWithScreenshot(page: Page, playhouse: Playhouse, ti
 
 const DONE_CASE = 'test_task_done_removes_worktree_and_preserves_branch'
 // case-contract: test_task_done_removes_worktree_and_preserves_branch | Sending the first message derives an auto branch from the generated task title, with a prompt fallback when title generation fails. Every linked PR must be merged before the task can move to Done. App focus checks each linked PR no more than once per 20 seconds; rapid focus changes are coalesced into one refresh after the cooldown. An unmerged PR keeps its link and suppresses the completion button. PR links and the green completion button have hit targets of at least 30×30 points. After all PRs merge, a later focus check replaces their links with a green completion button; clicking it waits for the task lock and then trusts that already-confirmed merge state, moving the task to Done immediately without re-querying GitHub even if merge status changed while the lock was held. The CLI's task move command has no such cached state, so it always verifies merge status directly with GitHub before completing, including rechecking after waiting for a contended task lock, and reports unmerged pull requests instead of completing when a PR is not actually merged. Completion removes managed worktrees while preserving their branches, does not merge into the local target, retains conversation history, and exposes the task in the searchable archive, whose conversation keeps its composer for follow-up questions; the CLI and the visible archive search the task's stored transcript, matching both the user's prompts and the assistant's replies case-insensitively. Search returns matching titles first, followed by unique conversation matches, with substring matching even for two-character queries. The visible archive shows a search indicator while waiting for conversation results and clearing the query restores browsing; the visible archive loads the newest 40 first, and reveals older tasks as the user scrolls. While only some linked PRs are merged, each merged PR's number shows in merged purple and the task offers no completion checkmark until all are merged. The archive slides in from the board header's archive button as a 340-point SidePanel atom (done-archive-panel) along the window's trailing edge, and its close button slides it away until the button opens it again.
-test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse }) => {
+test('test_task_done_removes_worktree_and_preserves_branch', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(1_200_000)
   const executable = playhouse.codexFixture('ui')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
@@ -250,8 +244,10 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   const statePath = playhouse.env.PLAYHOUSE_E2E_GH_STATE_PATH!
   writeFileSync(statePath, '123=merged\n456=unmerged\n')
   const previousCheckCount = calls().length
-  await refocus(page)
+  await activateOtherAppThenReturn(app)
   await expect.poll(() => calls().length, { timeout: 25_000, message: 'Regaining focus should refresh the PR merge state.' }).toBeGreaterThanOrEqual(previousCheckCount + 2)
+  // The cooldown runs from the probe, whose last call wrote the log.
+  const probedAt = statSync(callLog!).mtimeMs
   expect(new Set(calls().slice(-2))).toEqual(new Set(['123', '456']))
   await expect(completionButton, 'The task should remain incomplete while any linked PR is unmerged.').toHaveCount(0)
   await expect(prLink).toBeVisible()
@@ -260,8 +256,9 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   await expect(secondPRLink, 'The open PR keeps its check colour.').toHaveAttribute('data-accessibility-value', 'green')
   await attachScreenshot(page, DONE_CASE, 'one-of-two-prs-merged-its-number-is-purple-no-checkmark-yet')
   const rapidFocusCheckCount = calls().length
-  for (let index = 0; index < 4; index++) await refocus(page)
+  for (let index = 0; index < 4; index++) await activateOtherAppThenReturn(app)
   await sleep(500)
+  expect(Date.now() - probedAt, 'The four focus changes should fit in the cooldown they test.').toBeLessThan(cooldown)
   expect(calls().length, 'Rapid focus changes should not repeat GitHub checks.').toBe(rapidFocusCheckCount)
   await expect.poll(() => calls().length, { timeout: 25_000, message: 'A focus check suppressed during cooldown should run once after the cooldown.' }).toBe(rapidFocusCheckCount + 2)
   await sleep(500)
@@ -269,7 +266,7 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   await sleep(cooldown + 100)
   writeFileSync(statePath, '123=merged\n456=merged\n')
   const thirdCheckCount = calls().length
-  await refocus(page)
+  await activateOtherAppThenReturn(app)
   await expect.poll(() => calls().length, { timeout: 10_000, message: 'Regaining focus should refresh both PR merge states.' }).toBeGreaterThanOrEqual(thirdCheckCount + 2)
   expect(new Set(calls().slice(-2))).toEqual(new Set(['123', '456']))
   await expect(completionButton, 'A merged PR should replace its link with the completion button.').toBeVisible({ timeout: 10_000 })
@@ -373,7 +370,7 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   const titleMatchResult = page.getByTestId(`done-archive-task-${titleMatchID}`)
   const newestContentResult = page.getByTestId(`done-archive-task-${newestContentID}`)
   const searching = page.getByTestId('done-archive-searching')
-  await searchInputLocator.fill('QX')
+  await pasteText(app, page, 'QX')
   const titlePhase = async () => await searching.count() > 0 && await titleMatchResult.count() > 0
     && await newestContentResult.count() === 0 && await page.getByTestId('done-archive-empty-state').count() === 0
   await expect.poll(titlePhase, { timeout: 2_000, intervals: [25], message: 'The title match should be visible under the loader before any conversation matches.' }).toBe(true)
@@ -387,25 +384,25 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   await attachElementScreenshot(archivePanel, DONE_CASE, 'archive-search-ordered-results-detail')
   await clear.click()
   // The transient loader on a fresh query.
-  await searchInputLocator.fill('QX')
+  await pasteText(app, page, 'QX')
   await attachScreenshot(page, DONE_CASE, 'archive-search-loader')
   await clear.click()
-  await searchInputLocator.fill('QX')
+  await pasteText(app, page, 'QX')
   await attachElementScreenshot(archivePanel, DONE_CASE, 'archive-search-loader-detail')
   await clear.click()
-  await searchInputLocator.fill('QX')
-  await searchInputLocator.press('Meta+a')
-  await searchInputLocator.fill('answers RECEIVED: blue')
+  await pasteText(app, page, 'QX')
+  await expect(searchInputLocator).toHaveValue('QX')
+  await page.keyboard.press('ControlOrMeta+A')
+  await pasteText(app, page, 'answers RECEIVED: blue')
   await expect.poll(async () => await archiveResult.count() > 0 && await titleMatchResult.count() === 0, {
     timeout: 10_000, message: "Searching the assistant's stored reply should show its conversation match and filter out unrelated title matches."
   }).toBe(true)
   await clear.click()
-  await searchInputLocator.fill('X CAFÉ')
+  await pasteText(app, page, 'X CAFÉ')
   await expect.poll(async () => await archiveResult.count() > 0 && await titleMatchResult.count() === 0, {
     timeout: 10_000, message: "Searching the user's stored prompt should show its conversation match and filter out unrelated title matches."
   }).toBe(true)
   await clear.click()
-  await searchInputLocator.click()
   await page.keyboard.type(currentTitle)
   await expect(archiveResult).toBeVisible({ timeout: 10_000 })
   await expect(titleMatchResult).toHaveCount(0)

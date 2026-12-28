@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { deflateSync } from 'node:zlib'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { ownsMenuBar, pressCommandKey } from './support/screen'
 import { decodePNG, pixel, pixelAt } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { attachPanel, chooseInPanel } from './support/systemPanels'
@@ -103,32 +104,26 @@ async function dispatchFiles(page: Page, kind: 'paste' | 'drop', files: Attachme
 }
 
 /**
- * Pastes a `width` × `height` PNG of seeded random pixels, drawn in the renderer so the
- * many-megabyte bitmap never crosses the test connection; returns the PNG's size in bytes.
+ * Copies a `width` × `height` PNG of seeded random pixels to the system clipboard and pastes it with
+ * the keyboard; it is drawn in the app's main process, so the many-megabyte bitmap never crosses the
+ * test connection. Returns the PNG's size in bytes.
  */
-async function pasteRandomPNG(page: Page, width: number, height: number, seed: number): Promise<number> {
+async function pasteRandomPNG(app: ElectronApplication, page: Page, width: number, height: number, seed: number): Promise<number> {
   const composer = el(page, 'message-composer')
   await expect(composer).toBeVisible({ timeout: 10_000 })
   await composer.click()
-  return composer.evaluate(async (element, { width, height, seed }) => {
-    const canvas = new OffscreenCanvas(width, height)
-    const context = canvas.getContext('2d')!
-    const image = context.createImageData(width, height)
+  const size = await app.evaluate(async ({ clipboard, ClipboardItem, nativeImage }, { width, height, seed }) => {
+    const pixels = Buffer.alloc(width * height * 4, 0xff)
     let state = seed >>> 0
     const next = () => { state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0; return state >>> 24 }
-    for (let offset = 0; offset < image.data.length; offset += 4) {
-      image.data[offset] = next()
-      image.data[offset + 1] = next()
-      image.data[offset + 2] = next()
-      image.data[offset + 3] = 0xff
-    }
-    context.putImageData(image, 0, 0)
-    const blob = await canvas.convertToBlob({ type: 'image/png' })
-    const transfer = new DataTransfer()
-    transfer.items.add(new File([blob], 'clipboard.png', { type: 'image/png' }))
-    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData: transfer, bubbles: true, cancelable: true }))
-    return blob.size
+    for (let offset = 0; offset < pixels.length; offset += 4) for (let channel = 0; channel < 3; channel++) pixels[offset + channel] = next()
+    const png = nativeImage.createFromBitmap(pixels, { width, height }).toPNG()
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+    return png.length
   }, { width, height, seed })
+  if (ownsMenuBar()) await pressCommandKey(app, 'v')
+  else await page.keyboard.press('ControlOrMeta+V')
+  return size
 }
 
 /** A JPEG of the PNG, encoded by Electron (Node has no JPEG encoder). */
@@ -537,12 +532,11 @@ test('test_conversation_sends_image_attachments', { annotation: { type: 'app-foc
   rmSync(executable + '.history', { force: true })
   const pastedTaskID = playhouse.createTaskFixture('Pasted image conversation', { roots: [playhouse.repository('primary')] })
   await openTask(page, 'Pasted image conversation')
-  // The native case pastes through Edit > Paste with an image-only clipboard; Electron's Edit menu
-  // keeps its Paste role enabled, and the paste itself reaches the editor as a synthetic event.
+  // The Edit menu keeps its Paste role enabled for an image-only clipboard.
   const pasteEnabled = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.find(item => item.label === 'Edit')
     ?.submenu?.items.find(item => item.role === 'paste')?.enabled)
   expect(pasteEnabled, 'The Edit menu must enable Paste for an image-only clipboard.').toBe(true)
-  const rawClipboardPNG = await pasteRandomPNG(page, 3000, 1500, 0x5EED1234)
+  const rawClipboardPNG = await pasteRandomPNG(app, page, 3000, 1500, 0x5EED1234)
   expect(rawClipboardPNG, 'The clipboard source PNG should exceed the encoded payload limit.').toBeGreaterThan(10_000_000)
   await expect(el(page, 'pending-chat-images'), 'Pasting an image should create a composer preview.').toBeVisible({ timeout: 15_000 })
   await el(page, 'send-message-button').click()
@@ -563,7 +557,8 @@ test('test_conversation_sends_image_attachments', { annotation: { type: 'app-foc
     timeout: 15_000, message: 'The pasted image turn should settle before its thumbnail is opened.'
   }).toBe('Waiting Response')
   const transcriptImage = el(page, `chat-image-${pastedPromptID}-0`)
-  expect(await scrollTranscriptUntilExists(page, transcriptImage), 'The pasted image should scroll into view before it is clicked.').toBe(true)
+  expect(await scrollTranscriptUntilExists(page, transcriptImage), 'The pasted image should be in the transcript.').toBe(true)
+  expect(await revealInConversation(page, transcriptImage), 'The pasted image should scroll into view before it is clicked.').toBe(true)
   const thumbnailFrame = (await transcriptImage.boundingBox())!
   await transcriptImage.click()
   await expect(viewer, 'Clicking a transcript attachment should open the original image in the large viewer.').toBeVisible({ timeout: 5_000 })
@@ -707,7 +702,7 @@ function fixtureTurns(executable: string): Record<string, any>[] {
 }
 
 // case-contract: test_plan_mode_renders_markdown_in_conversation | Selecting Plan mode keeps planning active across completed turns and reopening; follow-up instructions start another plan turn, and Start Implementing is hidden until a first message is sent and while the agent waits on answers to its questions, then stays enabled with an empty composer, switches to Code mode, and starts an implementation turn; subsequent composer messages remain Code turns. The plan renders automatically as Markdown with visible spacing, remains selectable and copyable as one complete text view, and CLI events and bridge history preserve the exact plan text and latest implementation handoff. Ordered list items stay on separate lines instead of being merged, including a list that starts on the line right after a paragraph without a blank line, a list that starts at 2 after a heading (rendered as items 2-5 with their real numbers, while a "3. " line inside a paragraph stays prose), and a fenced code block renders as a distinct block with its declared language label and a copy action that places its exact source on the pasteboard. A Markdown pipe table renders as a distinct bordered grid with a header row and data rows instead of raw pipe/dash text, preserving cell content and column alignment and wrapping a long cell onto every line it needs instead of cutting it off with an ellipsis, while CLI/XPC history preserves the exact raw table source text. A table cell's text is selectable: selecting a word in a cell and copying places that word on the pasteboard, and the cell it came from appears unchanged in the CLI/XPC history's raw table source. Multiple plan deltas are summarized per item with count and byte totals at turn completion, with no per-delta notification records and no plan text in diagnostics. While the first plan is still streaming in and fits the viewport, the question that started it stays pinned near the top of the transcript, consistent with the user message preceding its final answer in CLI/XPC history. The plan streams in four held deltas that end inside a paragraph, inside a list item after it, and inside the fenced code block; CLI/XPC events carry exactly those deltas in order, and at each held stage the plan's one prose text view and its code block show exactly the text streamed so far, with nothing repeated or left over from an earlier stage, before the completed plan shows its whole code block. A `>` quote renders as its own quote block without its marker and a `---` line between blocks as a rule rather than text, while history keeps both as raw Markdown.
-test('test_plan_mode_renders_markdown_in_conversation', async ({ playhouse }) => {
+test('test_plan_mode_renders_markdown_in_conversation', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   const executable = playhouse.codexFixture('markdown')
   for (let stage = 1; stage <= 4; stage++) {

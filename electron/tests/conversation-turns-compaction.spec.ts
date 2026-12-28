@@ -54,7 +54,7 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   page.on('pageerror', error => console.error(error))
   const cli = (...args: string[]) => playhouse.cliWith(environment, ...args)
   const compactions = (taskID: string): any[] => playhouse.cli('task', 'token-usage', taskID).contextCompactions ?? []
-  const turns = (): any[] => fixtureHistory(executable).turns ?? []
+  const turns = (): any[] => fixtureHistory(executable).turns
 
   // Earlier builds saved a threshold; it must not break or leak into the loaded settings. The
   // profile's preferences are the suite PLAYHOUSE_E2E_DEFAULTS_SUITE names, as the native case's are.
@@ -123,7 +123,8 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   const nativeExplanation = settingsPage(page).getByText('always auto-compact a full context themselves', { exact: false })
   await expect(nativeExplanation, 'Settings should explain that native provider auto-compaction stays on.').toHaveCount(1)
   await fieldInput(page, 'auto-compaction-minimum-field').scrollIntoViewIfNeeded()
-  await expect(nativeExplanation, 'The native auto-compaction explanation should be on screen for its screenshot.').toBeInViewport()
+  await expect(nativeExplanation, 'The native auto-compaction explanation should be on screen for its screenshot.').toBeInViewport({ ratio: 1 })
+  await nativeExplanation.click({ trial: true, timeout: 5_000 })
   await attachScreenshot(page, WARM, 'Context compaction settings without a threshold')
   await attachElementScreenshot(nativeExplanation, WARM, 'Native auto-compaction stays on explanation')
   await closeSettings(page)

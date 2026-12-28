@@ -387,6 +387,39 @@ class BridgeTestHelpers01:
         connection.connect(str(self.bridge_socket(service)))
         return connection
 
+    def subscribe_to_events(self, store_changes):
+        """Subscribes to the daemon's events, with storeChanges as a window that draws from the bridge."""
+        connection = self.open_bridge_connection(arguments.service_name)
+        payload = json.dumps({
+            "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe",
+            "arguments": {"storeChanges": True} if store_changes else {},
+            "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
+            "worktreeDirectory": str(self.worktree_directory),
+        }).encode("utf-8")
+        connection.sendall(struct.pack(">I", len(payload)) + payload)
+        return connection
+
+    @staticmethod
+    def bridge_event_types(connection, seconds):
+        """The types of the events a subscriber hears within the time, up to its first store_changed."""
+        connection.settimeout(0.2)
+        types, buffer, deadline = [], b"", time.monotonic() + seconds
+        while time.monotonic() < deadline and "store_changed" not in types:
+            try:
+                chunk = connection.recv(65536)
+            except socket.timeout:
+                continue
+            if not chunk:
+                break
+            buffer += chunk
+            while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
+                length = struct.unpack(">I", buffer[:4])[0]
+                message = json.loads(buffer[4:4 + length])
+                buffer = buffer[4 + length:]
+                if message.get("kind") == "event":
+                    types.append(message["value"].get("type"))
+        return types
+
     @staticmethod
     def daemon_log_pids(service):
         """Every daemon process that wrote to this service's socket log (each logs on start)."""

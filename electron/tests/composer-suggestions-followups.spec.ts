@@ -162,6 +162,7 @@ async function completeWithQuestionForm(playhouse: Playhouse, page: Page, title:
     await page.getByTestId('send-message-button').click()
     await expect(page.getByTestId('ai-question-form-title'), 'The fixture turn asks its questions.').toBeVisible({ timeout: 30_000 })
     await page.getByTestId('ai-question-option-color-Blue').click()
+    await expect(page.getByTestId('ai-question-option-color-Blue'), 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
     // The TextField atom carries its identifier on the label around its input.
     await page.getByTestId('ai-question-answer-token').locator('input').fill('fixture-secret')
     await page.getByTestId('submit-ai-answers-button').click()

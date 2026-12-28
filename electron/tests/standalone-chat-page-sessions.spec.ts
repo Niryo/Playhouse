@@ -5,9 +5,9 @@ import {
   turnsHolding, waitForActivePage
 } from './support/chatTurns'
 import { addCommentFromSelection, selectText } from './support/comments'
-import { noTurnIsRunning, revealInConversation } from './support/transcript-history'
+import { revealInConversation } from './support/transcript-history'
 import { revealWholeTranscript } from './support/transcript'
-import { transcriptMessage } from './support/transcript-live'
+import { transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 
 const CASE = 'test_standalone_chat_page_sessions_isolate_context'
 
@@ -82,7 +82,7 @@ test('test_standalone_chat_page_sessions_isolate_context', async ({ playhouse })
   await expect(page.getByTestId('pending-comment-count'), 'The arrow adds exactly one comment on a user message.').toContainText('1 comment', { timeout: 5_000 })
   const annotatedBefore = turnsHolding(executable, 'What did we say before?')
   await page.getByTestId('send-message-button').click()
-  await expect.poll(() => turnsHolding(executable, 'What did we say before?') > annotatedBefore && noTurnIsRunning(playhouse), {
+  await expect.poll(async () => turnsHolding(executable, 'What did we say before?') > annotatedBefore && await noTurnIsRunning(playhouse, page), {
     timeout: 30_000, message: 'The annotated turn should finish.'
   }).toBe(true)
   await waitForActivePage(playhouse, 'Saturn Rings')

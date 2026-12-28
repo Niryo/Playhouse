@@ -1,11 +1,11 @@
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { chatMessageContaining } from './support/chatPages'
 import { chatID, chatScroll, chatSidebar, openChatSidebar } from './support/chatTurns'
 import { useDefaultParent } from './support/panels'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { clickStop } from './support/transcript'
 import { relaunch } from './support/transcript-resume'
+import { transcriptMessage } from './support/transcript-live'
 
 /**
  * The standalone chat's question form and its Stop (PlayhouseUITests+Cases22): the chat's composer
@@ -58,10 +58,11 @@ test('test_standalone_chat_saved_question_controls', async ({ playhouse }) => {
   const submit = chatEl(page, 'submit-ai-answers-button')
   await expect(submit, 'Blank answers must not be submitted.').toBeDisabled()
   await chatEl(page, 'ai-question-option-color-Blue').click()
+  await expect(chatEl(page, 'ai-question-option-color-Blue'), 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
   await expect(submit, 'A chosen option enables Submit.').toBeEnabled({ timeout: 5_000 })
   await attachScreenshot(page, SAVED, 'Answer restored question')
   await submit.click()
-  await expect(chatMessageContaining(page, 'Recovered answer: Blue; no secret was required.').first(),
+  await expect(transcriptMessage(page, 'Recovered answer: Blue; no secret was required.'),
     'The saved answer reaches the provider, which answers with it.').toBeVisible({ timeout: 20_000 })
   await expect(form, 'The answered question leaves the chat.').toHaveCount(0, { timeout: 10_000 })
   await attachScreenshot(page, SAVED, 'Saved answer applied')
@@ -80,8 +81,8 @@ test('test_standalone_chat_saved_question_controls', async ({ playhouse }) => {
   const send = chatEl(page, 'send-message-button')
   await expect(send, 'Send replaces Pause for the draft.').toBeEnabled({ timeout: 5_000 })
   await send.click()
-  await expect(chatMessageContaining(page, 'Proceed without it.').first(), 'The draft is sent as the next message.').toBeVisible({ timeout: 10_000 })
-  await expect(chatMessageContaining(page, 'Follow-up after private recovery.').first(), 'The draft reaches the provider.').toBeVisible({ timeout: 15_000 })
+  await expect(transcriptMessage(page, 'Proceed without it.'), 'The draft is sent as the next message.').toBeVisible({ timeout: 10_000 })
+  await expect(transcriptMessage(page, 'Follow-up after private recovery.'), 'The draft reaches the provider.').toBeVisible({ timeout: 15_000 })
   await attachScreenshot(page, SAVED, 'Draft delivered after dismissal')
 })
 

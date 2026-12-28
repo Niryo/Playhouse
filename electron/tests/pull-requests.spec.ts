@@ -8,7 +8,8 @@ import { alertNamed, attachElementScreenshot, attachScreenshot, dragToDone } fro
 import { git } from './support/git'
 import { holdLock, taskOperationLock } from './support/locks'
 import { openMonitors } from './support/monitorsPage'
-import { decodePNG } from './support/pixels'
+import { decodePNG, inkWidth } from './support/pixels'
+import { activateOtherAppThenReturn } from './support/screen'
 import { expect, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
 import { settleFixturePrompt } from './support/transcript'
@@ -67,16 +68,6 @@ async function launch(playhouse: Playhouse): Promise<{ app: ElectronApplication;
   return { app, page }
 }
 
-/**
- * activateOtherAppThenReturn: the window loses focus and gets it back. A synthetic pair of window
- * events, since the virtual screens the suite runs on can't reliably move focus to another app.
- */
-async function refocus(page: Page) {
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('blur'))
-    window.dispatchEvent(new Event('focus'))
-  })
-}
 
 /**
  * Waits for the board's in-flight pull request probes to finish: the gh fixture's detect log
@@ -685,10 +676,11 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
     const context = document.createElement('canvas').getContext('2d')!
     const style = getComputedStyle(element)
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-    return { ink: element.getBoundingClientRect().width, text: context.measureText('PR').width, clipped: element.scrollWidth > element.clientWidth + 0.5 }
+    return { text: context.measureText('PR').width, clipped: element.scrollWidth > element.clientWidth + 0.5 }
   })
   expect(labelFits.clipped, 'The PR button should not clip its label.').toBe(false)
-  expect(labelFits.ink, `The PR button should draw its full PR label: ${labelFits.ink} for ${labelFits.text}.`).toBeGreaterThanOrEqual(labelFits.text * 0.8)
+  const ink = inkWidth(decodePNG(await label.screenshot({ scale: 'css', animations: 'disabled' })))
+  expect(ink, `The PR button should draw its full PR label: ${ink} for ${labelFits.text}.`).toBeGreaterThanOrEqual(labelFits.text * 0.8)
   await attachScreenshot(page, FAILURE, 'active-card-shows-the-full-pr-button')
   // The button is the built-in pull requests plugin's, an inline task card plugin.
   const plugin = (playhouse.cli('plugin', 'list').plugins as Row[]).find(item => item.id === 'pull-requests')!
@@ -725,6 +717,9 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await cardElement.hover({ position: { x: 24, y: 20 } })
   // isHittable: a click there would reach the card (trial checks it without pressing).
   await cardElement.click({ position: { x: 24, y: 20 }, trial: true, timeout: 5_000 })
+  const hovered = (await cardElement.boundingBox())!
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[title]')?.getAttribute('title') ?? null, { x: hovered.x + 24, y: hovered.y + 20 }),
+    'Nothing under the resting pointer has a tooltip.').toBeNull()
   await attachScreenshot(page, FAILURE, 'hovering-a-task-card-shows-no-tooltip')
   await moveCardToDone(page, playhouse, taskID)
   expect(record(playhouse, taskID).status).toBe('Done')
@@ -991,7 +986,7 @@ test('test_done_archive_displays_existing_pull_request_link', async ({ playhouse
 
 const CONFLICTS = 'test_review_pr_conflicts_probe_shows_red_link'
 // case-contract: test_review_pr_conflicts_probe_shows_red_link | Separate Review task cards probe their linked pull requests concurrently on app focus, with refreshes limited to one per 20 seconds, with focus events during cooldown coalesced into one trailing refresh. `task pr status` reports a conflicting pull request with hasConflicts and red health beside a mergeable green one, and a mergeable pull request whose remote head is not pushed locally with its differing remote and local heads and no conflict. The board colours the conflicting pull request's number red and the mergeable one's green, with no separate conflict action on either card (Green mode fixes conflicts), and gives each PR link a hit target of at least 30×30 points. `task pr verify` is no longer a command: it fails as invalid_argument pointing at help.
-test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
+test('test_review_pr_conflicts_probe_shows_red_link', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(300_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // Both probes must start before either answers (PLAYHOUSE_E2E_GH_EXPECTED_IDS), and the cooldown is 3 s.
@@ -1040,7 +1035,7 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
   }
   expect(callsSettled, `The launch's GitHub probes should stop within the cooldown before it is timed; calls=${settledCalls}.`).toBe(true)
   for (const number of [123, 456]) rmSync(marker(number), { force: true })
-  await refocus(page)
+  await activateOtherAppThenReturn(app)
   await expect.poll(() => [123, 456].every(number => existsSync(marker(number))) && callCount() === settledCalls + 2, {
     timeout: 10_000, message: 'Returning to the app after the cooldown probes both PRs at once.'
   }).toBe(true)
@@ -1051,7 +1046,8 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
   const lastProbeStart = statSync(marker(123)).mtimeMs
   for (const number of [123, 456]) rmSync(marker(number), { force: true })
   const callsBeforeCooldownFocus = callCount()
-  for (let index = 0; index < 4; index++) await refocus(page)
+  for (let index = 0; index < 4; index++) await activateOtherAppThenReturn(app)
+  expect(Date.now() - lastProbeStart, 'The four focus changes should fit in the cooldown they test.').toBeLessThan(cooldown)
   await expect.poll(() => existsSync(marker(123)), { timeout: 25_000, message: 'Cooldown focus events should schedule a trailing GitHub probe.' }).toBe(true)
   const trailingProbeStart = statSync(marker(123)).mtimeMs
   expect(trailingProbeStart - lastProbeStart, 'Cooldown focus events should not start an immediate GitHub probe.').toBeGreaterThanOrEqual(cooldown - 250)
@@ -1084,7 +1080,7 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
 
 const PROBE_FAILURE = 'test_review_probe_failure_alerts_only_while_in_review'
 // case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error. An event monitor for a confirmed merge of that task remains idle.
-test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse }) => {
+test('test_review_probe_failure_alerts_only_while_in_review', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // PR 999 is never probed, so every probe of 123 waits for it, then fails: a probe error that
@@ -1122,7 +1118,7 @@ test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse
   rmSync(started, { force: true })
   await expect.poll(async () => {
     if (existsSync(started)) return true
-    await refocus(page)
+    await activateOtherAppThenReturn(app)
     const deadline = Date.now() + cooldown + 1_000
     while (Date.now() < deadline) {
       if (existsSync(started)) return true
@@ -1136,6 +1132,7 @@ test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse
   // The held probe fails about two seconds after it started; give its result time to land.
   await page.waitForTimeout(5_000)
   await expect(alert, 'A probe that failed after its task left Review raises no alert.').toHaveCount(0)
+  await expect(page.getByRole('alertdialog'), 'Nor any other alert.').toHaveCount(0)
   await attachScreenshot(page, PROBE_FAILURE, 'no-alert-for-a-probe-that-failed-after-the-task-moved-to-done')
   const doneStates = prStatus(playhouse, taskID)
   expect(doneStates.map(item => item.number), 'A Done task whose worktree was removed lists only its recorded pull request, without probing GitHub.').toEqual([123])

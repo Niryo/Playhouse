@@ -6,9 +6,10 @@ import {
   scrollView, wheel
 } from './support/transcript'
 import {
-  conversationEvents, frame, noTurnIsRunning, revealInConversation, scrollTranscript, scrollTranscriptUntilExists, seedLongHistory,
+  conversationEvents, frame, revealInConversation, scrollTranscript, scrollTranscriptUntilExists, seedLongHistory,
   sqlQuote, topInViewport
 } from './support/transcript-history'
+import { noTurnIsRunning } from './support/transcript-live'
 import { selectMessageText, waitForSideChatBubble } from './support/sideChats'
 
 /**
@@ -111,7 +112,7 @@ test('test_transcript_rows_stay_with_older_messages', async ({ playhouse }) => {
   await sendFromComposer(page, 'Tell me a very short dog story.')
   const reply = page.locator('[data-testid^="assistant-message-"][aria-label^="BISCUIT-7"]')
   await expect(reply.first(), "The new turn's reply arrives.").toBeAttached({ timeout: 20_000 })
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 60_000, message: 'The new turn settles.' }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 60_000, message: 'The new turn settles.' }).toBe(true)
   await expect(claudeDividers, 'A new message does not pull the older divider after it.').toHaveCount(0)
   await expect(goalRow(olderGoal), 'A new message does not pull the older goal achievement after it.').toHaveCount(0)
   expect(boundaries(playhouse.cli('conversation', 'history', taskID))).toEqual([`claude|${anchor}`])
@@ -144,7 +145,7 @@ test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) =
   const taskID = playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })
   await openTask(page, title)
   await sendFromComposer(page, 'Create a long history.')
-  await expect.poll(async () => (await page.getByTestId('codex-working-duration').count()) === 0 && noTurnIsRunning(playhouse), {
+  await expect.poll(async () => (await page.getByTestId('codex-working-duration').count()) === 0 && await noTurnIsRunning(playhouse, page), {
     timeout: 30_000, message: 'The sent turn should settle before earlier history is seeded.'
   }).toBe(true)
   // Earlier sessions' turns are already in Playhouse's own store; the provider holds none of them.
@@ -235,7 +236,7 @@ test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) =
   const thirdScript = page.getByTestId('conversation-tool-call-item_long_history_script_3')
   await scrollTranscript(page, 900, async () => (await group.count()) > 0, 40, 200)
   await expect(group).toBeAttached({ timeout: 5_000 })
-  await expect(group).toContainText('3 tool calls')
+  await expect(group.getByText('3 tool calls', { exact: true })).toBeVisible()
   await expect(firstScript).toHaveCount(0)
   expect(await revealInConversation(page, group)).toBe(true)
   await attachScreenshot(page, CASE, 'collapsed-group-shows-the-total-tool-call-count')
@@ -303,7 +304,7 @@ test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) =
   // A message holding an open side chat keeps rendering however far the reader scrolls, so its
   // bubble, which is anchored in the message's text, keeps its unsent draft.
   const selection = await selectMessageText(page, intermediate)
-  const bubble = await waitForSideChatBubble(page, CASE, selection.bounds)
+  const bubble = await waitForSideChatBubble(page, CASE, selection.bounds, undefined, { userMessage: (await intermediate.getAttribute('data-testid'))?.startsWith('user-message-') })
   const sideChatInput = page.getByTestId('side-chat-input')
   await expect(sideChatInput).toBeVisible({ timeout: 5_000 })
   await sideChatInput.click()
@@ -401,7 +402,7 @@ test('test_conversation_history_pages_compacted_claude_transcript', async ({ pla
     const count = historyCount()
     const previous = settledCount
     settledCount = count
-    if (count !== previous || !noTurnIsRunning(playhouse)) return false
+    if (count !== previous || !(await noTurnIsRunning(playhouse, page))) return false
     // A nudge can land just after the turns stop; the count must hold for a few seconds.
     const held = Date.now() + 3_000
     while (Date.now() < held) {

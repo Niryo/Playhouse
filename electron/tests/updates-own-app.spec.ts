@@ -5,10 +5,11 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { openSettingsFromMenuBar, processListeningOn } from './support/d-native-steps'
-import { expect, fixtureTaskPrompt, test as base, type Playhouse } from './support/playhouse'
+import { openSettingsFromMenuBar, processListeningOn, onScreenWindowCount } from './support/d-native-steps'
+import { captureDirectory, expect, fixtureTaskPrompt, test as base, type Playhouse } from './support/playhouse'
 import { agentIsAlive, agentManifests, processRunning, touch } from './support/transcript-resume'
 import { bundleVersion, cliOf, installedCLIVersion, restartServiceEnvironment, runningUpdateStatus, UpdateFixtures } from './support/updates'
+import { captureScreen, movePointer, systemUI } from './support/screen'
 
 /**
  * Updates that replace the app the window runs from (PlayhouseUITests+Cases33): the window is an
@@ -88,7 +89,9 @@ test('test_update_installs_over_its_own_app_and_daemon', async ({ playhouse, upd
     const altered = join(playhouse.root, 'altered/Playhouse.app')
     expect(spawnSync('ditto', [update.installedApp, altered]).status).toBe(0)
     writeFileSync(join(altered, 'Contents/Resources/added-after-signing.txt'), 'changed')
-    expect(cliOf(playhouse, ownCLI, {}, 'update', 'verify-bundle', '--bundle', altered).response.error?.code).toBe('update_rejected')
+    const rejected = cliOf(playhouse, ownCLI, {}, 'update', 'verify-bundle', '--bundle', altered)
+    expect(rejected.status).toBe(1)
+    expect(rejected.response.error?.code).toBe('update_rejected')
 
     let { page, port } = await updates.launchInstalled(update.installedApp, environment)
     await expect(pill(page), 'The installed 0.1.0 copy should offer 0.2.0.').toBeVisible({ timeout: 30_000 })
@@ -237,7 +240,9 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   expect(socketReleases(), 'The stopping daemon gives up its socket before it exits, so callers queued on it are refused rather than dropped.').toBe(released + 1)
   const log = daemonLog()
   expect(log.lastIndexOf('listening at'), 'The next daemon starts only after the stopping daemon has exited.').toBeGreaterThan(log.lastIndexOf('released the socket, exiting'))
-  expect((await stopper.finish()).response.ok).toBe(true)
+  const stopped = await stopper.finish()
+  expect(stopped.status).toBe(0)
+  expect(stopped.response.ok).toBe(true)
   await expect.poll(() => {
     const checked = runningUpdateStatus(playhouse, environment, cli)?.lastCheckedAt
     return checked !== undefined && checked !== checkedBefore
@@ -307,11 +312,37 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
     await expect.poll(() => pill(page).getAttribute('data-accessibility-value'), { timeout: 60_000, message: 'The downloaded update should wait for the running agent.' }).toBe('waiting')
     await expect(pill(page)).toHaveAttribute('aria-label', 'Restart to update')
     expect(await pill(page).getAttribute('title')).toContain('running agents keep working')
+    // Only the system pointer raises AppKit's help tag, a window of its own; page.click leaves that pointer alone.
+    const windowPID = processListeningOn(port)
+    systemUI('front', windowPID)
+    movePointer(4, 4)
+    await page.waitForTimeout(1_000)
+    const windowsAlone = onScreenWindowCount(windowPID)
+    const [origin, pillBox] = [await page.evaluate(() => ({ x: screenX, y: screenY + outerHeight - innerHeight })), (await pill(page).boundingBox())!]
+    // As assertNativeHelpText: enter the button, keep moving inside it, rest, and try again from outside.
+    let shown = false
+    for (let attempt = 0; attempt < 3 && !shown; attempt++) {
+      systemUI('front', windowPID)
+      movePointer(Math.round(origin.x + pillBox.x + pillBox.width / 2), Math.round(origin.y + pillBox.y + pillBox.height + 60))
+      await page.waitForTimeout(1_500)
+      for (const across of [0.5, 0.35, 0.65, 0.45, 0.55]) {
+        movePointer(Math.round(origin.x + pillBox.x + pillBox.width * across), Math.round(origin.y + pillBox.y + pillBox.height / 2))
+        await page.waitForTimeout(150)
+      }
+      for (let waited = 0; waited < 6_000 && !shown; waited += 250) {
+        await page.waitForTimeout(250)
+        shown = onScreenWindowCount(windowPID) > windowsAlone
+      }
+    }
+    if (!shown) captureScreen({ x: 0, y: 0, width: 1200, height: 800 }, join(captureDirectory(CASE), 'missing-help-tag.png'))
+    expect(shown, 'Resting on the button shows its help tag.').toBe(true)
     await attachScreenshot(page, CASE, `${provider}-restart-to-update-while-the-agent-works`)
     await attachElementScreenshot(pill(page), CASE, `${provider}-restart-to-update-waiting-close-up`)
     await pill(page).click()
     await expect.poll(() => runningUpdateStatus(playhouse, environment, ownCLI)?.phase, { timeout: 20_000, message: 'Restarting now starts the installer.' }).toBe('installing')
-    expect(cliOf(playhouse, ownCLI, environment, 'update', 'install').response.error?.code).toBe('update_busy')
+    const busy = cliOf(playhouse, ownCLI, environment, 'update', 'install')
+    expect(busy.status).toBe(1)
+    expect(busy.response.error?.code).toBe('update_busy')
     await expect.poll(() => bundleVersion(update.installedApp), { timeout: 90_000, message: 'The bundle should be replaced.' }).toBe('0.2.0')
     let record: Record<string, any> = {}
     await expect.poll(() => Object.keys(record = runningUpdateStatus(playhouse, environment, ownCLI)?.lastInstall ?? {}).length > 0, {

@@ -7,6 +7,9 @@
  */
 import { currentPlatform } from './theme'
 
+/** Sent to the document once Select All selected a text. */
+export const selectedAllEvent = 'ph-selected-all'
+
 let region: Element | null = null
 
 export function installSelection(target: Document = document) {
@@ -41,5 +44,7 @@ export function selectAll(target: Document = document) {
     // A transcript reply (data-selectable-group) selects as one text, its code cards included, as natively.
     range.selectNodeContents(region.closest('[data-selectable-group]') ?? region)
     selection.addRange(range)
+    // What a drag tells with its mouse up: the reader has finished a selection (the comment layer's pill).
+    target.dispatchEvent(new Event(selectedAllEvent))
   }
 }
