@@ -9,7 +9,7 @@ import SQLite3
 import Vision
 
 extension PlayhouseUITests {
-    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
+    // case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Closing a tab keeps its artifact, and showing the sidebar again brings closed tabs back. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
     func test_conversation_artifact_previews() throws {
         let source = WorkspaceFixture.root.appendingPathComponent("codex-fixture-ui")
         let executable = dataDirectory.appendingPathComponent("codex-fixture-artifacts-serial-success-wait")
@@ -96,6 +96,8 @@ extension PlayhouseUITests {
         XCTAssertEqual(rejected["ok"] as? Bool, false)
         XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].exists)
         attachAppWindowScreenshot(named: "Artifact HTML preview and tabs")
+        let overviewTabWidth = tabs[0].frame.width
+        let overviewTabY = tabs[0].frame.minY
 
         let items = try XCTUnwrap(try runCLI(["conversation", "artifact", "list", task])["result"] as? [[String: Any]])
         let path = try XCTUnwrap(items.first?["previewPath"] as? String)
@@ -104,14 +106,25 @@ extension PlayhouseUITests {
         copy.click()
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), path)
         attachElementScreenshot(pane, named: "Artifact controls")
+        tabs[2].click()
+        element("close-artifact").click()
+        XCTAssertTrue(tabs[2].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(copy.label, "Copy URL", "Closing the last tab selects the one before it, not the first.")
+        tabs[0].click()
         element("close-artifact").click()
         XCTAssertTrue(tabs[0].waitForNonExistence(timeout: 5))
-        XCTAssertEqual(copy.label, "Copy URL")
+        XCTAssertEqual(copy.label, "Copy URL", "Closing the first tab selects the next one.")
         copy.click()
         XCTAssertEqual(NSPasteboard.general.string(forType: .string), remote)
         attachAppWindowScreenshot(named: "Remote report after close")
-        element("reopen-artifact").click()
-        XCTAssertTrue(tabs[0].waitToExist(timeout: 5))
+        XCTAssertFalse(element("reopen-artifact").exists, "Closing a tab adds no reopen button.")
+        element("close-artifact").click()
+        XCTAssertTrue(element("show-artifacts").waitToExist(timeout: 5), "Closing the only open tab hides the sidebar.")
+        element("show-artifacts").click()
+        for tab in tabs { XCTAssertTrue(tab.waitToExist(timeout: 5), "Showing the sidebar brings back closed tabs.") }
+        XCTAssertTrue(waitUntil({ abs(pane.frame.maxX - header.frame.maxX) <= 2 }, timeout: 5))
+        attachAppWindowScreenshot(named: "Closed tabs back after showing the sidebar")
+        tabs[0].click()
         XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
         let handle = element("artifact-resize")
         let width = pane.frame.width
@@ -204,7 +217,7 @@ extension PlayhouseUITests {
         XCTAssertEqual(header.frame.width, headerWidth, accuracy: 2)
         attachAppWindowScreenshot(named: "Artifacts sidebar closed")
         attachElementScreenshot(showSidebar, named: "Show artifacts handle")
-        let unfinished = try declare("pdf", "Unfinished")
+        let unfinished = try declare("pdf", "Unfinished quarterly appendix")
         XCTAssertFalse(waitUntil({ pane.exists }, timeout: 0.8))
         try clickAndCheckSidebarSlide(showSidebar, named: "Artifacts sidebar sliding open")
         XCTAssertTrue(waitUntil({
@@ -215,6 +228,16 @@ extension PlayhouseUITests {
         attachAppWindowScreenshot(named: "Artifacts sidebar reopened")
         let unfinishedTab = element("artifact-tab-\(unfinished.id.uppercased())")
         XCTAssertTrue(unfinishedTab.waitToExist(timeout: 5))
+        XCTAssertEqual(tabs[0].frame.width, overviewTabWidth, accuracy: 1, "Tabs that do not fit keep their width.")
+        XCTAssertGreaterThan(unfinishedTab.frame.maxX, tabStrip.frame.maxX, "Four tabs overflow the narrowed strip.")
+        XCTAssertEqual(tabs[0].frame.minY, overviewTabY, accuracy: 1, "The scroller floats over the tabs without moving them.")
+        let overviewTabX = tabs[0].frame.minX
+        tabStrip.scroll(byDeltaX: -400, deltaY: 0)
+        XCTAssertTrue(waitUntil({
+            tabs[0].frame.minX < overviewTabX - 10 && unfinishedTab.frame.maxX <= tabStrip.frame.maxX + 1
+        }, timeout: 5), "The strip scrolls to the tabs that do not fit.")
+        XCTAssertEqual(tabs[0].frame.minY, overviewTabY, accuracy: 1, "Scrolling keeps the tabs in their row.")
+        attachAppWindowScreenshot(named: "Artifact tabs scrolled")
         unfinishedTab.click()
         XCTAssertTrue(waitForArtifactStatus("Generating…", timeout: 5))
 
@@ -223,6 +246,9 @@ extension PlayhouseUITests {
         element("back-to-board-button").click()
         openTask(named: title)
         XCTAssertTrue(element("artifact-pane").waitToExist(timeout: 10))
+        // The kept-alive chat can keep the strip scrolled, with Overview out of reach of a click.
+        tabStrip.scroll(byDeltaX: 400, deltaY: 0)
+        XCTAssertTrue(waitUntil({ tabs[0].frame.minX >= tabStrip.frame.minX }, timeout: 5))
         element("artifact-tab-\(html.id.uppercased())").click()
         XCTAssertTrue(app.webViews.staticTexts["Updated artifact overview"].waitToExist(timeout: 10))
     }

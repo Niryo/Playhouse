@@ -20,14 +20,14 @@ export function paneGeometry(available: number, saved: number) {
   return { maxWidth, minWidth, compact, width: compact ? Math.min(defaultPaneWidth, available) : Math.min(Math.max(saved, minWidth), maxWidth) }
 }
 
-export type ArtifactActions = { close: () => void; reopen: () => void; copy: (location: string) => void; select: (id: string) => void; hide: () => void; show: () => void; drag: (translation: number) => void; dragEnd: () => void }
+export type ArtifactActions = { close: () => void; copy: (location: string) => void; select: (id: string) => void; hide: () => void; show: () => void; drag: (translation: number) => void; dragEnd: () => void }
 
 /** artifactPane's first row: the scrolling tab strip, then Hide artifacts sidebar. */
-export function artifactHeaderTree(artifacts: Artifact[], current: Artifact | undefined, canReopen: boolean, actions: ArtifactActions) {
+export function artifactHeaderTree(artifacts: Artifact[], current: Artifact | undefined, actions: ArtifactActions) {
   const b = new TreeBuilder()
   const tabs = artifacts.map(artifact => {
     const selected = artifact.id === current?.id
-    return b.node('Button', { selected, testID: `artifact-tab-${artifact.id.toUpperCase()}`, label: artifact.title }, [
+    return b.node('Button', { selected, testID: `artifact-tab-${artifact.id.toUpperCase()}`, label: artifact.title, fixedSize: true }, [
       b.node('Stack', { fill: selected ? 'accent' : undefined, fillOpacity: selected ? 0.17 : undefined, cornerRadius: 6, paddingX: 8, paddingY: 4 }, [
         b.node('Text', { text: artifact.title, weight: selected ? 'semibold' : undefined, lineLimit: 1 })
       ])
@@ -42,7 +42,6 @@ export function artifactHeaderTree(artifacts: Artifact[], current: Artifact | un
     b.node('Scroll', { axis: 'h', directContent: true, testID: 'artifact-tab-strip', height: 34, fillWidth: true }, [
       b.node('Stack', { axis: 'h', spacing: 4, fillWidth: true, frameAlign: 'leading', paddingX: 10, paddingY: 4 }, tabs)
     ]),
-    ...(canReopen ? [control('reopen-artifact', 'Reopen closed artifact', 'plus', actions.reopen)] : []),
     ...(location ? [control('copy-artifact', current?.sourceURL ? 'Copy URL' : 'Copy path',
       current?.sourceURL ? 'link' : 'doc.on.doc', () => actions.copy(location), location)] : []),
     control('close-artifact', 'Close artifact', 'xmark', actions.close, current?.title),

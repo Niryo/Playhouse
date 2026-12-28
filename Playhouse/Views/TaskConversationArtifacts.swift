@@ -63,11 +63,6 @@ extension TaskConversationView {
                 common: AtomCommon(fillWidth: true, paddingTrailing: 8)
             ) {
                 artifactTabs(tabs, selectedID: selected?.id)
-                if !closedArtifactIDs.isEmpty {
-                    artifactControl("reopen-artifact", "Reopen closed artifact", .plus) {
-                        selectedArtifactID = closedArtifactIDs.popLast()
-                    }
-                }
                 if let selected {
                     if let location = selected.sourceURL ?? selected.previewPath {
                         let local = selected.sourceURL == nil
@@ -142,7 +137,7 @@ extension TaskConversationView {
                     let isSelected = selectedID == artifact.id
                     AtomButton(
                         props: ButtonProps(selected: isSelected),
-                        common: AtomCommon(testID: "artifact-tab-\(artifact.id.uuidString)", label: artifact.title),
+                        common: AtomCommon(testID: "artifact-tab-\(artifact.id.uuidString)", label: artifact.title, fixedSize: true),
                         action: { selectedArtifactID = artifact.id }
                     ) {
                         AtomStack(
@@ -154,6 +149,7 @@ extension TaskConversationView {
                     }
                 }
             }
+            .hoverRevealScrollers()
         }
     }
 

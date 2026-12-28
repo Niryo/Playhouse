@@ -19,7 +19,7 @@ import { rawCLI } from './support/transcript-live'
 
 const CASE = 'test_conversation_artifact_previews'
 
-// case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
+// case-contract: test_conversation_artifact_previews | Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Closing a tab keeps its artifact, and showing the sidebar again brings closed tabs back. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting.
 test('test_conversation_artifact_previews', async ({ playhouse }) => {
   test.setTimeout(240_000)
   const executable = playhouse.codexFixture('artifacts-serial-success-wait')
@@ -92,16 +92,30 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     expect(rejected.response.ok).toBe(false)
     await expect(preview('Updated artifact overview')).toBeVisible()
     await attachScreenshot(page, CASE, 'Artifact HTML preview and tabs')
+    const overviewTabWidth = (await box(tabs[0])).width
 
     const copy = page.getByTestId('copy-artifact')
     await copy.click()
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(updated.previewPath)
+    await tabs[2].click()
+    await page.getByTestId('close-artifact').click()
+    await expect(tabs[2]).toHaveCount(0)
+    await expect(copy, 'Closing the last tab selects the one before it, not the first.').toHaveAttribute('aria-label', 'Copy URL')
+    await tabs[0].click()
     await page.getByTestId('close-artifact').click()
     await expect(tabs[0]).toHaveCount(0)
-    await expect(copy).toHaveAttribute('aria-label', 'Copy URL')
+    await expect(copy, 'Closing the first tab selects the next one.').toHaveAttribute('aria-label', 'Copy URL')
     await copy.click()
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(remote)
-    await page.getByTestId('reopen-artifact').click()
+    await attachScreenshot(page, CASE, 'Remote report after close')
+    await expect(page.getByTestId('reopen-artifact'), 'Closing a tab adds no reopen button.').toHaveCount(0)
+    await page.getByTestId('close-artifact').click()
+    await expect(pane, 'Closing the only open tab hides the sidebar.').toHaveCount(0)
+    await page.getByTestId('show-artifacts').click()
+    for (const tab of tabs) await expect(tab, 'Showing the sidebar brings back closed tabs.').toBeVisible({ timeout: 5_000 })
+    await settle(page)
+    await attachScreenshot(page, CASE, 'Closed tabs back after showing the sidebar')
+    await tabs[0].click()
     await expect(preview('Updated artifact overview')).toBeVisible()
     const handle = page.getByTestId('artifact-resize')
     const width = (await box(pane)).width
@@ -174,7 +188,7 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     expect(Math.abs((await box(header)).width - headerWidth)).toBeLessThanOrEqual(2)
     await attachScreenshot(page, CASE, 'Artifacts sidebar closed')
     await attachElementScreenshot(showSidebar, CASE, 'Show artifacts handle')
-    const unfinished = declare('pdf', 'Unfinished')
+    const unfinished = declare('pdf', 'Unfinished quarterly appendix')
     await page.waitForTimeout(800)
     expect(await pane.count(), 'A later declaration does not reopen a sidebar the reader hid.').toBe(0)
     await clickAndCheckSidebarSlide(showSidebar, 'Artifacts sidebar sliding open')
@@ -185,6 +199,14 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await attachScreenshot(page, CASE, 'Artifacts sidebar reopened')
     const unfinishedTab = page.getByTestId(`artifact-tab-${unfinished.id.toUpperCase()}`)
     await expect(unfinishedTab).toBeVisible({ timeout: 5_000 })
+    expect(Math.abs((await box(tabs[0])).width - overviewTabWidth), 'Tabs that do not fit keep their width.').toBeLessThanOrEqual(1)
+    expect(right(await box(unfinishedTab)), 'Four tabs overflow the narrowed strip.').toBeGreaterThan(right(await box(tabStrip)))
+    const overviewTabX = (await box(tabs[0])).x
+    await tabStrip.hover()
+    await page.mouse.wheel(400, 0)
+    await expect.poll(async () => (await box(tabs[0])).x < overviewTabX - 10 && right(await box(unfinishedTab)) <= right(await box(tabStrip)) + 1,
+      { timeout: 5_000, message: 'The strip scrolls to the tabs that do not fit.' }).toBe(true)
+    await attachScreenshot(page, CASE, 'Artifact tabs scrolled')
     await unfinishedTab.click()
     await showsStatus('Generating…', 5_000)
 

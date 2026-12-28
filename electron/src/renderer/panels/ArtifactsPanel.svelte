@@ -7,6 +7,7 @@
   the conversation, which its split handle can't take; narrower than that, it lies over the
   conversation at up to 420 points. The selected tab shows its published preview, or Generating…
   while the turn that declared it runs, else Preview unavailable. A new tab keeps the selection.
+  Closing a tab only takes it off the strip until the sidebar is shown again after hiding.
   The list follows the store, so publishing refreshes its tab, and reopening reads it again.
 -->
 <script lang="ts">
@@ -41,14 +42,15 @@
     close: () => {
       if (tabs.length <= 1) return actions.hide()
       const index = tabs.indexOf(selected)
+      // Read the neighbor before closing: tabs and selected follow the closed list.
+      const next = tabs[index + 1] ?? tabs[index - 1]
       closed.push(selected.id)
-      selectedID = (tabs[index + 1] ?? tabs[index - 1]).id
+      selectedID = next.id
     },
-    reopen: () => { selectedID = closed.pop() },
     copy: location => { void window.playhouse.copyText(location) },
     select: id => { selectedID = id },
     hide: () => { presented = false; dismissed = true },
-    show: () => { presented = true },
+    show: () => { closed = []; presented = true },
     drag: translation => {
       const start = dragStart ?? geometry.width
       dragStart = start
@@ -57,7 +59,7 @@
     },
     dragEnd: () => { dragStart = undefined; resizing = false }
   }
-  const header = $derived(artifactHeaderTree(tabs, selected, closed.length > 0, actions))
+  const header = $derived(artifactHeaderTree(tabs, selected, actions))
   const handle = artifactHandleTree(actions)
   const show = showArtifactsTree(actions)
 
