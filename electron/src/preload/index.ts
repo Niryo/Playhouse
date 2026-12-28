@@ -61,7 +61,8 @@ contextBridge.exposeInMainWorld('playhouse', {
   windowInfo: (boardMounted) => ipcRenderer.invoke('window-info', boardMounted),
   windowControl: action => ipcRenderer.invoke('window-control', action),
   setMinimumWidth: width => ipcRenderer.invoke('minimum-width', width),
-  openPluginsMenu: () => ipcRenderer.invoke('open-plugins-menu'),
+  pluginsMenu: () => ipcRenderer.invoke('plugins-menu'),
+  choosePluginsMenuItem: id => ipcRenderer.invoke('choose-plugins-menu-item', id),
   openCatalog: () => ipcRenderer.invoke('open-catalog'),
   setHighlight: enabled => ipcRenderer.invoke('set-highlight', enabled),
   onCommand(callback) {

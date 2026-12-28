@@ -396,10 +396,19 @@ General tab also shows Updates. The Suggestions from prompt (at launch, and for 
 send or schedule without a folder) isn't ported yet; New Task and the composer work without a
 folder, and the picker's Change… opens the system folder panel, then reopens on the new folder.
 
+## Linux desktop themes
+
+GTK 3 draws Electron's hover hints, folder dialogs and text menus on Linux, from the theme the
+desktop names. `main/gtk-theme.ts` pins GTK's built-in theme instead (through `GTK_THEME`, unless the
+user set it), in the appearance last saved in `electron-preferences.json`. GTK keeps that variant
+until the app restarts. Terminals and apps opened from Playhouse don't get the variable: open
+links and files through `openOnDesktop`.
+
 ## Installed plugins
 
 The macOS application menu and Linux title bar share the Plugins menu built in
-`main/plugins-ipc.ts`. Add Plugin mode places the creation controls in the board,
+`main/plugins-ipc.ts`. The Linux title bar draws its rows with the app's own `MenuContent` and
+runs the chosen one by ID. Add Plugin mode places the creation controls in the board,
 task and chat. The editor uses the daemon's authoring sessions, draft preview,
 publish, discard and restore operations. Reload Plugins runs `plugin.refresh`.
 The registry compares script digests as well as versions so editing an entry file

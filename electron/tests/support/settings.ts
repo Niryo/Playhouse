@@ -3,7 +3,8 @@ import { clickMenuItem } from './catalog'
 import { accentShare, decodePNG } from './pixels'
 import { expect, type Playhouse } from './playhouse'
 import { repositoryFixture } from './repositories'
-import { appPID, bringToFront, captureScreen, changedBox, contentBounds, ownsMenuBar, pressCommandKey, sheetCount, systemUI, type Rect } from './screen'
+import { captureScreen, changedBox, contentBounds, ownsMenuBar, pressCommandKey, type Rect } from './screen'
+import { cancelPanel, folderPanel } from './systemPanels'
 
 /**
  * The Settings page's helpers: opening and closing it as the native cases open the Settings
@@ -94,9 +95,9 @@ function useFixtureParent(playhouse: Playhouse) {
 }
 
 /**
- * Settings' folder chooser in the current theme: the system's open panel, a sheet over the window,
- * which a page capture doesn't show. It is read and dismissed through the Accessibility API, and
- * `captureSheet` captures it from the screen. While it is open it blocks the whole window, so the
+ * Settings' folder chooser in the current theme: the system's open panel, a sheet over the window (a
+ * dialog of its own on Linux), which a page capture doesn't show. `systemPanels.ts` opens and
+ * dismisses it, and `captureSheet` captures it from the screen. While it is open it blocks the whole window, so the
  * case shows it after everything else: a panel that stays open costs only the other theme's.
  */
 export async function showFolderChooser(app: ElectronApplication, page: Page, playhouse: Playhouse,
@@ -105,15 +106,11 @@ export async function showFolderChooser(app: ElectronApplication, page: Page, pl
   await openSettings(app, page)
   const choose = page.getByTestId('choose-default-parent-folder-button')
   await expect(choose).toHaveText('Change…')
-  const pid = await appPID(app)
   const folder = settingsValue(playhouse, 'defaultParentFolder')
-  await bringToFront(app)
-  await choose.click()
-  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Change… opens the folder chooser over the window.' }).toBe(1)
-  await waitForStableScreen(await contentBounds(app))
-  await captureSheet('settings-folder-sheet')
-  await expect.poll(() => systemUI<boolean>('panel-confirm', pid, 'Cancel'), { timeout: 5_000, message: 'The folder chooser has a Cancel button.' }).toBe(true)
-  await expect.poll(() => sheetCount(pid), { timeout: 10_000, message: 'Cancel closes the folder chooser.' }).toBe(0)
+  await cancelPanel(app, folderPanel, () => choose.click(), async () => {
+    await waitForStableScreen(await contentBounds(app))
+    await captureSheet('settings-folder-sheet')
+  })
   expect(settingsValue(playhouse, 'defaultParentFolder'), 'Cancelling the folder chooser keeps the folder.').toBe(folder)
   await closeSettings(page)
 }

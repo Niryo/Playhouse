@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { appPID, bringToFront, sheetCount, systemUI } from './screen'
+import { activateWindow, pressKey, windowTitled } from './x11'
 
 export type SystemPanel = { title: string; confirm: string }
 export const folderPanel: SystemPanel = { title: 'Suggestions from', confirm: 'Use This Folder' }
@@ -18,21 +19,15 @@ export const attachPanel: SystemPanel = { title: 'Attach files', confirm: 'Attac
 const mac = process.platform === 'darwin'
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
-function xdotool(args: string[], allowFailure = false): string {
-  const result = spawnSync('xdotool', args, { encoding: 'utf8', timeout: 10_000 })
-  if (result.status !== 0 && !allowFailure) throw Error(`xdotool ${args.join(' ')} failed: ${result.stderr || result.error}`)
-  return result.stdout.trim()
-}
-
 /** The GTK dialog's window, found by its title. */
-const dialogWindow = (panel: SystemPanel) => xdotool(['search', '--onlyvisible', '--name', `^${panel.title}$`], true).split('\n')[0]
+const dialogWindow = (panel: SystemPanel) => windowTitled(panel.title)
 
 const isOpen = (pid: number, panel: SystemPanel) => mac ? sheetCount(pid) > 0 : dialogWindow(panel) !== ''
 
 /** Runs `open` (a click on the button that opens the panel) and waits for the panel. */
 async function openPanel(app: ElectronApplication, panel: SystemPanel, open: () => Promise<unknown>): Promise<number> {
   const pid = await appPID(app)
-  if (mac) await bringToFront(app)
+  await bringToFront(app)
   await open()
   await expect.poll(() => isOpen(pid, panel), { timeout: 10_000, message: `The ${panel.title} panel opens.` }).toBe(true)
   if (mac) expect(sheetCount(pid), 'One panel opens over the window.').toBe(1)
@@ -46,16 +41,16 @@ const expectClosed = (pid: number, panel: SystemPanel) =>
 export async function chooseInPanel(app: ElectronApplication, panel: SystemPanel, path: string, open: () => Promise<unknown>) {
   const pid = await openPanel(app, panel, open)
   if (!mac) {
-    const window = dialogWindow(panel)
-    xdotool(['windowactivate', '--sync', window])
+    activateWindow(dialogWindow(panel))
     // Pasted, since the location field's completion swallows typed keys.
     const copied = spawnSync('xclip', ['-selection', 'clipboard', '-i'], { input: path, timeout: 10_000, stdio: ['pipe', 'ignore', 'ignore'] })
     if (copied.status !== 0) throw Error('xclip could not copy the path.')
-    xdotool(['key', '--clearmodifiers', 'ctrl+l'])
+    pressKey('ctrl+l')
     await pause(300)
-    xdotool(['key', '--clearmodifiers', 'ctrl+a', 'ctrl+v'])
+    pressKey('ctrl+a', 'ctrl+v')
     await pause(1_000)
-    xdotool(['key', '--clearmodifiers', 'Return'])
+    // The Open button by its mnemonic: Return cancels Electron's GTK dialog, whose default button it is.
+    pressKey('alt+o')
     return expectClosed(pid, panel)
   }
   const goToFolderOpen = () => systemUI<number>('panel-sheets', pid) > 0
@@ -76,15 +71,19 @@ export async function chooseInPanel(app: ElectronApplication, panel: SystemPanel
   await expectClosed(pid, panel)
 }
 
-/** Opens the panel and dismisses it with its Cancel button (Escape in the GTK dialog). */
-export async function cancelPanel(app: ElectronApplication, panel: SystemPanel, open: () => Promise<unknown>) {
+/**
+ * Opens the panel, lets `shown` read it from the screen, and dismisses it with its Cancel button
+ * (Escape in the GTK dialog).
+ */
+export async function cancelPanel(app: ElectronApplication, panel: SystemPanel, open: () => Promise<unknown>, shown?: () => Promise<unknown>) {
   const pid = await openPanel(app, panel, open)
+  await shown?.()
   if (mac) {
     await expect.poll(() => systemUI<boolean>('panel-confirm', pid, 'Cancel'), { timeout: 5_000, message: `The ${panel.title} panel cancels.` }).toBe(true)
   }
   else {
-    xdotool(['windowactivate', '--sync', dialogWindow(panel)])
-    xdotool(['key', '--clearmodifiers', 'Escape'])
+    activateWindow(dialogWindow(panel))
+    pressKey('Escape')
   }
   await expectClosed(pid, panel)
 }

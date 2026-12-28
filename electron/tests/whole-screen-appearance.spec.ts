@@ -12,13 +12,16 @@ import { openCatalog } from './support/catalog'
 import { openNewTaskConversation } from './support/repositories'
 import { openSkillsPage, selectKind } from './support/skills'
 import { openRulesPage } from './support/rules'
+import { relaunch } from './support/transcript-resume'
 import { sendFromComposer } from './support/turns'
 import {
-  appPID, bringToFront, captureScreen, changedBox, contentBounds, menuBarMenuOpen, menuBarTitles, movePointer, openMenuBarMenu,
+  appMenus, bringToFront, captureScreen, changedBox, contentBounds, movePointer,
   pageRegion, popupPixels, pressCommandKey, pressEscape, screenFrame, type Rect
 } from './support/screen'
+import { desktopThemePixels, desktopThemeProbe, titleInk } from './support/x11'
 
 const CASE = 'test_whole_screen_appearance'
+const linux = process.platform === 'linux'
 
 /** Whether the display fits the 1680 × 900 reference canvas, as the native case's isReferenceDisplay. */
 async function isReferenceDisplay(app: ElectronApplication) {
@@ -92,18 +95,33 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = claude
   // The native case's Codex fixture, whose account the sidebar's Agents info section shows.
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
-  const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  // On Linux the desktop names a GTK theme unlike GTK's own; the app must not take any of its colors.
+  if (linux) Object.assign(playhouse.env, desktopThemeProbe(playhouse.root))
+  let app = await playhouse.launch()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await expect(page.getByTestId('board-title')).toBeVisible()
   const reference = await isReferenceDisplay(app)
   if (reference) await sizeWindow(app, page)
+  /** On Linux, that the window shows none of the desktop theme's colors now. */
+  const expectNoDesktopTheme = async (surface: string, theme: string) => {
+    if (!linux) return
+    const shown = desktopThemePixels(captureScreen(await contentBounds(app)))
+    expect(shown, `${surface} in ${theme} shows none of the desktop theme's colors.`).toBeLessThanOrEqual(4)
+  }
   const capture = async (surface: string, theme: string) => {
+    if (['settings', 'theme-menu', 'board', 'repository-popover'].includes(surface)) await expectNoDesktopTheme(surface, theme)
     if (reference) await captureWindow(page, CASE, `screen-${surface}-${theme}`)
   }
   /** A capture of the window's content from the screen, for what the system draws over it (the folder chooser). */
   const captureScreenWindow = async (surface: string, theme: string) => {
-    if (reference) captureScreen(await contentBounds(app), join(captures, `screen-${surface}-${theme}.png`))
+    await expectNoDesktopTheme(surface, theme)
+    const shown = captureScreen(await contentBounds(app), reference ? join(captures, `screen-${surface}-${theme}.png`) : undefined)
+    // GTK draws its folder chooser in the saved appearance too, not the desktop theme's.
+    if (linux) {
+      const chooser = pixelAt(shown, 0.5, 0.6)
+      expect(theme === 'dark' ? Math.max(...chooser) < 110 : Math.min(...chooser) > 200, `The folder chooser is drawn in ${theme}: ${chooser}`).toBe(true)
+    }
   }
   const crop = async (locator: Locator, name: string) => {
     if (reference) await captureElement(locator, CASE, `${name}-dark`)
@@ -121,6 +139,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     expect(Math.abs(titleBox!.x - cardBox!.x - 14), 'The task title has one card inset.').toBeLessThanOrEqual(2)
     await assertCanvas(page, theme)
     await capture('board', theme)
+    // Linux's title bar draws the menus' titles in the appearance's label color, whatever the desktop's theme.
+    if (linux) for (const id of ['plugins-menu', 'debug-menu']) {
+      const ink = titleInk(decodePNG(await page.getByTestId(id).screenshot({ scale: 'css' })))
+      expect(Math.max(...ink) - Math.min(...ink) <= 40 && (theme === 'dark' ? Math.min(...ink) >= 170 : Math.max(...ink) <= 90),
+        `The ${id} title is drawn in the ${theme} label color: ${ink}`).toBe(true)
+    }
     // Text keeps one line where macOS's metrics give it one, and a card shows its creation date
     // as a medium date in the user's locale (US English here, as the run sets none).
     const documentTitle = page.getByTestId(`task-title-${initial.document}`)
@@ -355,22 +379,22 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe('dark')
 
   // The menu bar's Plugins and Debug menus, AppKit menus read through the Accessibility API as the native
-  // case reads them through its accessibility tree. Their titles share one height.
-  const pid = await appPID(app)
+  // case reads them through its accessibility tree; on Linux, the title bar's. Their titles share one height.
   await bringToFront(app)
-  const [pluginsTitle, debugTitle] = menuBarTitles(pid, ['Plugins', 'Debug'])
+  const menus = await appMenus(app, page)
+  const [pluginsTitle, debugTitle] = await menus.titles(['Plugins', 'Debug'])
   expect(Math.abs(pluginsTitle.height - debugTitle.height), `The Plugins and Debug titles share one height: ${JSON.stringify([pluginsTitle, debugTitle])}`)
     .toBeLessThanOrEqual(2)
-  const display = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().size)
+  const within = menus.within
   for (const [title, row] of [['Plugins', 'Plugin Catalog'], ['Debug', 'Highlight Native Atoms']] as const) {
-    const opened = openMenuBarMenu(pid, title)
+    const opened = await menus.open(title)
     try {
       expect(opened.rows.some(candidate => candidate.name === row), `The ${title} menu offers ${row}: ${opened.rows.map(candidate => candidate.name)}`).toBe(true)
-      expect(menuBarMenuOpen(pid), `The ${title} menu is on the screen.`).toBe(true)
+      expect(await menus.isOpen(), `The ${title} menu is on the screen.`).toBe(true)
       // It opens below its title with its whole width on the screen, and nothing around it is drawn black.
       const menuFrame = opened.menu
-      expect(menuFrame.x >= 0 && menuFrame.x + menuFrame.width <= display.width && menuFrame.y >= opened.title.y + opened.title.height - 2,
-        `The ${title} menu ${JSON.stringify(menuFrame)} opens below its title ${JSON.stringify(opened.title)} on the screen ${JSON.stringify(display)}.`).toBe(true)
+      expect(menuFrame.x >= within.x && menuFrame.x + menuFrame.width <= within.x + within.width && menuFrame.y >= opened.title.y + opened.title.height - 2,
+        `The ${title} menu ${JSON.stringify(menuFrame)} opens below its title ${JSON.stringify(opened.title)} inside ${JSON.stringify(within)}.`).toBe(true)
       const bitmap = captureScreen(menuFrame, reference ? join(captures, `${title.toLowerCase()}-menu-dark.png`) : undefined)
       if (title === 'Plugins') {
         // Add Plugin Mode and Plugin Catalog read from one inset; every built-in plugin's row leads with its icon, then its title.
@@ -392,12 +416,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     } finally {
       pressEscape()
     }
-    await expect.poll(() => menuBarMenuOpen(pid), { timeout: 5_000, message: `Escape closes the ${title} menu.` }).toBe(false)
+    await expect.poll(() => menus.isOpen(), { timeout: 5_000, message: `Escape closes the ${title} menu.` }).toBe(false)
   }
 
   // The Chat row's hover hint, AppKit's help tag for its title, shown for a real pointer resting on it.
   const chatRow = page.getByTestId('chat-sidebar-button')
-  await expect(chatRow, 'The Chat row names its shortcut in its hover hint.').toHaveAttribute('title', 'Open the standalone chat (⇧⌘C)')
+  await expect(chatRow, 'The Chat row names its shortcut in its hover hint.').toHaveAttribute('title', linux ? 'Open the standalone chat (Shift+Ctrl+C)' : 'Open the standalone chat (⇧⌘C)')
   await bringToFront(app)
   const rowFrame = await screenFrame(app, chatRow)
   const window = await contentBounds(app)
@@ -417,13 +441,15 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   expect(tooltip.x >= window.x && tooltip.y >= hover.y && tooltip.y <= hover.y + 32
     && tooltip.x >= Math.min(hover.x, hoverSpan[0]) - 32 && tooltip.x <= Math.max(hover.x, hoverSpan[1]) + 4,
   `The Chat row's help tag ${JSON.stringify(tooltip)} opens just below and before the pointer ${JSON.stringify(hover)}, inside the window's leading edge.`).toBe(true)
-  const tooltipPixels = popupPixels(captureScreen(tooltip, reference ? join(captures, 'chat-tooltip-dark.png') : undefined))
+  // GTK's hover hint is square and filled black inside its light border, unlike AppKit's rounded gray one.
+  const tooltipPixels = popupPixels(captureScreen(tooltip, reference ? join(captures, 'chat-tooltip-dark.png') : undefined), [], linux ? 0 : 1)
   expectNoBlackCorners(tooltipPixels.corners, "The Chat row's help tag")
   // The native case reads the display's own pixels for this, not averaged ones.
   const tag = captureScreen(tooltip, undefined, 'display')
-  const reds = Array.from({ length: tag.width * tag.height }, (_, index) => tag.rgba[index * 4]).sort((a, b) => a - b)
-  expect(reds[Math.floor(reds.length / 2)], "The Chat row's help tag is dark in dark appearance.").toBeLessThan(110)
+  const levels = Array.from({ length: tag.width * tag.height }, (_, index) => Math.max(...tag.rgba.subarray(index * 4, index * 4 + 3))).sort((a, b) => a - b)
+  expect(levels[Math.floor(levels.length / 2)], "The Chat row's help tag is dark in dark appearance.").toBeLessThan(110)
   expect(popupPixels(tag).peak, "The Chat row's help tag text is near white.").toBeGreaterThanOrEqual(225)
+  if (linux) expect(desktopThemePixels(tag), "The Chat row's help tag shows none of the desktop theme's colors.").toBeLessThanOrEqual(4)
   // The real pointer leaves the window, so it can't hover what the rest of the case shows.
   movePointer(4, 4)
 
@@ -525,8 +551,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await settle(catalog)
   if (reference) await catalog.screenshot({ path: join(captures, 'plugin-catalog-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide' })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))?.focus())
-  if (process.platform === 'darwin') await pressCommandKey(app, 'w')
-  else await catalog.close()
+  await pressCommandKey(app, 'w')
   await expect.poll(() => app.windows().some(window => !window.isClosed() && window.url().endsWith('#catalog')), { timeout: 10_000 }).toBe(false)
 
   // The Skills page's Rules and MCP tabs, opened from a task as a person does.
@@ -547,6 +572,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   // that fails to close costs no other surface's capture.
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(app, playhouse, page, theme)
+    // GTK takes the saved appearance when the app starts.
+    if (linux) {
+      ({ app, page } = await relaunch(playhouse, app))
+      if (reference) await sizeWindow(app, page)
+    }
     await showFolderChooser(app, page, playhouse, surface => captureScreenWindow(surface, theme))
     expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
   }

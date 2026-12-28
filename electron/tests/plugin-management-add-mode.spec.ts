@@ -2,7 +2,7 @@ import type { Locator } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
 import { pluginText } from './support/plugins'
-import { clickPluginsMenuItem, pluginMode, pluginRow } from './support/pluginMenus'
+import { addModeChecked, clickPluginsMenuItem, pluginMode } from './support/pluginMenus'
 import { openTask, returnToBoard } from './support/transcript'
 
 /**
@@ -39,13 +39,13 @@ test('test_plugin_add_mode_toggles_and_shows_placeholders', async ({ playhouse }
   expect(pluginMode(playhouse), 'Add Plugin mode starts off.').toBe(false)
   await expect(el('plugin-mode-banner')).toHaveCount(0)
   await expect(el('plugin-add-here-mainSidebar'), 'No placeholder shows while the mode is off.').toHaveCount(0)
-  expect((await pluginRow(app, 'Add Plugin Mode'))?.checked, 'The menu item is unchecked.').toBe(false)
+  expect(await addModeChecked(app), 'The menu item is unchecked.').toBe(false)
 
   await clickPluginsMenuItem(app, 'Add Plugin Mode')
   await expect(el('plugin-mode-banner'), "The mode's bar appears across the top of the window.").toBeVisible({ timeout: 10_000 })
   expect(await pluginText(el('plugin-mode-banner-text'))).toContain('Add here')
   expect(pluginMode(playhouse), 'The menu item turns the mode on for the CLI too.').toBe(true)
-  await expect.poll(async () => (await pluginRow(app, 'Add Plugin Mode'))?.checked, { message: 'The menu item shows the mode on.' }).toBe(true)
+  await expect.poll(() => addModeChecked(app), { message: 'The menu item shows the mode on.' }).toBe(true)
   const boardPlaceholder = el('plugin-add-here-mainSidebar')
   await expect(boardPlaceholder, "The board's sidebar shows its placeholder.").toBeVisible({ timeout: 5_000 })
   await expect(boardPlaceholder).toHaveAccessibleName('Add here')

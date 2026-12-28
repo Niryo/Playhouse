@@ -132,6 +132,14 @@ board; the checker fails when they drift apart) and captures the window content 
 1680 × 900 canvas and one pixel per point, and element crops at their own size, under the
 native fixture IDs. A capture runs only on a display at least 1880 × 1100, as the native case.
 
+What the system draws outside the page (the hover hint, the folder chooser, macOS's menu bar) is
+read from the screen and driven with real input through `electron/tests/support/screen.ts`, which
+has one backend per platform: the Accessibility API and `screencapture` on macOS (`systemUI.swift`),
+and Openbox, `xdotool` and Pillow on the Linux runner's Xvfb (`x11.ts`). Call its helpers
+(`bringToFront`, `pressCommandKey`, `pressEscape`, `movePointer`, `captureScreen`, `appMenus`) from
+a case; `automation` and `systemUI` are macOS only. On Linux the case also runs under a desktop GTK
+theme of unmistakable colors, none of which the app may show.
+
 `compare.py <artifacts>` compares every fixture whose Electron gate is not `pending` with the
 macOS references in `scripts/screen-snapshots/macos`, through the shared comparator, and writes
 `comparison/report.html` with a `side-by-side.png` per fixture (the comparator labels the
