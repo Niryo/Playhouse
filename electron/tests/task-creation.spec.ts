@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { attachScreenshot, card, expectTaskIn } from './support/board'
+import { chooseInPanel, folderPanel } from './support/systemPanels'
 import { git } from './support/git'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import {
   holdRepositoryAllocationLock, newestBoardTask, openNewTaskConversation, replaceText, repositoryFixture, searchInput
 } from './support/repositories'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * Task creation (PlayhouseUITests+Cases01 and +Cases02): New Task's empty conversation and its
@@ -43,6 +45,7 @@ async function openTask(page: Page, title: string) {
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
   // waitForConversationLoad
   await expect(page.getByTestId('conversation-scroll-view').or(page.getByTestId('empty-conversation')).first()).toBeVisible({ timeout: 15_000 })
+  await settleFixturePrompt(page)
 }
 
 /** chooseRepositorySuggestion: the header picker (opened if needed) filtered to the repository, which is chosen. */
@@ -119,6 +122,9 @@ async function expectOrderedRoots(page: Page, playhouse: Playhouse, paths: strin
   }
   await expect(summary, 'Working folder summary is missing.').toBeVisible({ timeout: 10_000 })
   const text = [await summary.getAttribute('aria-label'), await summary.getAttribute('data-accessibility-value')].filter(Boolean).join(' ')
+  for (const repository of repositories) {
+    expect(text).not.toContain(repository)
+  }
   let searchStart = 0
   for (const path of contextFolders) {
     const index = text.indexOf(path, searchStart)
@@ -129,7 +135,7 @@ async function expectOrderedRoots(page: Page, playhouse: Playhouse, paths: strin
 
 const REJECTS = 'test_task_creation_rejects_invalid_title_roots_and_missing_folder'
 // case-contract: test_task_creation_rejects_invalid_title_roots_and_missing_folder | New Task opens with the repository picker closed and composer focused; no selected repository is valid and shows no red missing-folder warning when the required repository root is configured. A standalone conversation can be sent without repository roots, while the CLI rejects sends if the configured repository root is missing and the GUI asks for it in the Suggestions from prompt instead of sending. The UI and CLI accept standalone sends after the root is configured, and such a send runs its provider in the configured repository root rather than the home folder, with instructions saying so. The CLI accepts empty-root tasks and rejects blank titles, missing folders, unavailable roots, and invalid merge targets.
-test('test_task_creation_rejects_invalid_title_roots_and_missing_folder', async ({ playhouse }) => {
+test('test_task_creation_rejects_invalid_title_roots_and_missing_folder', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   const fixture = repositoryFixture(playhouse)
   const codex = playhouse.codexFixture('success')
@@ -158,10 +164,8 @@ test('test_task_creation_rejects_invalid_title_roots_and_missing_folder', async 
   expect(playhouse.cli('task', 'get', standaloneTaskID).status, 'The refused send starts no turn.').toBe('Backlog')
   await expect(el('suggestions-folder-prompt-choose-button')).toBeVisible()
   await attachScreenshot(page, REJECTS, 'a-send-without-a-folder-asks-for-the-suggestions-folder')
-  // Natively Choose Folder… opens the system folder panel and the case picks the folder there; the
-  // VM gives Playwright no way to drive that panel, so the folder is saved through the same
-  // settings command and the prompt, which shows only while no folder is set, closes.
-  playhouse.cli('settings', 'set-parent', fixture.parent)
+  await chooseInPanel(app, folderPanel, fixture.parent, () => el('suggestions-folder-prompt-choose-button').click())
+  await expect.poll(() => playhouse.cli('settings', 'get').defaultParentFolder, { timeout: 10_000 }).toBe(playhouse.stored(fixture.parent))
   await expect(promptTitle, 'Choosing the folder should close the prompt.').toHaveCount(0, { timeout: 10_000 })
   await expect(el('conversation-repository-search'), 'Setting the root should leave the picker closed.').toHaveCount(0)
   await expect(el('send-message-button'), 'A configured root should permit standalone work without selecting a repository.').toBeEnabled()
@@ -285,6 +289,16 @@ test('test_task_creation_persists_ordered_roots_across_fresh_connections', async
   ;({ app, page } = await launch(playhouse, null))
   await openTask(page, 'Ordered roots')
   await expectOrderedRoots(page, playhouse, expectedRoots)
+  playhouse.cli('task', 'roots', 'set', taskID, '--root', fixture.secondary, '--root', fixture.primary, '--root', fixture.custom)
+  const withContext = [...expectedRoots, playhouse.stored(fixture.custom)]
+  expect(playhouse.cli('task', 'get', taskID).workspaceRoots).toEqual(withContext)
+  await expectOrderedRoots(page, playhouse, withContext)
+  await app.close()
+  ;({ app, page } = await launch(playhouse, null))
+  await openTask(page, 'Ordered roots')
+  expect(playhouse.cli('task', 'get', taskID).contextFolders).toEqual([playhouse.stored(fixture.custom)])
+  await expectOrderedRoots(page, playhouse, withContext)
+  await expect(page.getByTestId('working-folders-summary')).toHaveText('Working in: custom-folder')
   await attachScreenshot(page, ORDERED, 'ordered-roots-persist-across-ui-and-xpc-reopen')
 })
 

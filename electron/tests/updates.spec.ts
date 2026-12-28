@@ -175,6 +175,7 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   await expect(settings.getByTestId('update-auto-check-toggle'), 'Settings has no daily-check toggle.').toHaveCount(0)
   expect(updateStatus(playhouse, update.environment).autoCheck).toBeUndefined()
   await summary(settings).scrollIntoViewIfNeeded()
+  await expect(summary(settings), 'The Updates section should be in view.').toBeInViewport({ ratio: 1 })
   await attachElementScreenshot(settings.getByTestId('update-settings-section'), CHECK, 'settings-updates-section-check-now-and-no-toggle')
   await quit(playhouse, app)
 

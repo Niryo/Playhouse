@@ -48,13 +48,18 @@ async function launchOnBoard(playhouse: Playhouse): Promise<{ app: ElectronAppli
 /** app.state == .runningForeground: the window is still open and shows its board. */
 async function expectWindowStillOnBoard(app: ElectronApplication, page: Page, message: string) {
   expect(page.isClosed(), message).toBe(false)
-  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(window => !window.isDestroyed()).length), message).toBeGreaterThan(0)
+  const window = await app.browserWindow(page)
+  try {
+    await expect.poll(() => window.evaluate(win => !win.isDestroyed() && win.isVisible() && win.isFocused()), { message }).toBe(true)
+  } finally {
+    await window.dispose()
+  }
 }
 
 const OPEN_FAILURE = 'test_persistence_store_open_failure_records_detailed_error'
 
 // case-contract: test_persistence_store_open_failure_records_detailed_error | A real task-store open failure against an isolated invalid store path returns an error and durably logs the phase, exact underlying error domain/code/userInfo, resolved store path, file/sidecar snapshot, and read-only schema probe failure; the paired visible UI case keeps Playhouse open on its normal board while the same isolated CLI/XPC request fails and verifies the persisted diagnostic.
-test('test_persistence_store_open_failure_records_detailed_error', async ({ playhouse }) => {
+test('test_persistence_store_open_failure_records_detailed_error', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const { app, page } = await launchOnBoard(playhouse)
   const failureDirectory = join(playhouse.dataDirectory, 'invalid-store-open')
   mkdirSync(failureDirectory)
@@ -63,6 +68,7 @@ test('test_persistence_store_open_failure_records_detailed_error', async ({ play
   mkdirSync(store)
 
   const failed = playhouse.cliFailureWith(isolatedStore(failureDirectory), 'task', 'list')
+  expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
   expect(failed.status, 'The isolated store open failure exits with status 1.').toBe(1)
   const diagnosticPath = join(failureDirectory, 'Diagnostics.jsonl')
   expect(existsSync(diagnosticPath), 'The failure is logged durably in the isolated data directory.').toBe(true)
@@ -90,17 +96,22 @@ test('test_persistence_store_open_failure_records_detailed_error', async ({ play
 const READ_FAILURE = 'test_persistence_read_failure_records_detailed_error'
 
 // case-contract: test_persistence_read_failure_records_detailed_error | A real task-store read failure against an isolated store with a missing task column returns an error and logs a correlated read ID, error domain/code/userInfo, store path, file/sidecar snapshot, and the exact missing-column message from a read-only schema probe before the CLI/XPC request completes; the paired visible UI case keeps the normal task board open and verifies the same isolated failure record.
-test('test_persistence_read_failure_records_detailed_error', async ({ playhouse }) => {
+test('test_persistence_read_failure_records_detailed_error', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const { app, page } = await launchOnBoard(playhouse)
   const failureDirectory = join(playhouse.dataDirectory, 'fetch-failure')
   mkdirSync(failureDirectory)
   playhouse.cliWith(isolatedStore(failureDirectory), 'task', 'create', '--title', 'Missing column read failure',
     '--prompt', fixtureTaskPrompt, '--root', playhouse.repository('primary'))
   const store = join(failureDirectory, 'Playhouse-v3.sqlite')
-  const corrupt = spawnSync('/usr/bin/sqlite3', [store, 'ALTER TABLE board_tasks DROP COLUMN progressLabel'], { encoding: 'utf8' })
+  const corrupt = spawnSync('python3', ['-c', `
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1], timeout=30) as db:
+    db.execute("ALTER TABLE board_tasks DROP COLUMN progressLabel")
+`, store], { encoding: 'utf8' })
   expect(corrupt.status, `The isolated test store should lose its progress label column: ${corrupt.stdout}${corrupt.stderr}`).toBe(0)
 
   const failed = playhouse.cliFailureWith(isolatedStore(failureDirectory), 'task', 'list')
+  expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
   expect(failed.status, 'The isolated store read failure exits with status 1.').toBe(1)
   const events = diagnosticEvents(join(failureDirectory, 'Diagnostics.jsonl'))
   const failedRead = events.find(event => event.event === 'persistence.read.failed' && event.operation === 'BoardTaskManager.list')
@@ -148,9 +159,10 @@ test('test_test_bundle_rejects_unisolated_data_directory', async ({ playhouse })
   const taskID = playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt).id as string
   await expectTaskIn(page, title, 'Backlog')
 
-  const unsafe = join(homedir(), 'Library', 'Caches', `Playhouse-bridge-guard-${randomUUID()}`)
+  const unsafe = join(homedir(), `Playhouse-bridge-guard-${randomUUID()}`)
   expect(existsSync(unsafe)).toBe(false)
-  mkdirSync(unsafe, { recursive: true })
+  expect(unsafe.startsWith('/tmp/') || unsafe.startsWith('/var/tmp/')).toBe(false)
+  mkdirSync(unsafe)
   const marker = join(unsafe, '.playhouse-test-owner')
   writeFileSync(marker, GUARD_OWNER)
   try {
@@ -217,7 +229,13 @@ test('test_legacy_swiftdata_store_is_left_untouched', async ({ playhouse }) => {
   await expect(page.getByTestId('board-title'), 'Returning to the board should preserve the automatically saved prompt.').toBeVisible({ timeout: 10_000 })
   await expect(card(page, 'First GRDB task'), 'The created task should be visible with its deterministic test title.').toBeVisible({ timeout: 10_000 })
   expect(playhouse.tasks().map(task => task.title)).toEqual(['First GRDB task'])
-  const saved = spawnSync('/usr/bin/sqlite3', ['-readonly', join(playhouse.dataDirectory, 'Playhouse-v3.sqlite'), 'SELECT title FROM board_tasks'], { encoding: 'utf8' })
+  const saved = spawnSync('python3', ['-c', `
+import pathlib, sqlite3, sys
+with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) as db:
+    for title, in db.execute("SELECT title FROM board_tasks"):
+        print(title)
+`, join(playhouse.dataDirectory, 'Playhouse-v3.sqlite')], { encoding: 'utf8' })
+  expect(saved.status, saved.stderr).toBe(0)
   expect(saved.stdout.trim(), 'The new task is saved in the GRDB store.').toBe('First GRDB task')
   await attachScreenshot(page, LEGACY, 'new-task-on-the-grdb-board')
   await openTask(page, 'First GRDB task')

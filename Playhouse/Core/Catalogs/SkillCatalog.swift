@@ -784,8 +784,15 @@ package final class SkillCatalogManager {
             guard seen.insert(name).inserted,
                   let record = catalog.allSkills.first(where: { ($0.invocationName ?? $0.name) == name && $0.enabled && $0.providers.contains(.codex) && $0.folderPath != nil })
             else { return nil }
-            return SkillInvocation(name: record.name, path: record.folderPath! + "/SKILL.md")
+            return Self.codexInvocation(name: record.name, folder: record.folderPath!)
         }
+    }
+
+    /// Codex registers a skill under its real SKILL.md path and matches a skill input by
+    /// exact path, so a path through a symbolic link would leave the skill out of the turn.
+    private static func codexInvocation(name: String, folder: String) -> SkillInvocation {
+        let path = folder + "/SKILL.md"
+        return SkillInvocation(name: name, path: POSIX.realPath(path) ?? path)
     }
 
     /// The `/skill-name` (or `/<repository>:<name>`) tokens a message names.
@@ -820,7 +827,7 @@ package final class SkillCatalogManager {
         launch.invocations = invocations(in: message, roots: roots)
         let named = Set(Self.invokedNames(in: message))
         for link in launch.codexLinks where playhouseSkills.contains(link.name) && (named.contains(link.name) || task.authoringPluginID != nil) {
-            launch.invocations.append(SkillInvocation(name: link.name, path: link.source + "/SKILL.md"))
+            launch.invocations.append(Self.codexInvocation(name: link.name, folder: link.source))
         }
         return launch
     }

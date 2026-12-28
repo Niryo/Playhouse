@@ -5,6 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { openSettingsFromMenuBar, processListeningOn } from './support/d-native-steps'
 import { expect, fixtureTaskPrompt, test as base, type Playhouse } from './support/playhouse'
 import { agentIsAlive, agentManifests, processRunning, touch } from './support/transcript-resume'
 import { bundleVersion, cliOf, installedCLIVersion, restartServiceEnvironment, runningUpdateStatus, UpdateFixtures } from './support/updates'
@@ -134,11 +135,19 @@ test('test_update_installs_over_its_own_app_and_daemon', async ({ playhouse, upd
     const after = ownResult(playhouse, ownCLI, environment, 'daemon', 'info')
     expect(after.appVersion).toBe('0.2.0')
     expect(after.replacedOnDisk).toBe(false)
+    await expectQuits(port)
   } finally {
     await updates.close()
     cliOf(playhouse, ownCLI, environment, 'daemon', 'shutdown')
   }
 })
+
+/** terminateAppAndWait: the reopened copy quits when it is asked to. */
+async function expectQuits(port: number) {
+  const pid = processListeningOn(port)
+  process.kill(pid, 'SIGTERM')
+  await expect.poll(() => processRunning(pid), { timeout: 15_000, message: 'The reopened app should quit.' }).toBe(false)
+}
 
 /** Sends one framed request over a new bridge connection, without the CLI's retries. */
 async function rawBridgeResponse(socketPath: string, command: string, timeout = 5_000): Promise<Record<string, any> | undefined> {
@@ -181,13 +190,20 @@ async function holdConnection(socketPath: string): Promise<Socket | undefined> {
  * rather than dropping them, the CLI and the window send them again to the daemon that follows,
  * and that daemon takes the agent back once.
  */
-async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, environment: Record<string, string>, cli: string,
+async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port: number, environment: Record<string, string>, cli: string,
   provider: 'claude' | 'codex', agent: Record<string, unknown>, key: string | undefined) {
   const socketPath = environment.PLAYHOUSE_BRIDGE_SOCKET_PATH
   const daemon = ownResult(playhouse, cli, environment, 'daemon', 'info').processID as number
   const checkedBefore = runningUpdateStatus(playhouse, environment, cli)?.lastCheckedAt
   const windowState = async () => page.evaluate(async () => JSON.parse(JSON.stringify(await window.playhouse.updates())))
   const windowCheckedBefore = (await windowState()).status?.lastCheckedAt
+  // The window is the copy the installer reopened, whose Settings… is in the real menu bar.
+  openSettingsFromMenuBar(processListeningOn(port))
+  const settings = page.getByTestId('workspace-settings-page')
+  await expect(settings, 'Settings did not open.').toBeVisible({ timeout: 10_000 })
+  const checkNow = settings.getByTestId('update-check-now-button')
+  await expect(checkNow).toBeVisible({ timeout: 10_000 })
+  await checkNow.scrollIntoViewIfNeeded()
   const daemonLog = () => existsSync(socketPath + '.log') ? readFileSync(socketPath + '.log', 'utf8') : ''
   const count = (needle: string) => daemonLog().split(needle).length - 1
   const shutdownRequests = () => count('shutdown requested')
@@ -202,10 +218,9 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, envir
   const released = socketReleases()
   const stopper = startOwnCLI(playhouse, cli, environment, 'daemon', 'shutdown')
   await expect.poll(shutdownRequests, { timeout: 20_000, intervals: [50], message: 'The daemon should log the shutdown request.' }).toBeGreaterThan(requested)
-  // The window's own request reaches the stopping daemon too: its update check, which Settings →
-  // Check Now sends (the app menu that opens Settings isn't reachable over the debugging port).
-  // It is followed here before the CLI's status below, which blocks this test until the next daemon.
-  const windowCheck = page.evaluate(() => window.playhouse.updateAction('check'))
+  // The window's own request reaches the stopping daemon too: Settings' Check Now. It is followed
+  // here before the CLI's status below, which blocks this test until the next daemon.
+  await checkNow.click()
   await expect.poll(() => refusals('update.check'), {
     timeout: 1_500, intervals: [50], message: "The window's check reached the stopping daemon and was refused."
   }).toBeGreaterThan(windowRefusals)
@@ -223,13 +238,12 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, envir
   const log = daemonLog()
   expect(log.lastIndexOf('listening at'), 'The next daemon starts only after the stopping daemon has exited.').toBeGreaterThan(log.lastIndexOf('released the socket, exiting'))
   expect((await stopper.finish()).response.ok).toBe(true)
-  await windowCheck
   await expect.poll(() => {
     const checked = runningUpdateStatus(playhouse, environment, cli)?.lastCheckedAt
     return checked !== undefined && checked !== checkedBefore
   }, { timeout: 30_000, message: 'The window sends its refused check again, and the next daemon runs it.' }).toBe(true)
-  // What Settings → Updates would show: the window's own state, whose summary reads Up to date.
-  // only with the retried check's time, no error and nothing on offer.
+  // The window's own state behind Settings → Updates: the retried check's time, no error and
+  // nothing on offer.
   let shown: Record<string, any> = {}
   await expect.poll(async () => {
     shown = await windowState()
@@ -239,6 +253,11 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, envir
   expect(shown.status.error).toBeUndefined()
   expect(shown.status.available, 'The retried check found nothing newer than 0.2.0.').toBeUndefined()
   expect(shown.status.phase, 'Settings would read Up to date. for the retried check.').toBe('upToDate')
+  await expect(settings.getByTestId('update-settings-summary'), "The window shows the retried check's answer, not an error.")
+    .toHaveText(/^Up to date\./, { timeout: 10_000 })
+  await attachScreenshot(page, `test_update_restart_now_keeps_${provider}_turn_running`, `${provider}-the-windows-check-answered-by-the-next-daemon`)
+  await page.getByTestId('close-workspace-settings').click()
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   expect(serviceAgent(playhouse, provider, environment.PLAYHOUSE_BRIDGE_SERVICE_NAME, key)?.manifest.process, 'The next daemon takes the same agent back.').toEqual(agent)
   expect(agentIsAlive(agent)).toBe(true)
 }
@@ -319,7 +338,7 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
     expect(ownResult(playhouse, ownCLI, environment, 'task', 'get', taskID).status).toBe('In Progress')
     await attachScreenshot(page, CASE, `${provider}-reopened-as-0.2.0-with-the-agent-still-working`)
     await attachElementScreenshot(notice(page), CASE, `${provider}-reopened-updated-notice-close-up`)
-    await expectDaemonExitHandsOver(playhouse, page, environment, ownCLI, provider, agent, key)
+    await expectDaemonExitHandsOver(playhouse, page, port, environment, ownCLI, provider, agent, key)
 
     touch(executable + '.reattach-release')
     await expect.poll(() => ownResult(playhouse, ownCLI, environment, 'task', 'get', taskID).status, { timeout: 40_000, message: 'The turn settles through its outcome.' })
@@ -329,6 +348,7 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
       .map(message => message.text).filter(text => typeof text === 'string').join('\n')
     expect(joined.split('After restart.').length - 1, joined).toBe(1)
     await attachScreenshot(page, CASE, `${provider}-the-agents-turn-finished-after-the-update`)
+    await expectQuits(port)
   } catch (error) {
     await attachBridgeDiagnostics(playhouse, environment, `${provider}-bridge-diagnostics`)
     throw error
@@ -344,13 +364,13 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
 }
 
 // case-contract: test_update_restart_now_keeps_claude_turn_running | Restarting to update while a Claude Code turn is running doesn't wait for it: with the update waiting for the agent, installing now starts the installer, a second install while it runs is refused as busy, and the installer stops the app's own bridge daemon and installs over it; with the window running, the app quits by itself when the installer asks rather than being stopped. The send that was waiting on the stopped daemon fails as unavailable, the Claude Code process keeps running, the next daemon is the new version and reattaches the same run; when that daemon is stopped in turn, it refuses new requests as exiting instead of dropping them and logs each one, gives up its socket before it exits so callers already queued on it are refused rather than dropped, and the daemon that follows starts only once it has exited, the CLI and the window's update check send them again to the daemon that follows (the headless suite runs no window, so only the CLI's are sent), and that daemon takes the same run back; and when the turn finishes its answer is kept once and the task settles through its outcome.
-test('test_update_restart_now_keeps_claude_turn_running', async ({ playhouse, updates }) => {
+test('test_update_restart_now_keeps_claude_turn_running', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   await expectRestartNowKeepsTurnRunning(playhouse, updates, 'claude')
 })
 
 // case-contract: test_update_restart_now_keeps_codex_turn_running | Restarting to update while a Codex turn is running doesn't wait for it: with the update waiting for the agent, installing now starts the installer, a second install while it runs is refused as busy, and the installer stops the app's own bridge daemon and installs over it; with the window running, the app quits by itself when the installer asks rather than being stopped. The send that was waiting on the stopped daemon fails as unavailable, the shared Codex app-server keeps running, the next daemon is the new version and reconnects to the same server; when that daemon is stopped in turn, it refuses new requests as exiting instead of dropping them and logs each one, gives up its socket before it exits so callers already queued on it are refused rather than dropped, and the daemon that follows starts only once it has exited, the CLI and the window's update check send them again to the daemon that follows (the headless suite runs no window, so only the CLI's are sent), and that daemon takes the same server back; and when the turn finishes its answer is kept once and the task settles through its outcome.
-test('test_update_restart_now_keeps_codex_turn_running', async ({ playhouse, updates }) => {
+test('test_update_restart_now_keeps_codex_turn_running', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   await expectRestartNowKeepsTurnRunning(playhouse, updates, 'codex')
 })

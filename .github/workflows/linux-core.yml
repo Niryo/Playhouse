@@ -55,6 +55,6 @@ jobs:
       # Playwright case may skip itself, every test file and runner belongs to a suite, and the
       # checked-in run ledger (electron/parity/suite-runs.json, written by
       # scripts/run-every-suite.py) records a passing run of every suite on every platform it
-      # covers, with every case it defines and nothing failed, skipped or unavailable.
+      # requires (the matrix gives a `notRequired` reason for each one it leaves out), with every case it defines and nothing failed, skipped or unavailable.
       - name: Check the migration is complete and every suite's last run passed
         run: python3 scripts/check-electron-parity.py --require-complete --ledger

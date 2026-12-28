@@ -78,8 +78,8 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   writeSkill(join(home, '.claude/skills'), 'oc-global-claude', 'A global .claude skill')
   writeText(join(home, '.claude/CLAUDE.md'), 'Global Claude rules.\n')
   writeText(join(home, '.agents/AGENTS.md'), 'Shared global rules.\n')
-  // OpenCode and Codex are installed and Claude isn't, as natively, so the plugin editor's menu
-  // (outstanding below) would offer to add Claude.
+  // OpenCode and Codex are installed and Claude isn't, so the plugin editor's menu offers Add
+  // Claude only once the daemon has reported what's installed.
   useOpenCodeFixture(playhouse, 'opencode-fixture-ui-catalog')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui-catalog')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = 'none'
@@ -119,6 +119,8 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   expect(await skillLocation(page, 'oc-first-off'), 'The hint says OpenCode still uses it.').toContain('OpenCode still uses it')
   await attachElementScreenshot(offHint, CATALOG, 'opencode-16-turned-off-skill-hint')
   await attachScreenshot(page, CATALOG, 'opencode-16-skills-page')
+  await page.mouse.move(2, 2)
+  await expect(offHint).toBeHidden()
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   // The catalog the page shows, as the paired CLI case reads it.

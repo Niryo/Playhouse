@@ -2,7 +2,7 @@ import { _electron } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { attachScreenshot, card } from './support/board'
 import { captureDirectory, electronRoot, expect, openProfile, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
@@ -115,6 +115,74 @@ function developmentIn(checkout: string, root: string): { PLAYHOUSE_BIN: string;
   return JSON.parse(result.stdout.trim().split('\n').pop()!)
 }
 
+/** A piece of scripts/app-profile.sh run for a checkout, with these variables inherited (or absent) in its environment. */
+function profileScript(checkout: string, script: string, inherited: Record<string, string | undefined>) {
+  const env: NodeJS.ProcessEnv = { ...process.env }
+  for (const [name, value] of Object.entries(inherited)) {
+    if (value === undefined) delete env[name]
+    else env[name] = value
+  }
+  const result = spawnSync('/bin/bash', ['-c', `source "$1"; playhouse_load_app_profile "$2"; ${script}`, 'launch-check',
+    join(repositoryRoot, 'scripts/app-profile.sh'), checkout], { encoding: 'utf8', env })
+  return { status: result.status, output: result.stdout, error: result.stderr }
+}
+
+/** The native app's launcher (scripts/run.sh): the data directory it launches with, the bridge overrides it drops, and when it stops the running app. */
+function runScriptLaunchRules(playhouse: Playhouse, primary: Record<string, string>, linked: Record<string, string>, checkouts: { primary: string; linked: string }) {
+  const launchDirectory = (checkout: string, inherited?: string) =>
+    profileScript(checkout, 'playhouse_resolve_launch_data_directory', { PLAYHOUSE_DATA_DIRECTORY: inherited })
+  const worktrees = dirname(linked.dataDirectory)
+  const accepted: [string, string, string | undefined, boolean][] = [
+    [checkouts.linked, linked.dataDirectory, undefined, false],
+    [checkouts.linked, linked.dataDirectory, linked.dataDirectory, false],
+    [checkouts.linked, linked.dataDirectory, primary.dataDirectory, true],
+    [checkouts.linked, linked.dataDirectory, primary.dataDirectory + '/', true],
+    [checkouts.linked, linked.dataDirectory, join(worktrees, 'w0123456789abcdef'), true],
+    [checkouts.primary, primary.dataDirectory, linked.dataDirectory, true]
+  ]
+  for (const [checkout, expected, inherited, ignored] of accepted) {
+    const result = launchDirectory(checkout, inherited)
+    expect(result.status, result.error).toBe(0)
+    expect(result.output.trim(), `Inherited ${inherited ?? 'nil'}`).toBe(expected)
+    expect(result.error.includes('inherited from another Playhouse app'), result.error).toBe(ignored)
+  }
+  for (const [checkout, inherited] of [
+    [checkouts.linked, playhouse.dataDirectory], [checkouts.linked, join(worktrees, 'not-a-profile')], [checkouts.primary, playhouse.dataDirectory]
+  ]) {
+    const result = launchDirectory(checkout, inherited)
+    expect(result.status, result.output).toBe(2)
+    expect(result.output).toBe('')
+    expect(result.error).toContain('PLAYHOUSE_DATA_DIRECTORY points elsewhere')
+  }
+  // `open -n` hands the app run.sh's whole environment, so run.sh drops a bridge daemon override
+  // inherited from another Playhouse app.
+  const ownBridge = linked.bridgeID
+  const bridgeCases: [string | undefined, string | undefined, string, boolean][] = [
+    [primary.bridgeID, '/tmp/parent-bridge.sock', '|', true],
+    [undefined, '/tmp/parent-bridge.sock', '|', true],
+    [ownBridge, '/tmp/own-bridge.sock', `${ownBridge}|/tmp/own-bridge.sock`, false],
+    [undefined, undefined, '|', false]
+  ]
+  for (const [service, socket, expected, ignored] of bridgeCases) {
+    const result = profileScript(checkouts.linked,
+      'playhouse_clear_inherited_bridge_overrides; printf "%s|%s" "${PLAYHOUSE_BRIDGE_SERVICE_NAME:-}" "${PLAYHOUSE_BRIDGE_SOCKET_PATH:-}"',
+      { PLAYHOUSE_BRIDGE_SERVICE_NAME: service, PLAYHOUSE_BRIDGE_SOCKET_PATH: socket })
+    expect(result.status, result.error).toBe(0)
+    expect(result.output, `Inherited ${service ?? 'nil'} / ${socket ?? 'nil'}`).toBe(expected)
+    expect(result.error.includes('inherited from another Playhouse app'), result.error).toBe(ignored)
+  }
+  const runScript = readFileSync(join(repositoryRoot, 'scripts/run.sh'), 'utf8')
+  const relaunchStop = 'terminate_running_playhouse "now that the new build is ready"'
+  expect(runScript, 'run.sh must clear inherited bridge overrides right before it opens the app.').toContain('playhouse_clear_inherited_bridge_overrides\nopen -n')
+  expect(runScript, 'run.sh must stop a daemon started from the previous build right before it opens the app.')
+    .toContain(`${relaunchStop}\nplayhouse_clear_inherited_bridge_overrides\nopen -n`)
+  const buildIndex = runScript.indexOf('xcodebuild build')
+  expect(buildIndex).toBeGreaterThanOrEqual(0)
+  expect(buildIndex, "run.sh must stop the previous build's processes after xcodebuild finishes.").toBeLessThan(runScript.indexOf(relaunchStop))
+  expect(runScript.split('\nterminate_running_playhouse ').length - 1,
+    'run.sh must keep the running app open during the build and stop it only once, after the build.').toBe(1)
+}
+
 /**
  * The primary and linked source worktrees resolve to stable, distinct identities (app-profile.sh,
  * which dev-bin.mjs reads), and Electron's development launcher gives each checkout's profiles
@@ -156,6 +224,7 @@ async function sourceWorktreeProfiles(playhouse: Playhouse, other: Playhouse) {
 
   const { profile } = await import('../profile.mjs')
   if (process.platform === 'darwin') {
+    runScriptLaunchRules(playhouse, primary, linked, { primary: fixture.primary, linked: fixture.existingWorktree })
     // Electron's development launcher, run from each checkout: identities under the checkout's own.
     const launchRoot = (name: string) => {
       const root = join(playhouse.root, 'launchers', name)
@@ -218,7 +287,8 @@ async function launchIgnoresInheritedProfile(playhouse: Playhouse, other: Playho
       ...playhouse.env, PLAYHOUSE_ELECTRON_PROFILE: playhouse.root,
       PLAYHOUSE_DATA_DIRECTORY: other.dataDirectory,
       PLAYHOUSE_BRIDGE_SERVICE_NAME: other.env.PLAYHOUSE_BRIDGE_SERVICE_NAME!,
-      PLAYHOUSE_BRIDGE_SOCKET_PATH: other.socket
+      PLAYHOUSE_BRIDGE_SOCKET_PATH: other.socket,
+      PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT: '1'
     } as Record<string, string>
   })
   playhouse.apps.push(app)

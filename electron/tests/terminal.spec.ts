@@ -5,6 +5,7 @@ import { attachElementScreenshot, attachScreenshot, card } from './support/board
 import { git } from './support/git'
 import { decodePNG } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The task terminal (PlayhouseUITests+Cases24): the sidebar's command row and its terminal
@@ -44,6 +45,7 @@ async function openTask(page: Page, title: string) {
   }
   await card(page, title).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 /** The shell's output as the lines it wrote (the view's accessibility value natively). */
@@ -160,6 +162,12 @@ test('test_task_terminal_opens_shell_in_task_worktree', async ({ playhouse }) =>
   const before = await box(conversation)
   expect(before.x + before.width, 'Before the panel opens, the conversation reaches into the space the panel will take.')
     .toBeGreaterThan(windowWidth - 470)
+  // An empty conversation still fills the window: its area starts under the header and the composer ends at the bottom.
+  const windowHeight = await page.evaluate(() => innerHeight)
+  const composerBox = await box(el('chat-composer'))
+  expect(before.y, 'The conversation starts under the header.').toBeLessThanOrEqual(110)
+  expect(before.y + before.height, 'The conversation reaches down to its composer.').toBeGreaterThan(composerBox.y - 60)
+  expect(composerBox.y + composerBox.height, 'The composer sits at the bottom of the window.').toBeGreaterThan(windowHeight - 60)
   await toggle.click()
   const panel = el('task-terminal-panel')
   await expect(panel).toBeVisible({ timeout: 5_000 })

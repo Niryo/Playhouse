@@ -11,8 +11,7 @@ import { agentIsAlive, agentManifest, killDaemon } from './support/transcript-re
 const CASE = 'test_standalone_chat_orphaned_turn_recovered_on_startup'
 
 /**
- * The native case sends from the chat's composer (Electron 09); here the CLI sends the same
- * messages. The window closes before its daemon is killed, so the next daemon is the one the
+ * Every message is sent from the chat's composer. The window closes before its daemon is killed, so the next daemon is the one the
  * relaunched window starts, as the native case's relaunched app does.
  */
 // case-contract: test_standalone_chat_orphaned_turn_recovered_on_startup | A standalone chat turn that ran close-turn --continues false and then lost both its daemon and its agent before it was filed is filed, question included, by the next daemon on the page that close-turn opened, found from Playhouse's durable close-turn record. An answered turn that an earlier build left unfiled after its close-turn opened a new page, with no close-turn record, is filed by the next daemon as it starts onto the page opened while that turn ran. Both recoveries are recorded in diagnostics, a further daemon restart files nothing again, and the next question's fresh page session is seeded with the recovered turn. Recovery reads only Playhouse's own transcript, close-turn record and page store, so provider selection cannot change it; one representative provider (Claude) covers this case.
@@ -22,7 +21,7 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   const { executable, chat } = launched
   let app: ElectronApplication = launched.app
   let page: Page = launched.page
-  await sendFiledRestartChatTurn(playhouse, executable, chat, 'Name a moon of Mars.')
+  await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   const earlierTexts = ['Name a moon of Mars.', 'Before restart.', 'After restart.']
   const recoveries = (reason: string) => chatEvents(playhouse, chat, 'chat.page.turn_recovered')
@@ -42,7 +41,7 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   // The turn opens a new page with close-turn; then the window closes, its daemon dies,
   // and its agent too.
   const question = 'Could the iOS build run its tests in parallel?'
-  await startRestartChatTurn(playhouse, executable, chat, question)
+  await startRestartChatTurn(page, executable, question)
   await closeHeldChatTurn(executable, 'Parallel iOS tests')
   const agent = agentManifest(playhouse, 'claude')?.manifest.process
   expect(agent, "The chat turn's agent runs from a recorded run.").toBeTruthy()
@@ -64,7 +63,7 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   // An answered turn an earlier build left unfiled, as in the incident: its close-turn
   // opened a page, but no page holds the turn and no close-turn record names it.
   const legacyQuestion = 'Could the Android build be split into parallel steps?'
-  await startRestartChatTurn(playhouse, executable, chat, legacyQuestion)
+  await startRestartChatTurn(page, executable, legacyQuestion)
   await closeHeldChatTurn(executable, 'Parallel Android build')
   writeFileSync(executable + '.reattach-release-quiet', '')
   await expect.poll(() => agentManifest(playhouse, 'claude'), { timeout: 30_000 }).toBeUndefined()
@@ -93,7 +92,7 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   await page.waitForTimeout(1_000)
   expect(recoveries('startup').length + recoveries('reattach-lost').length, 'Recovery is idempotent across restarts.').toBe(2)
 
-  const seeded = await sendFiledRestartChatTurn(playhouse, executable, chat, 'Which step would be slowest?')
+  const seeded = await sendFiledRestartChatTurn(page, playhouse, executable, 'Which step would be slowest?')
   expect(seeded.includes(legacyQuestion) && seeded.includes('After restart.'), "The recovered turn seeds its page's first session.").toBe(true)
   expect(seeded, "Another page's turn never reaches this page's session.").not.toContain(question)
   expect(pageTexts(playhouse, legacyPageID).slice(0, 3)).toEqual(legacyTexts)

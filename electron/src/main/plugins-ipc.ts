@@ -10,6 +10,29 @@ const placementTitles: Record<string, string> = {
   composerActions: 'Chat input actions', taskItem: 'Task card', mainSidebarBottom: 'Main sidebar bottom'
 }
 
+/** A menu row's icon box in points: each symbol is centered in it, so every title starts at one inset. */
+const menuIconSize = { width: 18, height: 16 }
+/** createFromNamedImage draws a symbol several times a menu row's size; this brings it to the menu font's. */
+const menuIconScale = 0.22
+
+/** A symbol at the menu's size, drawn for both display scales. */
+function menuSized(symbol: NativeImage): NativeImage {
+  const { width, height } = symbol.getSize()
+  const fit = Math.min(menuIconScale, menuIconSize.width / width, menuIconSize.height / height)
+  const icon = nativeImage.createEmpty()
+  for (const scaleFactor of [1, 2]) {
+    const box = { width: menuIconSize.width * scaleFactor, height: menuIconSize.height * scaleFactor }
+    const drawn = symbol.resize({ width: Math.round(width * fit * scaleFactor), height: Math.round(height * fit * scaleFactor), quality: 'best' })
+    const size = drawn.getSize()
+    const source = drawn.toBitmap({ scaleFactor: 1 }), row = size.width * 4
+    const pixels = Buffer.alloc(box.width * box.height * 4)
+    const left = Math.floor((box.width - size.width) / 2), top = Math.floor((box.height - size.height) / 2)
+    for (let y = 0; y < size.height; y++) source.copy(pixels, ((top + y) * box.width + left) * 4, y * row, (y + 1) * row)
+    icon.addRepresentation({ scaleFactor, ...box, buffer: nativeImage.createFromBitmap(pixels, box).toPNG() })
+  }
+  return icon
+}
+
 /**
  * The SF Symbol a Plugins menu row leads with, as PluginsMenuContent's AtomMenu icon: a template
  * image the menu draws in its text color (macOS only; the Linux title bar draws its own menu).
@@ -18,9 +41,10 @@ const menuIcons = new Map<string, NativeImage | undefined>()
 function menuIcon(name: string): NativeImage | undefined {
   if (process.platform !== 'darwin' || !/^[a-z0-9.]{1,120}$/.test(name)) return undefined
   if (!menuIcons.has(name)) {
-    const image = nativeImage.createFromNamedImage(name)
-    if (!image.isEmpty()) image.setTemplateImage(true)
-    menuIcons.set(name, image.isEmpty() ? undefined : image)
+    const symbol = nativeImage.createFromNamedImage(name)
+    const image = symbol.isEmpty() ? undefined : menuSized(symbol)
+    image?.setTemplateImage(true)
+    menuIcons.set(name, image)
   }
   return menuIcons.get(name)
 }

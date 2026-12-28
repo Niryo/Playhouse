@@ -654,6 +654,46 @@ extension LinuxUIFixture {
         try waitUntil(timeout: .seconds(10), "Reopening keeps the answer.") { self.windowShows("Answers received: Blue / fixture-secret.") }
     }
 
+    // case-contract: test_standalone_chat_saved_question_controls | After the provider exits, a standalone chat accepts a saved answer. Pause dismisses a second saved question even with a draft, and sending the draft reaches the provider.
+    func test_standalone_chat_saved_question_controls() throws {
+        codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-restart-question-no-secret").path
+        try launchApp(defaultParent: fixture.parent.path)
+        try openStandaloneChatSidebar()
+        try sendFromComposer("Ask a restart-safe non-secret question.")
+        let form = "conversation-user-input-request"
+        _ = try waitFor(form, timeout: .seconds(15))
+        try relaunchApp()
+        try openStandaloneChatSidebar()
+        _ = try waitFor(form, timeout: .seconds(15))
+        try assert(try !waitFor("submit-ai-answers-button").enabled, "A blank answer cannot be submitted.")
+        try selectQuestionOption(identifier: "ai-question-option-color-Blue")
+        _ = try waitFor("submit-ai-answers-button") { $0.enabled }
+        try attach("Answer restored question")
+        try submitQuestionAnswers()
+        try waitUntil(timeout: .seconds(20), "The saved answer reaches the provider.") {
+            try self.transcriptMessage("Recovered answer: Blue; no secret was required.") != nil
+        }
+        try waitForAbsence(form, timeout: .seconds(10))
+        try attach("Saved answer applied")
+        try sendFromComposer("Ask a second restart-safe structured question.")
+        _ = try waitFor("ai-question-answer-token", timeout: .seconds(15))
+        try click(waitFor("message-composer"))
+        try type("Proceed without it.")
+        _ = try waitFor("pause-response-button") { $0.enabled }
+        try attach("Pause with draft and saved question")
+        try attach("Pause remains available", elementID: "pause-response-button")
+        try click(waitFor("pause-response-button") { $0.enabled })
+        try waitForAbsence(form, timeout: .seconds(10))
+        try click(waitFor("send-message-button") { $0.enabled })
+        try waitUntil(timeout: .seconds(10), "The typed draft appears in chat.") {
+            try self.transcriptMessage("Proceed without it.") != nil
+        }
+        try waitUntil(timeout: .seconds(15), "The provider answers the draft.") {
+            try self.transcriptMessage("Follow-up after private recovery.") != nil
+        }
+        try attach("Draft delivered after dismissal")
+    }
+
     // case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.
     func test_standalone_chat_stop_dismisses_question() throws {
         codexFixtureExecutable = fixture.root.appendingPathComponent("codex-fixture-question-isolation-plan-slow").path
@@ -717,6 +757,7 @@ extension LinuxUIFixture {
         "test_claude_questions_can_be_answered_after_switching_conversations": { try $0.test_claude_questions_can_be_answered_after_switching_conversations() },
         "test_claude_outcome_reminder_rejects_user_questions": { try $0.test_claude_outcome_reminder_rejects_user_questions() },
         "test_pending_question_repair_restores_thread_owner": { try $0.test_pending_question_repair_restores_thread_owner() },
+        "test_standalone_chat_saved_question_controls": { try $0.test_standalone_chat_saved_question_controls() },
         "test_standalone_chat_stop_dismisses_question": { try $0.test_standalone_chat_stop_dismisses_question() },
         "test_codex_questions_can_be_answered_over_cli_xpc": { try $0.test_codex_questions_can_be_answered_over_cli_xpc() },
         "test_codex_empty_question_request_is_rejected": { try $0.test_codex_empty_question_request_is_rejected() },

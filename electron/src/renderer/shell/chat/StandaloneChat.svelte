@@ -118,12 +118,28 @@
     if (composerOpened || !transcript.loaded) return
     composerOpened = true
     untrack(() => {
-      if (transcript.task?.provider) c.provider = transcript.task.provider
+      c.followProvider(transcript.task?.provider)
       void c.open()
+      void c.readSavedTask()
       void comments.load()
     })
   })
-  onDestroy(() => { c.dispose(); comments.dispose() })
+  // A draft saved elsewhere (the CLI) arrives with the opening read, as it does in a task's composer.
+  let seenTask = transcript.task
+  $effect(() => {
+    const reconciled = transcript.task
+    if (!reconciled || reconciled === seenTask) return
+    seenTask = reconciled
+    untrack(() => {
+      if (!c.draft && reconciled.hasUnsentDraft && !composerOpened) c.restoreDraft(reconciled)
+      else c.adopt(reconciled)
+      c.followProvider(reconciled.provider)
+    })
+  })
+  // The chat isn't on the board, so what another client saves is read when the store changes.
+  onMount(() => window.playhouse.onChange(() => { if (composerOpened) void c.readSavedTask() }))
+  // Closing the chat saves what was typed since the last autosave; the kept transcript holds it meanwhile.
+  onDestroy(() => { void c.flush().catch(() => {}); c.dispose(); comments.dispose() })
   // The prompt suggestion arrives a moment after its turn ends (a Claude prediction): read when the
   // turn ends or the history changes, and for a minute after the turn, as a task's composer does.
   let suggestUntil = 0, wasActive = false
@@ -241,7 +257,7 @@
         if (edit.kind === 'insertText') composer.setRangeText(edit.text, end, end, 'end')
         else composer.setRangeText(edit.text, selection.location, end, 'select')
       }
-      c.draft = composer.value
+      c.typed(composer.value, false)
       readSelection()
     }
   }
@@ -314,9 +330,9 @@
   function sendInParallel() {
     const text = c.draft
     if (!text.trim()) return
-    c.draft = ''
+    c.typed('', false)
     composer?.focus()
-    void bubbles.send(text, restored => { if (!c.draft.trim()) c.draft = restored })
+    void bubbles.send(text, restored => { if (!c.draft.trim()) c.typed(restored, false) })
   }
 </script>
 
@@ -405,9 +421,9 @@
         const text = event.dataTransfer?.getData('text/plain')
         if (!text) return
         event.preventDefault()
-        c.draft = c.draft ? c.draft + ' ' + text : text
+        c.typed(c.draft ? c.draft + ' ' + text : text, false)
         void focusComposer()
-      }} bind:this={composer} bind:value={c.draft} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
+      }} bind:this={composer} bind:value={() => c.draft, text => c.typed(text, false)} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
       <div class="controls">
         <div class="leading">
         <button type="button" class="attach" data-testid="composer-attach-button" aria-label="Attach files" title="Attach images"
@@ -453,7 +469,7 @@
     <SkillsPage taskID={chatID} {focus} close={() => { skillsShown = false }}
       use={token => {
         skillsShown = false
-        if (c.draft.trim() !== token && !c.draft.trim().startsWith(token + ' ')) c.draft = token + ' ' + c.draft.trim()
+        if (c.draft.trim() !== token && !c.draft.trim().startsWith(token + ' ')) c.typed(token + ' ' + c.draft.trim(), false)
         void focusComposer()
       }}
       fixTask={(id, prompt) => { skillsShown = false; queueFixPrompt(id, prompt); void nav.openTask(id) }} />

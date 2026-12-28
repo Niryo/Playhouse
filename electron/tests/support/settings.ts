@@ -82,7 +82,7 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   await expect(page.getByRole('menuitemcheckbox', { name: other, exact: true })).toHaveCount(0)
   await expect(settingsPage(page), 'Escape closes the menu, not Settings.').toBeVisible()
   // The folder chooser is the system's open panel, a sheet over the window, which a page capture
-  // doesn't show: it is read and dismissed through System Events and captured from the screen.
+  // doesn't show: it is read and dismissed through the Accessibility API and captured from the screen.
   const choose = page.getByTestId('choose-default-parent-folder-button')
   await expect(choose).toHaveText('Change…')
   const pid = await appPID(app)

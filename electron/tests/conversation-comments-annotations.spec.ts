@@ -6,6 +6,7 @@ import {
   addCommentFromSelection, commentText, expectGrayBorderedUserBubble, orangeFillRatio, orangePixels, paintedRanges, selectText,
   waitForSelectionActionsPill
 } from './support/comments'
+import { blueGlyphExtent } from './support/b-conversation'
 import { expect, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
 import { openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
@@ -61,6 +62,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await expect(legacyLink()).toHaveText('Comment 1', { timeout: 5_000 })
   // The opened transcript is still pinning its latest turn; a moving row misses the pointer.
   expect(await waitForStableFrame(legacyLink()), 'The seeded comment link should stop moving before it is hovered.').toBe(true)
+  expect((await blueGlyphExtent(legacyLink())).height, 'The comment label should render in blue glyphs.').toBeGreaterThan(3)
   const center = async (element: Locator) => { const box = (await frame(element))!; return { x: box.x + box.width / 2, y: box.y + box.height / 2, box } }
   const marker = await center(legacyLink())
   const legacyReply = (await frame(page.getByTestId(`assistant-message-${legacyID}`)))!
@@ -255,21 +257,25 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const restoredUserView = userView
   const restoredAssistantView = () => page.getByTestId(`assistant-message-${assistantID}`)
   expect(await scrollTranscriptUntilExists(page, restoredUserView())).toBe(true)
+  expect(await revealInConversation(page, restoredUserView()), 'The restored user message should scroll into view.').toBe(true)
   await expect(restoredUserView(), 'Ordinary user text that resembles the comment heading should remain visible.')
     .toHaveAttribute('aria-label', /Literal # Response comments: stays visible\./)
   await expect.poll(async () => (await paintedRanges(restoredUserView())).comments, { timeout: 5_000 }).toBe(1)
   expect(await orangePixels(restoredUserView()), "Reloading history should restore the user's orange range.").toBeGreaterThan(5)
   expect(await scrollTranscriptUntilExists(page, restoredAssistantView())).toBe(true)
+  expect(await revealInConversation(page, restoredAssistantView()), 'The restored reply should scroll into view.').toBe(true)
   await expect.poll(async () => (await paintedRanges(restoredAssistantView())).comments, { timeout: 5_000 }).toBe(1)
   expect(await orangePixels(restoredAssistantView()), "Reloading history should restore the assistant's orange range.").toBeGreaterThan(5)
   const legacyCommentLink = () => page.getByTestId(`assistant-message-${legacyID}`).getByTestId('response-comment-label')
   expect(await scrollTranscriptUntilExists(page, legacyCommentLink())).toBe(true)
+  expect(await revealInConversation(page, legacyCommentLink()), 'The older comment link should scroll into view.').toBe(true)
   await legacyCommentLink().hover()
   await expect(hint(), 'Older saved comment payloads should still restore reply details.').toBeVisible({ timeout: 5_000 })
   await expect(hint()).toHaveAttribute('aria-label', /legacy highlighted words/)
   await expect(hint()).toHaveAttribute('aria-label', new RegExp(legacyComment))
   const renderedAnnotatedUserView = () => page.getByTestId(`user-message-${annotatedUserID}`)
   expect(await scrollTranscriptUntilExists(page, renderedAnnotatedUserView())).toBe(true)
+  expect(await revealInConversation(page, renderedAnnotatedUserView()), 'The message sent with comments should scroll into view.').toBe(true)
   const renderedCommentText = (await renderedAnnotatedUserView().getAttribute('aria-label')) ?? ''
   expect(renderedCommentText.includes(freeform), 'Ordinary composer text should remain visible.').toBe(true)
   expect(renderedCommentText.includes('Response comments'), 'Comment guidance should be hidden in the transcript.').toBe(false)
@@ -310,6 +316,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const secondLabel = secondResponseLine().getByTestId('response-comment-label')
   await expect(secondLabel).toHaveText('2.')
   expect(await revealInConversation(page, secondLabel)).toBe(true)
+  expect((await blueGlyphExtent(secondLabel)).width, 'The visible wrapped reply should contain blue 2. glyphs.').toBeGreaterThan(0)
   await secondLabel.hover()
   await expect(hint().getByTestId('response-comment-content'), 'Hovering the second comment number should open its own details hint.')
     .toContainText('Please clarify this response', { timeout: 5_000 })

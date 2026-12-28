@@ -144,9 +144,8 @@ export async function openReturnedParallelPage(page: Page, pageID: string, title
 }
 
 /**
- * sendInParallelFromChat: types `prompt` into the chat's composer and presses Send in parallel.
- * (The native helper also measures the button against Send beside it; the chat composer's Send
- * is Electron 09's.)
+ * sendInParallelFromChat: types `prompt` into the chat's composer, measures Send in parallel
+ * against Send beside it and presses it.
  */
 export async function sendInParallelFromChat(page: Page, prompt: string, capture?: (button: Locator) => Promise<void>) {
   const composer = chatElement(page, 'message-composer')

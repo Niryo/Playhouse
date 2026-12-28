@@ -70,7 +70,7 @@ export function conversationRevision(playhouse: Playhouse, taskID: string): numb
   return playhouse.cli('conversation', 'runtime').conversationRevisions?.[taskID] ?? 0
 }
 
-/** noTurnIsRunning: the daemon runs no provider thread (Electron has no pause button yet). */
+/** noTurnIsRunning: the daemon runs no provider thread and the composer shows no Stop button. */
 export async function noTurnIsRunning(playhouse: Playhouse, page: Page): Promise<boolean> {
   const runtime = playhouse.cli('conversation', 'runtime')
   return (runtime.activeThreadIDs ?? []).length === 0 && await page.getByTestId('pause-response-button').count() === 0

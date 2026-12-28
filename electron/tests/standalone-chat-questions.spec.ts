@@ -4,6 +4,7 @@ import { chatMessageContaining } from './support/chatPages'
 import { chatID, chatScroll, chatSidebar, openChatSidebar } from './support/chatTurns'
 import { useDefaultParent } from './support/panels'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { clickStop } from './support/transcript'
 import { relaunch } from './support/transcript-resume'
 
 /**
@@ -102,7 +103,7 @@ test('test_standalone_chat_stop_dismisses_question', async ({ playhouse }) => {
   await expect(title, "The provider's question shows in the chat.").toBeVisible({ timeout: 15_000 })
   const stop = chatEl(page, 'pause-response-button')
   await expect(stop, 'Stop is offered while the question waits.').toBeEnabled({ timeout: 5_000 })
-  await stop.click()
+  await clickStop(stop)
   await expect(title, 'Stop dismisses the saved question.').toHaveCount(0, { timeout: 15_000 })
   await expect(chatEl(page, 'continue-response-button'), 'Stop leaves no Play button.').toHaveCount(0)
   const editor = chatEl(page, 'message-composer')
@@ -113,7 +114,7 @@ test('test_standalone_chat_stop_dismisses_question', async ({ playhouse }) => {
   await attachScreenshot(page, STOPPED, 'Standalone chat after stopping a question')
   await attachElementScreenshot(send, STOPPED, 'Send available after stopping a question')
   await send.click()
-  await expect(chatMessageContaining(page, 'Use a different approach.').first(), 'The exact typed follow-up is sent.').toBeVisible({ timeout: 10_000 })
+  await expect(chatScroll(page).locator('[data-testid^="user-message-"][aria-label="Use a different approach."]'), 'The exact typed follow-up is sent.').toBeVisible({ timeout: 10_000 })
   await expect(title, 'The follow-up starts a new provider turn, which asks again.').toBeVisible({ timeout: 15_000 })
   await attachScreenshot(page, STOPPED, 'Standalone follow-up delivered')
   playhouse.cli('conversation', 'stop', chat)

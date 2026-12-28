@@ -10,7 +10,7 @@
   import type { TranscriptStore } from './store.svelte'
 
   /** `store` opens the agent's read-only conversation over this one (openSubagent). */
-  let { agent, store }: { agent: ConversationActivity; store?: TranscriptStore } = $props()
+  let { agent, store, testID = `codex-subagent-row-${agent.childThreadID ?? agent.id}` }: { agent: ConversationActivity; store?: TranscriptStore; testID?: string } = $props()
   const open = () => store?.openSubagent(agent)
 
   /** ConversationActivity.timelineStatus. */
@@ -21,7 +21,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-<div class="subagent" data-testid={`codex-subagent-row-${agent.childThreadID ?? agent.id}`} role="group" onclick={open}
+<div class="subagent" data-testid={testID} role="group" onclick={open}
   aria-label={`${agent.title} ${timelineStatus(agent.status)}`} data-accessibility-value={[agent.detail, duration].filter(Boolean).join('\n')}
   title="Open the read-only conversation for this agent">
   <span class="agent-icon" role="img" aria-label={`${agent.title} agent icon`}><img src={assets.get('SubagentIcon')} alt="" width="20" height="20"></span>

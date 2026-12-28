@@ -9,7 +9,7 @@
   opens Add to Epic and Labels. Kept mounted behind a conversation; `covered` turns its shortcuts off.
 -->
 <script lang="ts">
-  import type { Epic, Label, Organize, Outcome, Task } from '../../api'
+  import type { Epic, Label, MoveOptions, Organize, Outcome, Task } from '../../api'
   import { forgetTaskPreferences } from './composer/taskPreferences'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import { assets } from '../design/assets'
@@ -148,7 +148,7 @@
   }
 
   /** KanbanPullRequestActions.moveTask: to Review from Waiting Response or Blocked, to Done with its confirmations. */
-  async function move(task: Task, status: 'Review' | 'Done', options: { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean } = {}) {
+  async function move(task: Task, status: 'Review' | 'Done', options: MoveOptions = {}) {
     if (task.status === status) return
     if (status === 'Review' && !manualReviewSources.has(task.status)) return
     const result = await window.playhouse.moveTask(task.id, status, options)
@@ -259,6 +259,7 @@
 
   function menu(task: Task, id: string) {
     if (id === 'done') void move(task, 'Done')
+    else if (id === 'done-merged') void move(task, 'Done', { skipMergeVerification: true })
     else if (id === 'review') void move(task, 'Review')
     else if (id === 'epic') { newEpicTitle = ''; pickingEpicFor = task.id }
     else if (id === 'labels') { newLabelName = ''; labelingTask = task.id }

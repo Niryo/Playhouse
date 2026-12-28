@@ -210,10 +210,10 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   expect(branch === generatedBranch || (branch.startsWith(generatedBranch + '-') && branch.length === generatedBranch.length + 5),
     `Auto branch must use the generated title (plus a suffix when taken); task=${JSON.stringify(record(playhouse, taskID))}`).toBe(true)
   const codexHistory = JSON.parse(readFileSync(executable + '.history', 'utf8'))
-  expect(codexHistory.threadStartCwd, 'Codex thread startup must use the managed worktree as cwd.').toBe(path)
+  expect(playhouse.stored(codexHistory.threadStartCwd), 'Codex thread startup must use the managed worktree as cwd.').toBe(playhouse.stored(path))
   const turnHistory = codexHistory.turns[0]
-  expect(turnHistory.cwd, 'The user turn must use the managed worktree as cwd.').toBe(path)
-  expect(turnHistory.runtimeWorkspaceRoots).toEqual(worktrees(playhouse, taskID).map(row => row.worktreePath))
+  expect(playhouse.stored(turnHistory.cwd), 'The user turn must use the managed worktree as cwd.').toBe(playhouse.stored(path))
+  expect(turnHistory.runtimeWorkspaceRoots.map((root: string) => playhouse.stored(root))).toEqual(worktrees(playhouse, taskID).map(row => playhouse.stored(row.worktreePath)))
   expect(git(path, 'rev-parse', 'HEAD').trim()).toBe(git(fixture.primary, 'rev-parse', 'main').trim())
   writeFileSync(join(fixture.primary, 'target-only.txt'), 'Master advanced after this task branch was created.\n')
   git(fixture.primary, 'add', 'target-only.txt')
@@ -331,6 +331,8 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   await expect(archiveResult, 'Older tasks should not be loaded into the first archive page.').toHaveCount(0)
   await archiveList.hover()
   const inViewport = async () => {
+    // boundingBox would wait for a row the archive hasn't loaded yet.
+    if (!(await archiveResult.count())) return false
     const list = await archiveList.boundingBox(), row = await archiveResult.boundingBox()
     return !!list && !!row && row.y < list.y + list.height && row.y + row.height > list.y
   }
@@ -362,6 +364,7 @@ test('test_task_done_removes_worktree_and_preserves_branch', async ({ playhouse 
   const searchInputLocator = archiveSearch.locator('input')
   await searchInputLocator.click()
   await page.keyboard.type('no-such-archive-task')
+  await expect(searchInputLocator, 'The field keeps the keyboard as the search starts.').toHaveValue('no-such-archive-task')
   await expect(page.getByTestId('done-archive-empty-state'), 'A search with no matches should show an empty state.').toBeVisible({ timeout: 10_000 })
   const clear = page.getByTestId('clear-archive-search-button')
   await clear.click()

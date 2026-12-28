@@ -523,7 +523,9 @@ again only on its `monitors-changed` event.
 Background work stays in the daemon and its login item (the scheduler agent), as natively, so a
 running Electron window adds no second scheduler, monitor runner or status sound. The native board
 registers the login item when it shows; the daemon also rechecks it after each schedule and
-monitor change, so a schedule set from this window runs while the app is closed. The popover
+monitor change, so a schedule set from this window runs while the app is closed. The packaged macOS app
+ships the agent's LaunchAgent plist (`electron-builder.cjs` runs `scripts/write-scheduler-agent.py`, as the
+native build does); development builds have no bundle to register it from. The popover
 reads `schedule agent` and, while macOS waits for the user to allow the login item, shows the
 native notice with Open Settings (Login Items). The Scheduled Tasks popover's copy of that notice
 comes from its plugin's `schedules.needsLoginItemsApproval` prop, with the plugin sidebar's port. The app holds a single-instance lock: a second

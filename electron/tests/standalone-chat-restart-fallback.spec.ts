@@ -10,15 +10,15 @@ import { killDaemon } from './support/transcript-resume'
 const CASE = 'test_standalone_chat_reattached_turn_without_close_turn_uses_fallback'
 
 /**
- * The native case sends from the chat's composer (Electron 09); here the CLI sends the same
- * messages and is left running. When its daemon dies the open window starts the next daemon
- * while it reconnects, which follows the turn (or its nudge) to its end.
+ * Every message is sent from the chat's composer, and the window's send is in flight when its
+ * daemon dies. The open window starts the next daemon while it reconnects, which follows the turn
+ * (or its nudge) to its end.
  */
 // case-contract: test_standalone_chat_reattached_turn_without_close_turn_uses_fallback | A standalone chat turn that is still running when its daemon dies and then ends without close-turn is filed by the daemon that followed it on the active page, marked as a missed page signal, and handed to the background page classifier, which moves it to the new page it titles; the earlier page keeps only its own turn and nothing stays pending. When the daemon instead dies during the close-turn nudge that follows a turn without close-turn, the daemon that follows the nudge files the user's turn, never the nudge, hands it to the classifier the same way, and the chat keeps accepting sends. The missed-signal and classifier path is shared by Claude and Codex once a reattached turn ends, so one representative provider (Claude) covers this case.
 test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', async ({ playhouse }) => {
   test.setTimeout(300_000)
   const { executable, chat, page } = await launchRestartFixtureChat(playhouse)
-  await sendFiledRestartChatTurn(playhouse, executable, chat, 'Name a moon of Mars.')
+  await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   const settledOn = (expected: string[], exclude?: string) => {
     let texts: string[] = []
@@ -36,7 +36,7 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
   }
 
   const question = 'How do I rotate a signing key?'
-  await startRestartChatTurn(playhouse, executable, chat, question)
+  await startRestartChatTurn(page, executable, question)
   await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-restart-fallback-1-turn-in-flight')
   writeFileSync(executable + '.reattach-release-quiet', '')
@@ -58,7 +58,7 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
   const firstFallbackID: string = activePage(playhouse)?.id
   const nudgedQuestion = 'Which key size should I use?'
   writeFileSync(executable + '.reattach-hold-nudge', '')
-  await startRestartChatTurn(playhouse, executable, chat, nudgedQuestion)
+  await startRestartChatTurn(page, executable, nudgedQuestion)
   rmSync(executable + '.reattach-ready', { force: true })
   writeFileSync(executable + '.reattach-release-quiet', '')
   await expect.poll(() => {
@@ -87,7 +87,7 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
     timeout: 20_000, message: 'The user\'s turn shows under the new page, below its separator.'
   }).toBe(true)
   expect(chatEvents(playhouse, chat, 'chat.page.reattached_turn.filed').map(event => event.signal)).toEqual(['missed', 'missed'])
-  await sendFiledRestartChatTurn(playhouse, executable, chat, 'Thanks, that settles it.')
+  await sendFiledRestartChatTurn(page, playhouse, executable, 'Thanks, that settles it.')
   expect(pageTexts(playhouse, nudgedPageID).slice(-3), 'The chat keeps accepting sends.')
     .toEqual(['Thanks, that settles it.', 'Before restart.', 'After restart.'])
   await attachScreenshot(page, CASE, 'standalone-chat-restart-fallback-4-chat-keeps-sending')

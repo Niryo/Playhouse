@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { attachScreenshot } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
-import { expectTranscriptEndsWithoutOverscroll, openTask, returnToBoard, scrollValue, scrollView, wheel } from './support/transcript'
+import { expectTranscriptEndsWithoutOverscroll, openTask, returnToBoard, scrollMetrics, scrollValue, scrollView, wheel } from './support/transcript'
 import {
   conversationRevision, fixtureHistory, fixtureTurnCount, isInView, isOutOfView, latestMessageRow, noTurnIsRunning, renderedFrame,
   replyContaining, transcriptMessage, until, visibleText, windowPageReads
@@ -248,6 +248,11 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
     // viewport again and its question returns to the top.
     await expectTranscriptEndsWithoutOverscroll(page, question, latestMessageRow(playhouse, page, taskID), false)
     await attachScreenshot(page, FOLLOW, 'Scrolled to the bottom of the settled reply')
+    // A scroll smaller than the "at the bottom" tolerance is still the reader's: nothing pulls it back.
+    const resting = (await scrollMetrics(page)).top
+    await wheel(page, -8)
+    await page.waitForTimeout(500)
+    expect((await scrollMetrics(page)).top, 'A small scroll up from the bottom stays where the reader left it.').toBeLessThan(resting - 4)
 
     // A follow-up whose turn fits the viewport is pinned to the top, and the space below it
     // is sized from the turn as it settles, tool row and answer included, not from the

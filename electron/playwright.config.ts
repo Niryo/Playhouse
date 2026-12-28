@@ -13,7 +13,10 @@ const benchmarks = ['conversation-benchmark.spec.ts']
 // its own installed-package port there: scripts/test-linux-electron-update-docker.sh
 // (scripts/linux/electron-installed-cases/).
 const macOSOnly = process.platform === 'darwin' ? [] : ['updates.spec.ts', 'updates-own-app.spec.ts']
-const ignored = [...(selected.some(name => name.startsWith('bench_')) ? [] : benchmarks), ...macOSOnly]
+// Live provider cases (live_*) use this machine's signed-in Claude Code or Codex, so only
+// scripts/test-electron-live.sh runs them.
+const live = process.env.PLAYHOUSE_RUN_LIVE_INTEGRATION === '1' ? [] : ['live-providers.spec.ts']
+const ignored = [...live, ...(selected.some(name => name.startsWith('bench_')) ? [] : benchmarks), ...macOSOnly]
 export default defineConfig({
   testDir: 'tests',
   testMatch: '**/*.spec.ts',

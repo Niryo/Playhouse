@@ -16,8 +16,9 @@
 // The bundle is "Playhouse Electron.app" with its own bundle identifier, data folder and release
 // feed (PlayhouseReleaseFeedAsset), so it installs beside the native Playhouse.app and neither
 // replaces the other or reads the other's releases.
+const { execFileSync } = require('node:child_process')
 const { accessSync, constants } = require('node:fs')
-const { resolve } = require('node:path')
+const { join, resolve } = require('node:path')
 const from = resolve(process.env.PLAYHOUSE_BIN)
 const filter = ['playhouse-daemon', 'playhouse-cli']
 for (const name of filter) accessSync(resolve(from, name), constants.X_OK)
@@ -36,8 +37,10 @@ if (stable && testIdentity) throw Error('A test build is never a stable release'
 /** The release identity: the macOS app's worktree identity, isolated from the native app's store. */
 const applicationIdentifier = testIdentity || 'com.playhouse.app.worktree.we1ec700000000001'
 
+const appId = testIdentity || 'com.playhouse.electron'
+
 module.exports = {
-  appId: testIdentity || 'com.playhouse.electron',
+  appId,
   productName: 'Playhouse Electron',
   copyright: 'Copyright © 2026 Playhouse',
   // The node_modules electron install's runtime, so a build downloads nothing.
@@ -51,6 +54,11 @@ module.exports = {
   files: ['out/main/**', 'out/preload/**', 'out/renderer/**', '!out/renderer/snapshot.html', '!out/renderer/assets/snapshot-*'],
   // The terminal's node-pty runs its native addon and macOS spawn helper from real files.
   asarUnpack: ['node_modules/node-pty/**'],
+  // Before signing: the scheduler LaunchAgent, which the bundled daemon registers as the native app's does.
+  afterPack: ({ electronPlatformName, appOutDir }) => {
+    if (electronPlatformName !== 'darwin') return
+    execFileSync('python3', [resolve('../scripts/write-scheduler-agent.py'), join(appOutDir, 'Playhouse Electron.app/Contents'), appId], { stdio: 'inherit' })
+  },
   linux: {
     // The Linux release is the playhouse-electron .deb that scripts/linux/build-electron-deb.sh lays
     // out in /usr/lib/playhouse-electron for the package installer; the AppImage is not an update channel.

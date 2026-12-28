@@ -106,6 +106,9 @@
   let formHovering = $state(false)
   /** A plain stack holding a width-greedy leaf (a Meter, a TextField) takes the width its parent offers. */
   const greedy = $derived(greedyWidth(node) ? (parent === 'h' ? 'flex:1 1 0;min-width:0' : parent === 'v' ? 'align-self:stretch' : '') : '')
+  /** A row holding a Spacer is flexible across its column, as SwiftUI's is. */
+  const spread = $derived(axis === 'h' && parent === 'v' && prop.width == null && prop.maxWidth == null &&
+    atomChildren(node).some(child => child.type === 'Spacer') ? 'align-self:stretch' : '')
   /** onHover: raised once as the pointer enters the stack (true) and once as it leaves (false), as SwiftUI's onHover. */
   const dispatch = getDispatch()
   let hovered = false
@@ -146,7 +149,7 @@
 {:else}
   <div class="ph-atom stack" class:adaptive data-atom={atom} {role} data-scroll-id={prop.scrollID} {...accessibility(prop)}
     onpointerenter={() => hover(true)} onpointerleave={() => hover(false)}
-    style={css(layout, placement, surfaceStyle, greedy, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
+    style={css(layout, placement, surfaceStyle, greedy, spread, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
     <AtomChildren nodes={node.children} />
     <AtomOutline {atom} />
   </div>

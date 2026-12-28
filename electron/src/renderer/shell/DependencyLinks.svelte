@@ -98,7 +98,7 @@
     ], event => { if (event === 'onDismiss') showsPopover = false }, ['onDismiss'])
 
     const content: PluginNode[] = [
-      b.node('TextField', { text: search, placeholder: 'Search tasks', testID: 'task-dependencies-search', fillWidth: true }, [],
+      b.keyed('dependencies-search', 'TextField', { text: search, placeholder: 'Search tasks', testID: 'task-dependencies-search', fillWidth: true }, [],
         (event, value) => { if (event === 'onChange') search = value ?? '' }, ['onChange'])
     ]
     if (choices) {
@@ -128,7 +128,8 @@
     const picker = b.node('Modal', {
       isPresented: showsPicker, inset: 16, spacing: 12, title: 'Add dependencies', subtitle: task.title, icon: 'plus',
       testID: 'task-dependencies-picker', dismissible: !saving, width: 460
-    }, [popover, b.node('Stack', { spacing: 12, align: 'leading', width: 428 }, content)], event => { if (event === 'onDismiss') closePicker() }, ['onDismiss'])
+    }, // Keyed, as the choices above it in the count change while the reader types in its search field.
+      [popover, b.keyed('dependencies-content', 'Stack', { spacing: 12, align: 'leading', width: 428 }, content)], event => { if (event === 'onDismiss') closePicker() }, ['onDismiss'])
     return { tree: picker, builder: b }
   })
   setParentAxis('h')

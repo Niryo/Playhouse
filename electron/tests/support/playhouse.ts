@@ -37,7 +37,7 @@ export const fixtureTaskPrompt = 'Fixture task description.'
 export const windowLabel = 'Playhouse UI Test Worktree'
 export const windowTitle = `Playhouse — ${windowLabel}`
 
-export type CLIFailure = { status: number | null; code?: string; message?: string }
+export type CLIFailure = { ok?: boolean; status: number | null; code?: string; message?: string }
 export type Task = { id: string; title: string; status: string; [key: string]: unknown }
 /** A CLI command left running; finish() waits for its exit and last JSON response. */
 export type RunningCLI = {
@@ -107,7 +107,7 @@ export class Playhouse {
   cliFailureWith(environment: NodeJS.ProcessEnv, ...args: string[]): CLIFailure {
     const { result, response } = this.run(args, environment)
     expect(result.status, `CLI ${args.join(' ')} should fail`).not.toBe(0)
-    return { status: result.status, code: response.error?.code, message: response.error?.message }
+    return { ok: response.ok, status: result.status, code: response.error?.code, message: response.error?.message }
   }
 
   /**
@@ -306,10 +306,18 @@ export class Playhouse {
     return directory
   }
 
-  async launch(): Promise<ElectronApplication> {
+  /**
+   * A case launched without a folder starts on a usable board, as the native cases do by setting
+   * one at launch and clearing it (clearsParentAfterLaunch): the Suggestions from prompt can't be dismissed and would cover it.
+   * The prompt's own case passes `asksForFolder`.
+   */
+  async launch(options: { asksForFolder?: boolean } = {}): Promise<ElectronApplication> {
     parkSystemCursor()
     const app = await _electron.launch({
-      args: ['.'], cwd: electronRoot, env: { ...this.env, PLAYHOUSE_ELECTRON_PROFILE: this.root } as Record<string, string>
+      args: ['.'], cwd: electronRoot, env: {
+        ...this.env, PLAYHOUSE_ELECTRON_PROFILE: this.root,
+        ...(options.asksForFolder ? {} : { PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT: '1' })
+      } as Record<string, string>
     })
     this.daemonUsed = true
     this.apps.push(app)

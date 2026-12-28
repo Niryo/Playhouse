@@ -3,12 +3,14 @@
  * XCUIScreen and its accessibility tree: the menu bar's Plugins and Debug menus (NSMenus), the
  * Chat row's hover hint (AppKit's help tag for the element's title) and the system folder chooser
  * (an NSOpenPanel sheet). A page capture shows none of these, so they are taken with screencapture
- * and driven through System Events, which the Tart guest's agent is allowed to use (macOS only).
+ * and driven through the Accessibility API (systemUI.swift), which the Tart guest's agent is allowed
+ * to use (macOS only).
  * Rectangles are in screen points with a top-left origin, as Electron's window bounds are.
  */
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decodePNG, pixel, type Bitmap } from './pixels'
@@ -21,21 +23,43 @@ function run(command: string, args: string[], timeout = 30_000) {
   return result.stdout
 }
 
-/** Runs a JavaScript for Automation script whose last value is JSON.stringify'd, and parses it. */
+/**
+ * Runs a JavaScript for Automation script whose last value is JSON.stringify'd, and parses it. Only
+ * for the system's own functions: scripting another app needs a permission no one grants in the VM.
+ */
 export function automation<T>(script: string): T {
   const output = run('osascript', ['-l', 'JavaScript', '-e', script]).trim()
   return JSON.parse(output || 'null') as T
 }
 
+let systemUIHelper: string | undefined
+/** Runs a systemUI.swift command on a process's menus, sheets or keys; the helper is compiled once per source. */
+export function systemUI<T>(command: string, pid: number, ...args: string[]): T {
+  if (!systemUIHelper) {
+    const source = join(__dirname, 'systemUI.swift')
+    const cache = join(tmpdir(), 'playhouse-electron-seeders')
+    mkdirSync(cache, { recursive: true, mode: 0o700 })
+    const executable = join(cache, `system-ui-${createHash('sha256').update(readFileSync(source)).update(process.arch).digest('hex').slice(0, 16)}`)
+    if (!existsSync(executable)) {
+      const partial = `${executable}.${process.pid}`
+      run('xcrun', ['swiftc', '-parse-as-library', '-swift-version', '5', '-O', source, '-o', partial], 300_000)
+      renameSync(partial, executable)
+    }
+    systemUIHelper = executable
+  }
+  return JSON.parse(run(systemUIHelper, [command, String(pid), ...args])) as T
+}
+
 /** The screen in `rect` at one pixel per point, optionally saved as a PNG at `save`. */
-export function captureScreen(rect: Rect, save?: string): Bitmap {
+export function captureScreen(rect: Rect, save?: string, pixels: 'points' | 'display' = 'points'): Bitmap {
   const directory = mkdtempSync(join(tmpdir(), 'ph-screen-'))
   const [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(Math.round)
   const raw = join(directory, 'raw.png'), scaled = join(directory, 'scaled.png')
   try {
     run('screencapture', ['-x', '-t', 'png', '-R', `${x},${y},${width},${height}`, raw])
     // screencapture takes the display's pixels (two per point on Tart); the fixtures are one per point.
-    run('sips', ['-s', 'format', 'png', '-z', String(height), String(width), raw, '--out', scaled])
+    // Scaling averages thin text with what is behind it; its real brightness is in the display's pixels.
+    run('sips', ['-s', 'format', 'png', ...(pixels === 'points' ? ['-z', String(height), String(width)] : []), raw, '--out', scaled])
     if (save) copyFileSync(scaled, save)
     return decodePNG(readFileSync(scaled))
   } finally {
@@ -55,7 +79,7 @@ export async function screenFrame(app: ElectronApplication, locator: Locator): P
   return { x: content.x + box.x, y: content.y + box.y, width: box.width, height: box.height }
 }
 
-/** The main process's pid, which System Events names the app's process by. */
+/** The main process's pid, which the system names the app's process by. */
 export const appPID = (app: ElectronApplication) => app.evaluate(() => process.pid)
 
 /** Brings the app to the front, so its menus are the menu bar's and its window is key. */
@@ -64,47 +88,34 @@ export async function bringToFront(app: ElectronApplication) {
     electron.focus({ steal: true })
     BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().endsWith('#catalog'))?.focus()
   })
-  const pid = await appPID(app)
-  automation(`const p = Application('System Events').processes.whose({ unixId: ${pid} })[0]; p.frontmost = true; JSON.stringify(true)`)
+  systemUI('front', await appPID(app))
 }
 
 export type MenuFrames = { title: Rect; menu: Rect; rows: (Rect & { name: string | null })[] }
 
-const frameFunction = 'const frame = e => { const [x, y] = e.position(); const [width, height] = e.size(); return { x, y, width, height } }'
-
 /** The frames of the menu bar titles named `titles`. */
 export function menuBarTitles(pid: number, titles: string[]): Rect[] {
-  return automation(`${frameFunction}
-    const bar = Application('System Events').processes.whose({ unixId: ${pid} })[0].menuBars[0]
-    JSON.stringify(${JSON.stringify(titles)}.map(title => frame(bar.menuBarItems.byName(title))))`)
+  return systemUI('menu-titles', pid, ...titles)
 }
 
 /** Opens the menu bar menu titled `title`, as a click on its title does, and reads its frames. */
 export function openMenuBarMenu(pid: number, title: string): MenuFrames {
-  return automation(`${frameFunction}
-    const process = Application('System Events').processes.whose({ unixId: ${pid} })[0]
-    const item = process.menuBars[0].menuBarItems.byName(${JSON.stringify(title)})
-    item.click()
-    delay(0.6)
-    const menu = item.menus[0]
-    JSON.stringify({ title: frame(item), menu: frame(menu), rows: menu.menuItems().map(row => ({ name: row.name(), ...frame(row) })) })`)
+  return systemUI('open-menu', pid, title)
 }
 
-/** Whether the menu bar menu titled `title` is open. */
-export function menuBarMenuOpen(pid: number, title: string): boolean {
-  return automation(`const item = Application('System Events').processes.whose({ unixId: ${pid} })[0].menuBars[0].menuBarItems.byName(${JSON.stringify(title)})
-    JSON.stringify(item.selected())`)
+/** Whether a menu of the app is on the screen. */
+export function menuBarMenuOpen(pid: number): boolean {
+  return systemUI('menu-open', pid)
 }
 
 /** Presses Escape as the keyboard does, for whatever has the system's key focus (a menu, a sheet). */
 export function pressEscape() {
-  automation(`Application('System Events').keyCode(53); JSON.stringify(true)`)
+  systemUI('escape', process.pid)
 }
 
 /** How many sheets the app's front window shows (the folder chooser). */
 export function sheetCount(pid: number): number {
-  return automation(`const windows = Application('System Events').processes.whose({ unixId: ${pid} })[0].windows
-    JSON.stringify(windows.length ? windows[0].sheets.length : 0)`)
+  return systemUI('sheets', pid)
 }
 
 /** Moves the system pointer to a screen point with a real mouse-moved event, as a person's mouse does. */

@@ -89,6 +89,13 @@ export function goalCompletionAnchor(messages: ConversationMessage[], goal: Goal
   return inTurn(completedTurnID) ?? inTurn(objectiveTurn) ?? messages.at(-1)?.id ?? beforeFirstMessageID
 }
 
+/** Whether the goal is the generation whose achievement is already recorded. */
+export function goalIsRecorded(taskID: string, goal: Goal): boolean {
+  const k = keys(taskID)
+  const saved = localStorage.getItem(k.generation)
+  return localStorage.getItem(k.objective) === goal.objective && goalAchievements(taskID).some(entry => entry.id === saved)
+}
+
 /**
  * Records a completed goal's generation once, after `anchorID`; returns the timeline when it
  * changed. A goal that is not complete only reconciles its generation.

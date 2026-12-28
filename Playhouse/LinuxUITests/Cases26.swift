@@ -554,6 +554,94 @@ extension LinuxUIFixture {
         try attach("long-notice-6-collapsed-after-reopen")
     }
 
+    // case-contract: test_claude_image_resize_notes_attach_to_their_tool_calls | When Claude Code shrinks the images two parallel Read calls return, each synthetic resize note it adds right after that call's tool_result is recorded on that call, matched by the sizes the tool_result reports, not as an automatic message: the streamed activity updates, fresh CLI/XPC history, a read after the daemon restarts and the presentation read carry each note as its own call's resultNote, and no message holds a matched note. A resize note that doesn't directly follow a tool_result with its sizes still streams and stays in history as an automatic message from Claude Code, so it is never dropped. An agent's own Read in its sidechain file keeps its resize note, linked to the tool_result line by parentUuid, as that call's resultNote in the agent's history, which holds no message for it. A later turn's non-image Claude Code notice is still recorded and shown as an automatic message from Claude Code, and the earlier calls keep their notes. In the transcript each Read row shows its own caption (Image resized 2560×1640 → 2404×1540 (×1.06), Image resized 3000×1800 → 2473×1484 (×1.21)) under the call: on the running turn's row as soon as its note streams, in the finished turn's Worked for list, and inline once a later turn follows, with no automatic message bubble for either; the agent's window shows its Read with the caption Image resized 1920×1200 → 1568×980 (×1.22), and reopening the task shows the same captions. Only Claude Code adds such a note to the stream; Codex keeps its resize notice as an internal developer item its app-server never reports, so Claude is the only provider.
+    func test_claude_image_resize_notes_attach_to_their_tool_calls() throws {
+        _ = try installClaudeFixture(named: "claude-fixture-ui-resize-notes")
+        let executable = dataDirectory.appendingPathComponent("claude-fixture-ui-resize-notes")
+        claudeFixtureExecutable = executable.path
+        let taskID = try unwrap(try cli([
+            "task", "create", "--title", "Resize notes", "--prompt", "Fixture task description.",
+            "--root", fixture.primary.path, "--provider", "claude",
+        ])["id"] as? String)
+        let config = dataDirectory.appendingPathComponent("claude-config").path
+        try launchApp(defaultParent: fixture.parent.path, environmentOverrides: [
+            "CLAUDE_CONFIG_DIR": config, "PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR": config,
+        ])
+        try openTask(named: "Resize notes")
+        let board = "Image resized 2560×1640 → 2404×1540 (×1.06)"
+        let detail = "Image resized 3000×1800 → 2473×1484 (×1.21)"
+        func caption(_ id: String, _ expected: String) throws {
+            let note = try unwrap(try scrollTranscriptUntilExists(id), "The Read call shows a resize note.")
+            try assert(note.label == expected || note.name == expected, "The Read call shows its own caption: " + id)
+        }
+        func checkCalls(activity: Bool) throws {
+            let group = activity ? "codex-activity-tool-group-" : "conversation-tool-group-"
+            if try query(group + "toolu_resize_board") != nil { try openToolCallGroup(group + "toolu_resize_board") }
+            let prefix = activity ? "codex-activity-note-" : "conversation-tool-call-note-"
+            try caption(prefix + "toolu_resize_board", board)
+            try caption(prefix + "toolu_resize_detail", detail)
+            try assert(!transcriptContains("Multiply coordinates by 1.06") && !transcriptContains("Multiply coordinates by 1.21"),
+                       "Matched notes never appear as raw messages.")
+        }
+        let hold = executable.path + ".resize-note"
+        FileManager.default.createFile(atPath: hold + "-pause", contents: Data())
+        defer {
+            for suffix in ["-pause", "-ready", "-release"] { try? FileManager.default.removeItem(atPath: hold + suffix) }
+        }
+        let prompt = "Read the two large screenshots."
+        try sendFromComposer(prompt)
+        try waitUntil(timeout: .seconds(20), "The fixture holds the turn after the first Read.") {
+            FileManager.default.fileExists(atPath: hold + "-ready")
+        }
+        if try query("codex-activity-tool-group-toolu_resize_board") != nil {
+            try openToolCallGroup("codex-activity-tool-group-toolu_resize_board")
+        }
+        try caption("codex-activity-note-toolu_resize_board", board)
+        try assert(!transcriptContains("Multiply coordinates by 1.06"), "The streamed note is no bubble.")
+        try assert(try queryAll("playhouse-message-label-*").isEmpty, "No automatic messages while the first Read streams.")
+        try attach("Running Read caption")
+        FileManager.default.createFile(atPath: hold + "-release", contents: Data())
+        try waitUntil(timeout: .seconds(30), "The resize turn finishes.") {
+            try self.noTurnIsRunning() && self.fixtureTurnCount(executable, containing: prompt) == 1
+        }
+        let disclosure = "codex-activity-disclosure"
+        _ = try waitFor(disclosure, timeout: .seconds(15)) { $0.label.hasPrefix("Worked for") }
+        try toggleDisclosure(disclosure, to: "Expanded")
+        try checkCalls(activity: true)
+        let unmatched = "[Image: original 4000x3000, displayed at 2000x1500. Multiply coordinates by 2.00 to map to original image.]"
+        try assertAutomaticMessageBubble(taskID: taskID, containing: unmatched, sender: "Claude Code")
+        try assert(try queryAll("playhouse-message-label-*").count == 1, "Only the unmatched note is automatic.")
+        try attach("Completed Read captions")
+        let row = "codex-subagent-row-toolu_resize_agent"
+        _ = try revealInConversation(row)
+        try click(try unwrap(try queryInside(row, id: "subagent-row-chevron").first, "Agent arrow"))
+        _ = try waitFor("subagent-conversation-panel")
+        let agentNote = try waitFor("conversation-tool-call-note-toolu_resize_sub_read", timeout: .seconds(10))
+        let agentCaption = "Image resized 1920×1200 → 1568×980 (×1.22)"
+        try assert(agentNote.label == agentCaption || agentNote.name == agentCaption, "Agent Read has its own caption.")
+        try assert(!transcriptContains("Multiply coordinates by 1.22"), "The agent's note is not a message.")
+        try attach("Agent Read caption")
+        try click(waitFor("subagent-back-button"))
+        try waitForAbsence("subagent-conversation-panel", timeout: .seconds(5))
+        let followUp = "Hand off with a short Claude Code notice."
+        try sendFromComposer(followUp)
+        try waitUntil(timeout: .seconds(30), "The notice turn finishes.") {
+            try self.noTurnIsRunning() && self.fixtureTurnCount(executable, containing: followUp) == 1
+        }
+        try assertAutomaticMessageBubble(taskID: taskID, containing: "[Your previous response had no visible output. Please continue and produce a user-visible response.]", sender: "Claude Code")
+        try checkCalls(activity: false)
+        try assert(try queryAll("playhouse-message-label-*").count == 2, "Only the unmatched note and later notice are automatic.")
+        let readID = "conversation-tool-call-toolu_resize_board"
+        let read = try unwrap(try scrollTranscriptUntilExists(readID))
+        try assert(read.label.contains("Read"), "The caption belongs to the Read row.")
+        try attach("Inline captions")
+        try attach("Inline Read", elementID: readID)
+        try backToBoard()
+        try openTask(named: "Resize notes")
+        try checkCalls(activity: false)
+        try attach("Reopened Read captions")
+    }
+
     // case-contract: test_long_command_activity_title_is_previewed | A tool call whose command is long keeps its whole command: the streamed activity and fresh CLI/XPC history carry its title as Running followed by every line of a heredoc or every character of a long single-line command, and a short command's title is recorded unchanged. While the heredoc still runs, its live command row shows only the title's first line ending in an ellipsis, with no expand control. In the transcript's Worked for list a long title shows its first line, cut to 160 characters and ending in an ellipsis, and every row is one line with an expand control whose accessibility label names expanding the activity; expanding reveals all of the command and collapsing restores the one-line preview, while the row's accessibility label keeps the full title. A short command's row shows its whole title on one line with the same control and its duration hidden until expanded, and reopening the task shows the long title collapsed again. The preview is Playhouse-owned presentation in the activity row both providers share, and both build a command's title as Running followed by the whole command, so Claude is the representative provider.
     func test_long_command_activity_title_is_previewed() throws {
         _ = try installClaudeFixture(named: "claude-fixture-ui-long-command")
@@ -970,6 +1058,7 @@ extension LinuxUIFixture {
         "test_codex_context_compaction_native_and_model_switch": { try $0.test_codex_context_compaction_native_and_model_switch() },
         "test_claude_compaction_shows_one_row": { try $0.test_claude_compaction_shows_one_row() },
         "test_claude_long_automatic_notice_is_compact": { try $0.test_claude_long_automatic_notice_is_compact() },
+        "test_claude_image_resize_notes_attach_to_their_tool_calls": { try $0.test_claude_image_resize_notes_attach_to_their_tool_calls() },
         "test_long_command_activity_title_is_previewed": { try $0.test_long_command_activity_title_is_previewed() },
         "test_settings_token_usage_color_max_round_trip": { try $0.test_settings_token_usage_color_max_round_trip() },
         "test_task_cpu_usage_reports_claude_process_tree_load": { try $0.test_task_cpu_usage_reports_claude_process_tree_load() },

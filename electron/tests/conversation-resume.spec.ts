@@ -285,7 +285,7 @@ test('test_rootless_claude_resume_keeps_session_working_folder', async ({ playho
   expect(await waitForStableFrame(replyText), 'The reply should settle before its text is selected.').toBe(true)
   // A side chat forks the session from, and keeps, the folder the session recorded: the reply's
   // text is selected and asked about in the side chat bubble, twice, then Escape closes it.
-  const selection = await selectMessageText(page, replyText)
+  const selection = await selectMessageText(page, replyText, story)
   await waitForSideChatBubble(page, CASE, selection.bounds)
   await sendSideChatMessage(page, 'Why a dog?', 1, 'Side chat about')
   const fork = await historyTurn(turn => turn.forkedFrom === first.sessionID, 'The side chat turn should be recorded.')

@@ -133,8 +133,18 @@
         pane.scrollTop = bottom
         reportTop()
       })
+      // The pinned position lies in the new filler, which the pane can't scroll to until it is laid out.
+      if (pinned) { void tick().then(settle); return }
     }
-    if (!pinned) return
+    const laidOut = total + pane.clientHeight
+    const moved = laidOut !== settledEnd
+    settledEnd = laidOut
+    if (!pinned) {
+      // A row measured after it arrived moves the end too, once it is laid out. The virtualizer also
+      // settles when a scroll starts or stops, which moves no end and leaves the reader where they are.
+      if (moved && atEnd) void tick().then(keepEnd)
+      return
+    }
     let target: number
     if (typeof pinned === 'object') {
       const message = pinned.message
@@ -167,6 +177,8 @@
 
   /** Whether the reader rests at the end (as of their last scroll), so a shorter pane keeps the end in view. */
   let atEnd = false
+  /** The transcript's and the pane's height when it last settled: only a change moves the end. */
+  let settledEnd = 0
   function keepEnd() {
     if (!pane || pinned || !atEnd) return
     const target = pane.scrollHeight - pane.clientHeight
@@ -189,8 +201,7 @@
     else if (pinned === 'latestTurn' && ownScroll < 0) pinned = undefined
     // Older pages load as the reader scrolls up, never while the opening position is still settling.
     if (!pinned && pane.scrollTop < pane.clientHeight * 2 && store.earlierCount > 0) void store.loadOlder()
-    // An earlier page shown on its own reads on as the reader nears its end.
-    if (store.laterCount > 0 && pane.scrollTop + pane.clientHeight > pane.scrollHeight - pane.clientHeight * 2) void store.loadNewer()
+    readOn()
     reportTop()
   }
 
@@ -215,6 +226,7 @@
     // A page jump, Latest or Jump to bottom (the store's scroll request).
     const request = store.scrollRequest
     if (!request) return
+    readerScrolled = false
     pinned = request.messageID ? { message: request.messageID } : 'bottom'
     void tick().then(settle)
   })
@@ -235,15 +247,54 @@
     void tick().then(() => { settle(); keepEnd() })
   })
 
+  /**
+   * A taller pane holds the newest turn's question at its top with more filler, which lies below the
+   * end the reader rested at. The browser first clamps the offset to the old, shorter content, and
+   * that scroll can look like the reader leaving the end, so the end is kept over the frames the
+   * layout takes, unless the reader really scrolls.
+   */
+  let growth = 0
+  /**
+   * Whether the reader scrolled since the last page jump. A shown page's window reads on only for
+   * them: laying it out scrolls too, and a short window ends near its start.
+   */
+  let readerScrolled = false
+  function readerInput() {
+    growth++
+    readerScrolled = true
+  }
+  function wheeled(event: WheelEvent) {
+    readerInput()
+    // Scrolling up leaves the bottom however little it moves; the pin would take it back.
+    if (event.deltaY < 0 && pinned === 'bottom') pinned = undefined
+    // A window that fits the pane has nothing to scroll, so the wheel itself asks for what follows.
+    if (event.deltaY > 0) readOn()
+  }
+  /** An earlier page shown on its own reads on as the reader nears its end. */
+  function readOn() {
+    if (readerScrolled && pane && store.laterCount > 0 && pane.scrollTop + pane.clientHeight > pane.scrollHeight - pane.clientHeight * 2) void store.loadNewer()
+  }
+  async function followGrowth() {
+    const current = ++growth
+    for (let frame = 0; frame < 3; frame++) {
+      await new Promise(requestAnimationFrame)
+      if (!pane || current !== growth) return
+      settle()
+      atEnd = true
+      keepEnd()
+    }
+  }
+
   $effect(() => {
-    // The pane shrinks when the composer grows (a provider notice, a taller draft): a reader at the
-    // end stays there, as native keeps its bottom anchor.
+    // The pane shrinks when the composer grows (a provider notice, a taller draft) and grows with
+    // the window: a reader at the end stays there, as native keeps its bottom anchor.
     if (!pane) return
     let height = pane.clientHeight
     const observer = new ResizeObserver(() => {
-      const shrank = !!pane && pane.clientHeight < height
+      const before = height
       height = pane?.clientHeight ?? height
-      if (shrank) keepEnd()
+      if (height < before) keepEnd()
+      else if (height > before && atEnd) void followGrowth()
     })
     observer.observe(pane)
     return () => observer.disconnect()
@@ -276,8 +327,9 @@
     const cleanup = virtualizer._didMount()
     virtualizer._willUpdate()
     void store.open().then(async () => {
-      // A pending question form must be fully reachable, Submit included, so it opens at the bottom.
-      pinned = store.watching || store.trailing ? 'bottom' : 'latestTurn'
+      // A pending question form must be fully reachable, Submit included, so it opens at the bottom,
+      // and so does a long newest turn, on its newest messages.
+      pinned = store.watching || store.trailing || store.opensAtEnd ? 'bottom' : 'latestTurn'
       await tick()
       settle()
     })
@@ -313,7 +365,7 @@
   })
 </script>
 
-<div class="frame" role="presentation" onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
+<div class="frame" role="presentation" onwheel={wheeled} onpointerdown={readerInput} onkeydown={readerInput} onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
 <div class="scroll" bind:this={pane} data-testid={testID} role="group" aria-label="Conversation"
   aria-busy={store.watching || store.turnActive} data-accessibility-value={store.summary} onscroll={scrolled} tabindex="-1"
   style:padding-left={inset ? `${inset}px` : undefined}>

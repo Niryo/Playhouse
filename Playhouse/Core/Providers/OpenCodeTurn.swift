@@ -167,7 +167,7 @@ package final class OpenCodeTurn {
     /// Adds input to the running execution through the session's inbox, which OpenCode delivers
     /// at the agent's next step without cancelling the work in flight.
     package func steer(text: String, imageDataURLs: [String]) async throws -> Bool {
-        guard !finished, started else { return false }
+        guard try await promptDelivered() else { return false }
         // What OpenCode wrote before this input is recorded above it.
         recordHeldAnswer()
         var body = OpenCodeLaunch.promptBody(text: text, imageDataURLs: imageDataURLs)
@@ -181,6 +181,20 @@ package final class OpenCodeTurn {
         }
         PlayhouseDiagnostics.record("opencode.turn.steered", fields: diagnosticFields(["imageCount": String(imageDataURLs.count)]))
         return true
+    }
+
+    /// OpenCode accepts a prompt before it delivers it to an execution. A steer sent in that gap
+    /// waits for the delivery and joins the turn; one for a turn that ends instead is not taken,
+    /// and one whose turn the user stopped is stopped with it, so it never runs as its own turn.
+    private func promptDelivered() async throws -> Bool {
+        if started || finished { return !finished }
+        PlayhouseDiagnostics.record("opencode.turn.steer_waiting", fields: diagnosticFields([:]))
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !started, !finished, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if wasInterrupted { throw ConversationTurnLaunch.stoppedBeforeStart }
+        return started && !finished
     }
 
     private func finishPendingPromptRequest() {

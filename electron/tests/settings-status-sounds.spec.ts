@@ -49,7 +49,9 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
   await closeSettings(page)
 
-  expect(playhouse.cliFailure('settings', 'set-status-sounds', 'maybe').code).toBe('invalid_argument')
+  const rejected = playhouse.cliFailure('settings', 'set-status-sounds', 'maybe')
+  expect(rejected.status).toBe(2)
+  expect(rejected.code).toBe('invalid_argument')
   expect(storedSounds(), 'A rejected value should leave the stored setting alone.').toBe(false)
 
   const mutedID = playhouse.createTaskFixture('Muted status sound', { roots: [primary] })

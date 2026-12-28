@@ -11,6 +11,7 @@ import { openMonitors } from './support/monitorsPage'
 import { decodePNG } from './support/pixels'
 import { expect, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * Pull requests on the board, the task header and the Done archive (PlayhouseUITests+Cases03,
@@ -18,8 +19,8 @@ import { completeTaskWithFixtureAnswers } from './support/turns'
  * requests opened outside Playhouse, creating them from the card, the Review probe's colours,
  * cooldown and failure alert, and the archived task's links. Every GitHub call goes to the gh
  * fixture (scripts/fixtures/gh-fixture.sh). Pull requests are owned by Playhouse, not a provider:
- * the one provider turn each case runs (the Codex fixture, through the CLI as Electron 08/09 port
- * the composer) only gives the task its started worktree, so one representative provider covers it.
+ * the one provider turn each case runs (the Codex fixture, sent from the task's composer) only gives
+ * the task its started worktree, so one representative provider covers it.
  */
 
 type Row = Record<string, any>
@@ -45,6 +46,7 @@ async function openTask(page: Page, id: string, title: string) {
   // The card's chrome takes the press above its pass-through title; press it where the title is.
   await page.getByTestId(`task-card-${id}`).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 async function backToBoard(page: Page) {
@@ -172,6 +174,26 @@ const hoverFill = (control: Locator) => control.evaluate(element => {
 async function expectHelpAndHand(control: Locator, help: string) {
   await expect(control).toHaveAttribute('title', help)
   expect(await control.evaluate(element => getComputedStyle(element).cursor)).toBe('pointer')
+}
+
+/**
+ * assertPointingHandCursor's first steps: the pointer resting on the control keeps the hand for as
+ * long as its help would take to show, read from whatever the page draws under the pointer.
+ */
+async function expectHandStays(page: Page, control: Locator, name: string) {
+  let box = (await control.boundingBox())!
+  const cursor = () => page.evaluate(([x, y]) => {
+    const element = document.elementFromPoint(x, y)
+    return element ? getComputedStyle(element).cursor : 'none'
+  }, [box.x + box.width / 2, box.y + box.height / 2])
+  // The board can still move the card a moment after its turn ends, so the pointer goes to where it is now.
+  await expect.poll(async () => {
+    await control.hover()
+    box = (await control.boundingBox())!
+    return cursor()
+  }, { timeout: 5_000, message: `${name} should show the pointing hand.` }).toBe('pointer')
+  await page.waitForTimeout(1_500)
+  expect(await cursor(), `${name} should keep the pointing hand while the pointer stays on it.`).toBe('pointer')
 }
 
 /**
@@ -492,7 +514,8 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
 
   const notPullRequest = playhouse.cliFailure(...link, 'https://github.com/playhouse-test/linked/issues/731')
   expect([notPullRequest.status, notPullRequest.code]).toEqual([2, 'invalid_argument'])
-  expect(playhouse.cliFailure(...link, base + '799').status).toBe(1)
+  const notFound = playhouse.cliFailure(...link, base + '799')
+  expect([notFound.status, notFound.ok]).toEqual([1, false])
   expect(linkedNumbers(playhouse, taskID), 'Failed links change nothing.').toEqual([])
 
   const linked = playhouse.cli(...link, base + '731')
@@ -690,7 +713,7 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expectHoverEmphasis(page, activeCreateButton)
   await expect(activeCreateButton).toHaveAttribute('aria-label', 'PR. Create a pull request for each repository linked to this task')
   await expectHelpAndHand(activeCreateButton, 'Create a pull request for each repository linked to this task')
-  await activeCreateButton.hover()
+  await expectHandStays(page, activeCreateButton, "The active card's PR button")
   await attachScreenshot(page, FAILURE, 'active-task-pr-control-shows-its-help-text')
   await expectTitleBarArrow(page)
   // Hovering the card itself shows no tooltip, and the card stays an openable control.
@@ -700,6 +723,8 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expect(cardElement, 'The card keeps its accessibility label.').toHaveAccessibleName('PR failure UI')
   // The title lets the pointer through to the card (passThrough), so hover the card where the title sits.
   await cardElement.hover({ position: { x: 24, y: 20 } })
+  // isHittable: a click there would reach the card (trial checks it without pressing).
+  await cardElement.click({ position: { x: 24, y: 20 }, trial: true, timeout: 5_000 })
   await attachScreenshot(page, FAILURE, 'hovering-a-task-card-shows-no-tooltip')
   await moveCardToDone(page, playhouse, taskID)
   expect(record(playhouse, taskID).status).toBe('Done')
@@ -710,7 +735,7 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expectHoverEmphasis(page, createButton)
   await expect(createButton).toHaveAttribute('aria-label', 'PR. Create a pull request for each repository linked to this completed task')
   await expectHelpAndHand(createButton, 'Create a pull request for each repository linked to this completed task')
-  await createButton.hover()
+  await expectHandStays(page, createButton, "The archived task's PR action")
   await attachScreenshot(page, FAILURE, 'completed-task-pr-action-shows-its-help-text-in-the-archive')
   await attachElementScreenshot(createButton, FAILURE, 'completed-task-pr-action-help-text')
   await expectTitleBarArrow(page)

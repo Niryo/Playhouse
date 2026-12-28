@@ -1,6 +1,6 @@
 /**
- * SuggestionsFolderPrompt.request: the Suggestions from modal is asked for when a send needs the
- * folder Playhouse suggests repositories from (a task with no repository runs in it, and the
+ * SuggestionsFolderPrompt.request: the Suggestions from modal is asked for at launch, and when a
+ * send or a schedule needs the folder Playhouse suggests repositories from (a task with no repository runs in it, and the
  * daemon refuses that send as settings_required while none is set). The prompt
  * (SuggestionsFolderPrompt.svelte) shows while `open`, and only while no folder is set.
  */

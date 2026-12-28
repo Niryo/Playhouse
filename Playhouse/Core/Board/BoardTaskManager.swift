@@ -304,6 +304,15 @@ package final class BoardTaskManager {
                 ])
                 return BoardTaskRecord(task: task)
             }
+            // A turn its daemon's death cut off, which another process held until now: its agent may
+            // still run, so the next tick follows or settles it (followCutOffTurns), not a read.
+            if task.status == .inProgress, hasOwnConversationTurnMarker(id) {
+                PlayhouseDiagnostics.record("conversation.reconcile.skipped", fields: [
+                    "taskID": id.uuidString,
+                    "reason": "cut_off_turn_awaits_tick"
+                ])
+                return BoardTaskRecord(task: task)
+            }
             guard let threadID = task.activeConversationID else {
                 if let submittedPrompt = task.pendingSubmittedPrompt {
                     if task.status == .inProgress {

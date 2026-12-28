@@ -32,6 +32,20 @@
   // A parallel page's placeholder: where its answer returns once it closes.
   const placeholdersBefore = $derived(block.message ? pages?.placeholders.before.get(block.message.id) ?? [] : [])
   const placeholdersAfter = $derived(block.message && block.message.id === pages?.lastMessageID ? pages.placeholders.end : [])
+  const reportPrefix = 'claude-background-agent-result-'
+  /**
+   * transcriptEntry: a background agent's report is the agent's work, not the parent's reply, so it
+   * gets the agent's row, which opens the report. A report whose activity isn't loaded still opens,
+   * under a generic name.
+   */
+  const report = $derived.by((): ConversationActivity | undefined => {
+    const message = block.message
+    if (message?.role !== 'assistant' || message.phase !== 'subagent_report' || !message.id.startsWith(reportPrefix)) return undefined
+    const agentID = message.id.slice(reportPrefix.length)
+    const activity = store.activities.find(item => item.childThreadID === agentID || item.id === agentID)
+    return activity ? { ...activity, detail: message.text }
+      : { id: agentID, title: 'Background agent', detail: message.text, status: 'completed', childThreadID: agentID } as ConversationActivity
+  })
   const elapsed = (activity: ConversationActivity) => {
     if (!isActive(activity) || !activity.startedAt) return undefined
     const seconds = Math.max(0, Math.floor((now - Date.parse(activity.startedAt)) / 1000))
@@ -61,7 +75,8 @@
     </div>
   {/if}
   {#if block.message}
-    <Message {store} message={block.message} {standalone} label={label(block.message.provider, block.message.modelID)} {openImage} />
+    {#if report}<SubagentRow agent={report} {store} testID={`agent-report-row-${report.childThreadID ?? report.id}`} />
+    {:else}<Message {store} message={block.message} {standalone} label={label(block.message.provider, block.message.modelID)} {openImage} />{/if}
   {/if}
   {#if block.turnUsage && block.message}
     <!-- turnTokenUsageRow: the task item's counter button for the whole turn, opening Token Stats for that turn alone. -->

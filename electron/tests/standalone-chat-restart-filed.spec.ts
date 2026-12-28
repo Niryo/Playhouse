@@ -11,23 +11,21 @@ import { killDaemon } from './support/transcript-resume'
 const CASE = 'test_standalone_chat_turn_filed_after_daemon_restart'
 
 /**
- * The native case sends from the chat's composer (Electron 09); here the CLI sends the same
- * message and is left running. When its daemon dies the CLI send fails, and the open window
- * starts the next daemon while it reconnects, which follows the turn as it does for the
- * composer's send.
+ * Every message is sent from the chat's composer, and the window's send is in flight when its
+ * daemon dies. The open window starts the next daemon while it reconnects, which follows the turn.
  */
 // case-contract: test_standalone_chat_turn_filed_after_daemon_restart | A standalone chat turn that is still running when its daemon dies is followed by the next daemon, and when it ends with close-turn --continues false that daemon files the turn's question and answers on the new titled page the close-turn opened, exactly once, leaving the earlier page as it was and no page decision pending. The page's first session is seeded with that turn, so the next question reaches the provider with the turn's question and answer. Filing reads Playhouse's own close-turn record and turn transcript, shared by Claude and Codex once a reattached turn ends, so one representative provider (Claude) covers this case.
 test('test_standalone_chat_turn_filed_after_daemon_restart', async ({ playhouse }) => {
   test.setTimeout(300_000)
   const { executable, chat, page } = await launchRestartFixtureChat(playhouse)
-  await sendFiledRestartChatTurn(playhouse, executable, chat, 'Name a moon of Mars.')
+  await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   expect(earlierID).toBeTruthy()
   const earlierTexts = ['Name a moon of Mars.', 'Before restart.', 'After restart.']
   expect(pageTexts(playhouse, earlierID), 'The daemon that sent the first turn files it.').toEqual(earlierTexts)
 
   const question = 'Could the Android build be split into parallel steps?'
-  await startRestartChatTurn(playhouse, executable, chat, question)
+  await startRestartChatTurn(page, executable, question)
   await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-restart-1-turn-in-flight')
   // The window reconnects to the next daemon, which follows the turn: its agent opens a
@@ -55,7 +53,7 @@ test('test_standalone_chat_turn_filed_after_daemon_restart', async ({ playhouse 
   await attachScreenshot(page, CASE, 'standalone-chat-restart-2-turn-filed-on-new-page')
 
   // The new page's first session is seeded with the turn that opened it.
-  const seeded = await sendFiledRestartChatTurn(playhouse, executable, chat, 'Which step would be slowest?')
+  const seeded = await sendFiledRestartChatTurn(page, playhouse, executable, 'Which step would be slowest?')
   expect(seeded, "The new page's session carries the reattached turn's question.").toContain(question)
   expect(seeded, "The new page's session carries the reattached turn's answer.").toContain('After restart.')
   expect(seeded, "An earlier page never reaches the new page's session.").not.toContain('Name a moon of Mars.')

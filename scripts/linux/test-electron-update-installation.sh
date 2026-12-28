@@ -120,6 +120,8 @@ if [[ -n "$test_case" ]]; then
   git init -q -b main "$work/repository"
   git -C "$work/repository" -c user.name=Playhouse -c user.email=fixture@example.invalid commit --allow-empty -qm 'Update fixture baseline'
   title='Electron updater task persists'
+  # A release with no Suggestions from folder asks for one over the board, which isn't what these cases check.
+  "$cli" settings set-parent "$work" >/dev/null
   task="$("$cli" task create --title "$title" --prompt 'Electron update' --root "$work/repository" | result_field id)"
   "$app" --remote-debugging-port="$port" >"$work/electron.log" 2>&1 &
   first_app=$!
@@ -143,6 +145,8 @@ printf 'Electron Linux updater 1/4: the installed 0.1.10 package is a release th
 git init -q -b main "$work/repository"
 git -C "$work/repository" -c user.name=Playhouse -c user.email=fixture@example.invalid commit --allow-empty -qm 'Update fixture baseline'
 title='Electron updater task persists'
+# A release with no Suggestions from folder asks for one over the board, which isn't what these cases check.
+"$cli" settings set-parent "$work" >/dev/null
 task="$("$cli" task create --title "$title" --prompt 'Electron update' --root "$work/repository" | result_field id)"
 launch_start=$(date +%s%3N)
 "$app" --remote-debugging-port="$port" >"$work/electron.log" 2>&1 &

@@ -14,6 +14,8 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   test.setTimeout(300_000)
   const executable = playhouse.claudeFixture('claude-fixture-chat-page-fallback')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
+  const codexExecutable = playhouse.codexFixture('chat-unique-turns-success')
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = codexExecutable
   playhouse.cli('settings', 'set-default-provider', 'claude')
   playhouse.cli('settings', 'clear-parent')
   let app = await playhouse.launch()
@@ -142,4 +144,28 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
     if (status?.missedPreviousPageSignal !== false || status.activePage?.title !== 'Mars') return false
     return texts(status.activePage.id).includes('Another thought about Mars')
   }, { timeout: 30_000, message: 'A new send should work once the pending page decision has recovered.' }).toBe(true)
+
+  // A provider another client saves while the chat is open reaches the window with its own model.
+  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 15_000 }).toBe(true)
+  const claudeModel: string = playhouse.cli('conversation', 'model', chat).modelID
+  const claudeModelName: string = (playhouse.cli('conversation', 'models', chat).models as any[]).find(model => model.id === claudeModel)?.name
+  expect(claudeModelName, 'Claude lists the chat\'s model.').toBeTruthy()
+  await expect.poll(async () => ((await chatSidebar(page).getByTestId('model-picker-menu').getAttribute('aria-label')) ?? '').startsWith(`Model: ${claudeModelName},`),
+    { timeout: 10_000, message: "The chat's composer shows the Claude model before the switch." }).toBe(true)
+  playhouse.cli('conversation', 'provider', chat, 'set', 'codex')
+  const codexModel: string = playhouse.cli('conversation', 'model', chat).modelID
+  expect(codexModel, 'Codex runs a model of its own.').toBeTruthy()
+  expect(codexModel).not.toBe(claudeModel)
+  const codexModels: any[] = playhouse.cli('conversation', 'models', chat).models
+  const codexModelName: string = codexModels.find(model => model.id === codexModel)?.name
+  expect(codexModelName, 'Codex lists the chat\'s model.').toBeTruthy()
+  await expect.poll(async () => ((await chatSidebar(page).getByTestId('model-picker-menu').getAttribute('aria-label')) ?? '').startsWith(`Model: ${codexModelName},`),
+    { timeout: 10_000, message: "The chat's composer shows the Codex model." }).toBe(true)
+  await attachScreenshot(page, CASE, 'The open chat follows a switch made by the CLI')
+  await send('Continue with Codex')
+  await expect.poll(() => fixtureTurns(codexExecutable).some(turn => String(turn.userMessage ?? '').includes('Continue with Codex')),
+    { timeout: 30_000, message: 'The message runs on Codex.' }).toBe(true)
+  const codexTurn: any = fixtureTurns(codexExecutable).find(turn => String(turn.userMessage ?? '').includes('Continue with Codex'))
+  expect(codexTurn.modelID, "The send runs Codex's model.").toBe(codexModel)
+  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000 }).toBe(true)
 })

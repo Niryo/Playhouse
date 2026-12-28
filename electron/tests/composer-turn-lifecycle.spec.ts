@@ -341,6 +341,8 @@ test('test_codex_agent_image_published_during_active_turn', async ({ playhouse }
     await expect(page.getByTestId(`chat-image-${imageID}-0`), 'The image returned during the active turn should render in the transcript.')
       .toBeAttached({ timeout: 20_000 })
 
+    // The image arrives during the held turn. Wait for its answer before starting a new turn.
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 20_000 }).toBe(true)
     const followupText = 'Start a later turn after the generated image.'
     await sendFromComposer(page, followupText)
     const visibleImage = page.getByTestId(`chat-image-${imageID}-0`)

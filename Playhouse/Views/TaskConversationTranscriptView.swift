@@ -905,6 +905,8 @@ package enum TranscriptBenchmarkHooks {
     package static var streamText: ((_ delta: String, _ messageID: String) -> Void)?
 
     static func install(_ view: TaskConversationView) {
+        // The board keeps a hidden conversation panel built; it never stands in for the one on screen.
+        guard !view.transcriptScroll.isKeptAliveHidden else { return }
         scroll = view.transcriptScroll
         back = view.saveAndBack
         streamText = { delta, messageID in

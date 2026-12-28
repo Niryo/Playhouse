@@ -27,6 +27,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from suite_inputs import SuiteInputs, stale
+
 ROOT = Path(__file__).resolve().parent.parent
 MATRIX = "electron/parity/matrix.json"
 CONTRACT = "Playhouse/BridgeTests/BridgeTestContracts.json"
@@ -62,6 +64,9 @@ TEST_ENTRY_POINTS = [
 NATIVE_TEST_FUNCTION = re.compile(r"\bfunc\s+(test\w*)\s*\(")
 # Playwright calls that would skip, defer or isolate a case.
 PLAYWRIGHT_SKIP = re.compile(r"\btest(?:\.describe)?\.(?:skip|fixme|only)\s*\(")
+# What a ported case's note or a spec's comment says when a native step is still missing.
+UNPORTED_NOTE = re.compile(r"\bOUTSTANDING\b|\bis an Electron \d+ follow-up\b|\bnot (?:yet )?ported\b", re.I)
+UNPORTED_COMMENT = re.compile(r"(?://|^\s*\*).*(?:\boutstanding\b|\bsent through the CLI\b|\bElectron \d+ ports\b|\buntil its \w+ is ported\b)", re.I)
 STATUSES = ["pending", "partial", "ported"]
 VISUAL_MODES = ["pending", "advisory", "tolerance", "exact"]
 SCREEN_STATUSES = ["pending", "partial", "ported"]
@@ -457,6 +462,8 @@ def check(data):
                 problems.append(f"{case_id}: a partial port must record what is outstanding.")
             if status == "ported" and entry.get("outstanding"):
                 problems.append(f"{case_id}: a ported case has nothing outstanding; drop the note or mark it partial.")
+            if status == "ported" and UNPORTED_NOTE.search(str(entry.get("note", ""))):
+                problems.append(f"{case_id}: marked ported, but its note describes unported steps; port them or mark it partial.")
             if status == "ported" and port["assertions"] < data["suites"]["ui-macos"].get(case_id, {}).get("assertions", 0) \
                     and not str(entry.get("note", "")).strip():
                 problems.append(f"{case_id}: the Playwright port has fewer assertions than the macOS UI case; "
@@ -575,6 +582,25 @@ def check_complete(data):
         for number, line in enumerate((ROOT / path).read_text(encoding="utf-8").splitlines(), 1):
             if PLAYWRIGHT_SKIP.search(line):
                 problems.append(f"{path}:{number}: Playwright cases may not skip, defer or isolate themselves.")
+            if "case-contract: " not in line and UNPORTED_COMMENT.search(line):
+                problems.append(f"{path}:{number}: a comment says a step isn't ported yet.")
+    return problems
+
+
+def check_fresh(data, path):
+    """Every result in the ledger was recorded with the files it tests as they are now."""
+    ledger = json.loads((ROOT / path).read_text(encoding="utf-8")) if (ROOT / path).is_file() else {}
+    inputs = SuiteInputs(data["matrix"])
+    problems = []
+    optional = {suite["id"] for suite in data["matrix"]["suites"] if suite.get("notRequired")}
+    for suite_id, suite in ledger.get("suites", {}).items():
+        if suite_id in optional:
+            continue
+        for platform, record in suite.get("platforms", {}).items():
+            outdated = stale(record, suite_id, inputs)
+            if outdated:
+                problems.append(f"Ledger suite {suite_id} on {platform}: {len(outdated)} result(s) predate a change to what they test, "
+                                f"e.g. {', '.join(outdated[:5])}.")
     return problems
 
 
@@ -599,7 +625,8 @@ def ledger_expectations(data):
 
 
 def check_ledger(data, path):
-    """The suite run ledger records a passing run of every suite on every platform it covers:
+    """The suite run ledger records a passing run of every suite on every platform it covers,
+    except one the matrix marks `notRequired` with its reason:
     each ran everything it should, with nothing failed, skipped or unavailable, and every
     case-based suite ran every case it defines."""
     if not (ROOT / path).is_file():
@@ -608,6 +635,9 @@ def check_ledger(data, path):
     problems = []
     expectations = ledger_expectations(data)
     for suite in data["matrix"]["suites"]:
+        # A suite the matrix gives a reason not to run owes the ledger nothing.
+        if suite.get("notRequired"):
+            continue
         record = ledger.get("suites", {}).get(suite["id"])
         label = f"Ledger suite {suite['id']}"
         if not record:
@@ -701,6 +731,14 @@ def compare_base(base, head):
             if after < before and not accepted(matrix, "assertions", case_id, suite, before, after):
                 problems.append(f"{suite} {case_id}: assertions fell from {before} to {after}.")
     old_matrix = base["matrix"] or {}
+    # A suite whose recorded run the base asked for can't be let off without a waiver.
+    new_suites = {suite["id"]: suite for suite in matrix.get("suites", [])}
+    for suite in old_matrix.get("suites", []):
+        new = new_suites.get(suite["id"], {})
+        before = [] if suite.get("notRequired") else sorted(suite.get("requiredPlatforms", []))
+        after = [] if new.get("notRequired") else sorted(new.get("requiredPlatforms", []))
+        if set(before) - set(after) and not accepted(matrix, "suite", suite["id"], suite["id"], before, after):
+            problems.append(f"Suite {suite['id']}: required runs fell from {before} to {after}.")
     for case_id, entry in old_matrix.get("cases", {}).items():
         new = (matrix.get("cases") or {}).get(case_id)
         if not new or new.get("status") not in STATUSES or entry.get("status") not in STATUSES:
@@ -841,6 +879,8 @@ def main():
                         help="Fail unless every shared case is ported and no Playwright case can skip.")
     parser.add_argument("--ledger", nargs="?", const=LEDGER, metavar="FILE",
                         help=f"Fail unless the suite run ledger (default {LEDGER}) records a passing run of every suite.")
+    parser.add_argument("--fresh", action="store_true",
+                        help="With --ledger, also fail on results recorded before the files they test last changed.")
     parser.add_argument("--reconcile", action="store_true",
                         help="Print what the native tree added since the matrix's baseline revision and where each maps.")
     args = parser.parse_args()
@@ -853,6 +893,8 @@ def main():
         problems += check_complete(head)
     if args.ledger:
         problems += check_ledger(head, args.ledger)
+        if args.fresh:
+            problems += check_fresh(head, args.ledger)
     if args.reconcile:
         print(reconcile(head))
     if args.base:

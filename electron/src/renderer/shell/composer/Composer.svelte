@@ -93,6 +93,12 @@
   let menuPressedAt = -Infinity
   let schedule: ComposerSchedule | undefined = $state()
   let armed = $state<{ label: string; summary: string; disabled: boolean } | undefined>()
+  /** confirmSchedule: a schedule that would run in the Suggestions from folder asks for it first, keeping the draft. */
+  async function sendSchedule() {
+    if (!armed || armed.disabled) return
+    if (await c.needsFolder?.()) { c.requestFolder?.(); return }
+    await schedule?.send()
+  }
   let fullImage = $state<string | undefined>()
   let goalExpanded = $state(false)
   // The goal's reported time counts from when this window last saw its status (goalStatusUpdatedAt),
@@ -164,7 +170,7 @@
       })
     })
   })
-  // A draft saved elsewhere: from the opening read's reconciled task, or the board's refreshed record.
+  // A draft or a provider saved elsewhere: from the opening read's reconciled task, or the board's refreshed record.
   // svelte-ignore state_referenced_locally
   let seenTask = transcript?.task
   $effect(() => {
@@ -174,7 +180,7 @@
     untrack(() => {
       if (!c.draft && reconciled.hasUnsentDraft && !opened) c.restoreDraft(reconciled)
       else c.adopt(reconciled)
-      if (reconciled.provider && !c.switchingProvider) c.provider = reconciled.provider
+      c.followProvider(reconciled.provider)
     })
   })
   // svelte-ignore state_referenced_locally
@@ -183,7 +189,10 @@
     const record = task
     if (record === seenBoard) return
     seenBoard = record
-    untrack(() => c.adopt(record))
+    untrack(() => {
+      c.adopt(record)
+      c.followProvider(record?.provider)
+    })
   })
 
   // Another caller's change (a CLI send, queue or steer, a suggestion dismissed) raises the
@@ -207,7 +216,7 @@
     const active = c.activeTurn
     untrack(() => {
       if (wasActive && !active) {
-        void c.refreshQueue(); void c.loadSuggestion(); if (c.goal) void c.loadGoal()
+        void c.refreshQueue(); void c.loadSuggestion(); if (c.goal || (c.provider === 'claude' && c.supportsGoals)) void c.loadGoal()
         suggestUntil = Date.now() + 60_000
       }
       wasActive = active
@@ -359,7 +368,7 @@
       queue: () => void c.queueDraft(),
       primary: kind => {
         if (kind === 'stop') void c.stop(undefined, c.interaction('pause-response-button', 'stop', 'mouse'))
-        else c.pressSend(readOnly, armed ? () => void schedule?.send() : undefined)
+        else c.pressSend(readOnly, armed ? () => void sendSchedule() : undefined)
       }
     }, b).tree
 
@@ -451,7 +460,7 @@
 {#snippet editor()}
   <ChatEditor text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
     help={editorHelp} change={text => c.typed(text, readOnly)}
-    submit={() => c.submit(readOnly, armed ? () => void schedule?.send() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
+    submit={() => c.submit(readOnly, armed ? () => void sendSchedule() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
     steer={() => void c.steer()} caret={offset => c.caretMoved(offset)} selected={(location, length) => { c.selection = { location, length } }}
     focusChanged={focused => {
       // A press on the menu's disabled row (no mousedown reaches it to keep the focus here) doesn't close the menu.

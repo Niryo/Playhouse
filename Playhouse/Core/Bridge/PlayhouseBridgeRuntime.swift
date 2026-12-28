@@ -592,7 +592,8 @@ package final class PlayhouseBridgeRuntime {
                         taskID,
                         to: status,
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
-                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
+                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false,
+                        skipMergeVerification: request.arguments["skipMergeVerification"]?.bool ?? false
                     ))
                     // A move to Done may satisfy a task dependency.
                     let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)

@@ -352,7 +352,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(page.getByTestId('monitor-new')).toHaveCount(0, { timeout: 5_000 })
   expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe('dark')
 
-  // The menu bar's Plugins and Debug menus, AppKit menus read through System Events as the native
+  // The menu bar's Plugins and Debug menus, AppKit menus read through the Accessibility API as the native
   // case reads them through its accessibility tree. Their titles share one height.
   const pid = await appPID(app)
   await bringToFront(app)
@@ -364,6 +364,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const opened = openMenuBarMenu(pid, title)
     try {
       expect(opened.rows.some(candidate => candidate.name === row), `The ${title} menu offers ${row}: ${opened.rows.map(candidate => candidate.name)}`).toBe(true)
+      expect(menuBarMenuOpen(pid), `The ${title} menu is on the screen.`).toBe(true)
       // It opens below its title with its whole width on the screen, and nothing around it is drawn black.
       const menuFrame = opened.menu
       expect(menuFrame.x >= 0 && menuFrame.x + menuFrame.width <= display.width && menuFrame.y >= opened.title.y + opened.title.height - 2,
@@ -389,7 +390,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     } finally {
       pressEscape()
     }
-    await expect.poll(() => menuBarMenuOpen(pid, title), { timeout: 5_000, message: `Escape closes the ${title} menu.` }).toBe(false)
+    await expect.poll(() => menuBarMenuOpen(pid), { timeout: 5_000, message: `Escape closes the ${title} menu.` }).toBe(false)
   }
 
   // The Chat row's hover hint, AppKit's help tag for its title, shown for a real pointer resting on it.
@@ -416,7 +417,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   `The Chat row's help tag ${JSON.stringify(tooltip)} opens just below and before the pointer ${JSON.stringify(hover)}, inside the window's leading edge.`).toBe(true)
   const tooltipPixels = popupPixels(captureScreen(tooltip, reference ? join(captures, 'chat-tooltip-dark.png') : undefined))
   expectNoBlackCorners(tooltipPixels.corners, "The Chat row's help tag")
-  expect(tooltipPixels.peak, "The Chat row's help tag text is near white.").toBeGreaterThanOrEqual(225)
+  // The native case reads the display's own pixels for this, not averaged ones.
+  const tag = captureScreen(tooltip, undefined, 'display')
+  const reds = Array.from({ length: tag.width * tag.height }, (_, index) => tag.rgba[index * 4]).sort((a, b) => a - b)
+  expect(reds[Math.floor(reds.length / 2)], "The Chat row's help tag is dark in dark appearance.").toBeLessThan(110)
+  expect(popupPixels(tag).peak, "The Chat row's help tag text is near white.").toBeGreaterThanOrEqual(225)
   // The real pointer leaves the window, so it can't hover what the rest of the case shows.
   movePointer(4, 4)
 
@@ -491,6 +496,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await openNewTaskConversation(page)
   await settle(page)
   await capture('new-task', 'dark')
+  // The provider, the model and Send sit at the toolbar's trailing edge.
+  const composerColumn = (await page.getByTestId('chat-composer').boundingBox())!
+  const sendFrame = (await page.getByTestId('send-message-button').boundingBox())!
+  expect(composerColumn.x + composerColumn.width - sendFrame.x - sendFrame.width, "Send ends at the composer box's trailing edge.").toBeLessThanOrEqual(48)
   // The closed provider pull-down's title and chevron take the board's tint.
   const providerMenu = page.getByTestId('conversation-provider-menu')
   expect(accentShare(decodePNG(await providerMenu.screenshot({ scale: 'css' }))), "The provider pull-down is drawn in the board's tint.").toBeGreaterThan(0.02)

@@ -6,6 +6,7 @@ import {
   chatStatus, fixtureTurns, historyTexts, insideChat, intersectsChat, openReturnedParallelPage, pageLabel, panelElement, parallelBubbles,
   placeholder, revealInChat, scrollChatUntilExists, sendInParallelFromChat, valueOf
 } from './support/chat'
+import { attachRegionScreenshot } from './support/chatPages'
 import { expect, test } from './support/playhouse'
 import { waitForStableFrame } from './support/transcript-live'
 
@@ -54,7 +55,8 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(chatSidebar(page)).toBeVisible({ timeout: 10_000 })
   const chatID: string = playhouse.cli('chat', 'open').id
   const composer = chatElement(page, 'message-composer')
-  await expect(composer, 'The empty main chat should finish loading before typing.').toBeVisible({ timeout: 15_000 })
+  await expect(chatElement(page, 'model-prompt'), 'The empty main chat should finish loading before typing.').toBeVisible({ timeout: 15_000 })
+  await expect(composer, 'The empty main chat shows its composer.').toBeVisible({ timeout: 15_000 })
 
   /** Sends in the chat and waits for the chat itself to finish, whatever bubbles still run. */
   async function sendInChat(prompt: string, expecting: string[]) {
@@ -65,6 +67,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
     await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await send.click()
     await expect.poll(() => historyTexts(playhouse, chatID), { timeout: 30_000, message: `The chat turn ${prompt} should finish.` }).toEqual(expecting)
+    await expect(chatElement(page, 'pause-response-button'), `The chat itself is free after ${prompt}.`).toHaveCount(0, { timeout: 30_000 })
   }
   async function closeOf(prompt: string) {
     const close = bubbleClose(page, prompt)
@@ -126,6 +129,9 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await attachScreenshot(page, CASE, 'parallel-bubble-1-running-with-placeholder')
   await attachElementScreenshot(page.getByTestId('parallel-chat-bubble').first(), CASE, 'parallel-bubble-1-running-close-up')
   await attachElementScreenshot(saladPlaceholder, CASE, 'parallel-bubble-1-placeholder-element')
+  const currentPageQuestion = await firstMessage(jupiterPrompt)
+  expect(currentPageQuestion, "The current page's question shows under the placeholder.").toBeTruthy()
+  await attachRegionScreenshot(page, CASE, [saladPlaceholder, currentPageQuestion!], 'parallel-bubble-1-placeholder-close-up')
 
   // The chat answers at once while the bubble is still running, and the placeholder stays
   // above the page the chat goes on with.
@@ -277,7 +283,9 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
     const [jupiterFrame, pastaFrame] = [(await box(lastJupiter))!, (await box(pasta))!]
     return mark.y > jupiterFrame.y + jupiterFrame.height && mark.y + mark.height < pastaFrame.y
   }, { timeout: 15_000, message: 'The taco placeholder sits between the two pages.' }).toBe(true)
-  await attachElementScreenshot(tacoPlaceholder, CASE, 'parallel-bubble-5-taco-placeholder-close-up')
+  const pastaQuestion = await firstMessage(pastaPrompt)
+  expect(pastaQuestion, "The new page's question shows under the taco placeholder.").toBeTruthy()
+  await attachRegionScreenshot(page, CASE, [tacoPlaceholder, pastaQuestion!], 'parallel-bubble-5-taco-placeholder-close-up')
   // Jumping to the page the chat went on with shows the soup placeholder above it.
   if (await handle.isVisible()) await handle.hover()
   await expect(jupiterLabel).toBeVisible({ timeout: 10_000 })

@@ -291,7 +291,7 @@ test('test_task_pr_autopilot_checks_out_link_only_pull_request', async ({ playho
     expect(moved.pullRequestNumber).toBe(741)
     expect(moved.mergeTarget).toBe('main')
     const worktreePath = moved.worktreePath as string
-    expect((during.workspaceRoots ?? []) as string[]).toContain(worktreePath)
+    expect((during.workspaceRoots ?? []).map((root: string) => playhouse.stored(root))).toContain(playhouse.stored(worktreePath))
     expect(git(worktreePath, 'branch', '--show-current').trim(), 'The existing branch is checked out, not a new one.').toBe('pr-741')
     expect(git(worktreePath, 'rev-parse', 'HEAD').trim()).toBe(git(clonedRemote, 'rev-parse', 'refs/heads/pr-741').trim())
     expect(git(worktreePath, 'rev-parse', '--abbrev-ref', '@{upstream}').trim()).toBe('origin/pr-741')
@@ -432,6 +432,7 @@ test('test_task_pr_status_survives_missing_worktree', async ({ playhouse }) => {
   const cooldown = Number(playhouse.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS) * 1_000
   const callCount = () => readLog(playhouse.env.PLAYHOUSE_E2E_GH_CALL_LOG).split('\n').filter(Boolean).length
   const primary = playhouse.repository('primary')
+  playhouse.cli('settings', 'set-parent', dirname(primary))
   const { page } = await launch(playhouse)
   const el = (id: string) => page.getByTestId(id)
   const taskID = playhouse.cli('task', 'create', '--title', 'Missing worktree PR UI', '--prompt', 'Fixture task description.', '--repo', primary).id as string

@@ -24,6 +24,8 @@ What a prompt does is chosen by markers in its text:
 - `[[hold]]` writes `<executable>.hold-ready` (after ending its first model request when the prompt
   also says `[[step]]`) and holds until an interrupt (stopped), a steer
   in the inbox (answers the steer) or `<executable>.hold-release` (answers).
+- `[[late-delivery]]` writes `<executable>.delivery-held` and delivers the prompt to its execution five
+  seconds after accepting it, or at once when interrupted.
 - `[[subagent]]` runs the `subagent` tool with the explore agent in a child session.
 - `[[background]]` starts a background shell job that runs until it is cancelled.
 - `[[background-hold]]` starts that job, writes `<executable>.hold-ready` and holds the turn until
@@ -318,6 +320,11 @@ class Turn:
         update_session(self.session_id, lambda s: s.setdefault("turns", []).append(prompt))
         add_message(self.session_id, {"id": self.prompt_id, "type": "user", "text": prompt})
         emit("session.execution.started", {"sessionID": self.session_id})
+        if "[[late-delivery]]" in prompt:
+            Path(f"{BASE}.delivery-held").write_text(prompt, encoding="utf-8")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not self.interrupted():
+                time.sleep(0.05)
         emit("session.inbox.delivered", {"sessionID": self.session_id, "inboxID": self.prompt_id})
         outcome = "succeeded"
         error = None

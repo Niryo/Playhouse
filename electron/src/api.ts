@@ -21,6 +21,8 @@ export type Task = {
   /** The Codex thread the task's conversation runs on, which a Goal the daemon observes names. */
   codexThreadID?: string
   statusMessage?: string
+  /** A sent prompt whose turn the daemon hasn't settled yet. */
+  pendingSubmittedPrompt?: string
   progress?: TaskProgress
   createdAt?: string
   /** When the current In Progress stretch began. */
@@ -171,7 +173,8 @@ export type SettingsOperation =
 /** A board operation's result: its value, or the daemon's error for the board to show. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string; code?: string; reason?: string }
 /** What a move to Done may override once the user confirmed it: an unmerged pull request, uncommitted changes. */
-export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean }
+/** `skipMergeVerification`: the card already showed every pull request merged, so GitHub isn't asked again. */
+export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean; skipMergeVerification?: boolean }
 /** An SF Symbol rendered by Electron main on macOS, as a template PNG data URL at its natural size. */
 export type SymbolImage = { url: string; width: number; height: number }
 /** A catalog page's tree as plugin.render reports it (see renderer/atoms/types.ts). */
@@ -339,7 +342,7 @@ export type ConversationRuntime = {
   conversationRevisions: Record<string, number>
   unstreamedHistoryRevisions: Record<string, number>
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
-  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; stateRevision: number; stateThreadID?: string }
+  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; turnCompletedTurnID?: string; stateRevision: number; stateThreadID?: string }
   /** Turns waiting on background work for the user's reply, by task ID (waitingReplyTurns). */
   waitingReplyTurns: Record<string, string>
   /** Each running turn's generation by task ID: an artifact declared in it shows Generating. */
@@ -576,7 +579,7 @@ export interface Bridge {
   /** The daemon's turn state now and whenever it changes. */
   onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
-  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
+  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number; prPollSeconds: number; asksForFolder: boolean }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */

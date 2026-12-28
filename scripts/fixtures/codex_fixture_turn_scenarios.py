@@ -1,5 +1,8 @@
 """Compaction, subagent, restart, and display turn scenarios."""
 
+import codex_fixture_protocol as _protocol
+
+
 def success_wait(runtime, _session_state, message):
     _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-ready")
     _session_state.resume = runtime.Path(str(runtime.sys.argv[0]) + ".resolve-continue")
@@ -82,7 +85,7 @@ def auto_compaction(runtime, _session_state, message):
     runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {
         "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "item": _session_state.item,
     }})
-    _session_state.instructions = _session_state.turn_history.get("developerInstructions") or _session_state.serial_history().get("threadStartDeveloperInstructions") or ""
+    _session_state.instructions = _session_state.turn_history.get("developerInstructions") or _protocol.thread_instructions(_session_state.serial_history(), runtime.THREAD_ID) or ""
     _session_state.outcome_line = next((line.strip() for line in _session_state.instructions.splitlines()
                          if line.strip().startswith("'") and " task outcome " in line), None)
     if _session_state.outcome_line:
@@ -587,7 +590,7 @@ def _report_background_outcome(runtime, _session_state, outcome, reason=None):
     saved = _session_state.serial_history()
     instructions = (
         _session_state.turn_history.get("developerInstructions")
-        or saved.get("threadStartDeveloperInstructions")
+        or _protocol.thread_instructions(saved, runtime.THREAD_ID)
         or ((saved.get("threadResumeDeveloperInstructions") or [None])[-1])
         or ""
     )

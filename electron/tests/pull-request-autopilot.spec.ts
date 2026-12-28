@@ -227,7 +227,7 @@ test('test_task_pr_autopilot_fixes_red_pull_request_until_green', async ({ playh
       setPullRequest(checks)
       const status = playhouse.cli<Row[]>('task', 'pr', 'status', taskID)
       expect(status[0]?.checks, checks).toBe(state)
-      expect(status[0]?.failingChecks ?? [], checks).toEqual(failing)
+      expect(status[0]?.failingChecks, checks).toEqual(failing)
     }
     setPullRequest('failure', 1)
     expect(playhouse.cli<Row[]>('task', 'pr', 'status', taskID, '--review-threads')[0]?.unresolvedReviewThreads, '--review-threads reads them.').toBe(1)
@@ -468,7 +468,7 @@ test('test_task_pr_conflicts_detect_without_mutation', async ({ playhouse }) => 
   git(remote, 'init', '--bare')
   git(primary, 'remote', 'add', 'origin', remote)
   git(primary, 'push', '--set-upstream', 'origin', 'main')
-  expect(playhouse.cli('task', 'pr', 'conflicts', taskID).repositories).toEqual([primary])
+  expect(playhouse.cli('task', 'pr', 'conflicts', taskID).repositories).toEqual([playhouse.stored(primary)])
   expect(git(worktree, 'rev-parse', 'HEAD').trim(), 'Conflict detection must leave the task branch unchanged.').toBe(branchHead)
   expect(git(primary, 'rev-parse', 'main').trim(), 'Conflict detection must leave the target branch unchanged.').toBe(targetHead)
   expect(readFileSync(join(worktree, conflictPath), 'utf8')).toBe('task branch version\n')

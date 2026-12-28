@@ -241,15 +241,6 @@ export async function restartProvider(playhouse: Playhouse, executable: string) 
   }).toBe(true)
 }
 
-/**
- * The transcript's running state. The native cases read it from the composer's Stop button,
- * which Electron 09 ports; the Electron transcript shows a running turn that has no final answer
- * yet as Working for in its disclosure, or as Thinking while it has reported nothing to list
- * (TaskConversationView.isDisplayingActiveResponse, activityList).
- */
-export const workingIndicator = (page: Page) =>
-  page.locator('[data-testid="codex-working-duration"], [data-testid="codex-activity-thinking"]').first()
-
 /** Assistant message rows whose label is exactly `text` (identifier BEGINSWITH assistant-message- AND label == text). */
 export const assistantRows = (page: Page, text: string) =>
   page.locator(`[data-testid^="assistant-message-"][aria-label=${JSON.stringify(text)}]`)

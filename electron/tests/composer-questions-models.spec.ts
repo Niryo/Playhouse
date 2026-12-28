@@ -398,7 +398,7 @@ test('test_codex_pending_question_recovers_after_provider_process_restarts', asy
   await el(page, 'submit-ai-answers-button').click()
   await expect(transcriptMessage(page, 'Recovered answer: Blue; no secret was required.'),
     'Codex recovery without secret answers should preserve its response.').toBeAttached({ timeout: 15_000 })
-  expect(taskStatus(playhouse, noSecretTaskID)).toBe('Waiting Response')
+  await expect.poll(() => taskStatus(playhouse, noSecretTaskID), { timeout: 10_000 }).toBe('Waiting Response')
   ;({ app, page } = await relaunch(playhouse, app))
   await openTask(page, noSecretTitle)
   await expect(transcriptMessage(page, 'Recovered answer: Blue; no secret was required.'),
@@ -589,6 +589,23 @@ test('test_conversation_provider_switch_waits_for_settled_turn_and_records_bound
     await expect(el(page, 'provider-boundary-claude')).toHaveCount(0)
     expect(await transcriptContains(page, 'playhouse-handoff-context')).toBe(false)
     await attachScreenshot(page, SWITCH, 'Switching back to Codex continues in the same thread')
+
+    // A switch another client saves while the conversation is open brings that provider's model, so
+    // the window's next send doesn't ask Claude for the Codex model it showed before.
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
+    playhouse.cli('conversation', 'provider', taskID, 'set', 'claude')
+    await expect.poll(async () => (await providerMenu(page).getAttribute('aria-label')) ?? '', {
+      timeout: 10_000, message: 'The open window follows the provider the CLI saved.'
+    }).toContain('Claude')
+    await expect.poll(() => pickerLabel(page), { timeout: 10_000, message: "The composer shows Claude's remembered model, not the Codex one." })
+      .toMatch(new RegExp(`^Model: ${rememberedName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')},`))
+    await attachScreenshot(page, SWITCH, 'The open conversation follows a switch made by the CLI')
+    const turnsBefore = playhouse.claudeTurns(claudeExecutable).length
+    await sendFromComposer(page, 'Continue with Claude.')
+    await expect.poll(() => playhouse.claudeTurns(claudeExecutable).length, { timeout: 20_000, message: 'The message runs on Claude.' }).toBeGreaterThan(turnsBefore)
+    const claudeArguments = playhouse.claudeTurns(claudeExecutable).at(-1)!.arguments
+    expect(claudeArguments[claudeArguments.indexOf('--model') + 1], "The send runs Claude's model.").toBe(remembered.id)
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
   } finally {
     writeFileSync(release, 'Release the held fixture turn.\n')
     await expect.poll(() => existsSync(active), { timeout: 10_000 }).toBe(false).catch(() => {})

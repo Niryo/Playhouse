@@ -120,6 +120,7 @@ export class ComposerState {
   private revision: number | undefined
   private autosave?: ReturnType<typeof setTimeout>
   private writes: Promise<void> = Promise.resolve()
+  private savedReads = 0
   /** Draft writes queued or running: a record read before they land is older than the composer. */
   private pendingWrites = 0
 
@@ -189,8 +190,12 @@ export class ComposerState {
   private editID = 0
   private disposed = false
 
+  /** The provider the task's record last named; only a record that names another one is a switch. */
+  private savedProvider: string | undefined
+
   constructor(readonly taskID: string, readonly transcript: TranscriptStore | undefined, task: Task | undefined, private readonly isNew: boolean) {
     this.provider = task?.provider ?? 'claude'
+    this.savedProvider = task?.provider
     const saved = globalThis.localStorage?.getItem(this.modeKey)
     if (saved === 'plan') this.mode = 'plan'
     if (task) this.restoreDraft(task)
@@ -510,24 +515,61 @@ export class ComposerState {
     release?.()
     this.switchingProvider = false
     if (!result.ok) { this.error = result.message; return }
+    this.transcript?.changed()
+    await this.showProvider(provider, !remembersDefault)
+    if (provider === this.provider) void this.loadProviderNotice()
+  }
+
+  /**
+   * A switch another client saved (the CLI, another window). The model goes with the provider, so
+   * the next send never asks the new provider for the old one's model. A record read before this
+   * window's own switch still names the provider it had before, which is no switch back.
+   */
+  followProvider(provider: string | undefined) {
+    if (!provider || provider === this.savedProvider) return
+    this.savedProvider = provider
+    if (this.switchingProvider || provider === this.provider || !(provider in providerNames)) return
+    void this.showProvider(provider, true)
+  }
+
+  /**
+   * The draft and provider another client saved, for a conversation no board record covers (the
+   * standalone chat): reopening a chat read before shows them without waiting for its history read.
+   * Only the newest read applies, after this window's own saves; one a save overtook reads again.
+   */
+  async readSavedTask(): Promise<void> {
+    const read = ++this.savedReads
+    await this.writes.catch(() => {})
+    const writes = this.writes
+    const saved = await window.playhouse.task(this.taskID).catch(() => null)
+    if (this.disposed || read !== this.savedReads) return
+    if (writes !== this.writes) return this.readSavedTask()
+    if (!saved) return
+    this.adopt(saved)
+    this.followProvider(saved.provider)
+  }
+
+  /** Shows the saved provider with its own model, effort, model list and goal. */
+  private async showProvider(provider: string, cachedOnly: boolean) {
     this.provider = provider
     this.goal = undefined
-    this.transcript?.changed()
     this.models = []
+    // Until the daemon answers, a send names no model and so runs the one saved for the provider.
+    this.modelID = undefined
     const [model, effort] = await Promise.all([
       call<string | null>({ op: 'model.get', taskID: this.taskID }),
       call<Effort | null>({ op: 'effort.get', taskID: this.taskID })
     ])
-    if (provider !== this.provider) return
+    if (this.disposed || provider !== this.provider) return
     if (model.ok) this.modelID = model.value ?? undefined
     if (effort.ok && effort.value) this.effort = effort.value
     void call<ModelOption[]>({ op: 'models.cached', taskID: this.taskID, provider }).then(cached => {
       if (provider === this.provider && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
     })
     // A switch the reader chose loads the new provider's live list (loadModels(cachedOnly: !remembersDefault)).
-    void this.loadModels(!remembersDefault)
+    void this.loadModels(cachedOnly)
+    this.providerNotice = ''
     await this.loadGoalSupport()
-    void this.loadProviderNotice()
     if (this.supportsGoals) void this.loadGoal()
   }
 
@@ -674,6 +716,7 @@ export class ComposerState {
       if (!objective || objective.length > 4000) { this.error = 'Goal text must contain 1 to 4,000 characters.'; return }
       if (this.provider !== 'claude') { await this.setCodexGoal(objective); return }
       this.enteringGoal = false
+      this.supersedeGoalReads()
       this.goal = { objective, status: 'active' }
       return this.run(`/goal ${objective}`, this.draft, this.images, 'default', transcript, true)
     }
@@ -708,6 +751,7 @@ export class ComposerState {
         return
       }
       if (result.value) this.transcript?.noteGoal(result.value)
+      this.supersedeGoalReads()
       this.goal = result.value ?? { objective, status: 'active' }
     } finally {
       this.endResponding()
@@ -771,14 +815,17 @@ export class ComposerState {
     this.preparing = false
     if (transcript) transcript.localSends = Math.max(0, transcript.localSends - 1)
     this.focusRequest++
-    if (result.ok) {
-      extras?.settle('sent')
+    const succeeded = () => {
       this.settled = this.draft
       this.revision = undefined
       void transcript?.refresh()
       void this.refreshQueue()
       void this.loadSuggestion()
       if (goalSet || this.goal) void this.loadGoal()
+    }
+    if (result.ok) {
+      extras?.settle('sent')
+      succeeded()
       return
     }
     const stopped = result.code === 'turn_stopped'
@@ -790,9 +837,20 @@ export class ComposerState {
     }
     // The prompt may have reached the conversation before the failure: keep it and show the error.
     if (!stopped) {
-      const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor })
+      const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor, includeTask: result.code === 'bridge_closed' })
       if (check.ok && check.value.submissionIsRecorded) {
         extras?.settle('recorded')
+        // Recovery can finish before the replacement daemon gets a watcher (the native
+        // sendFinishedWhileDaemonWasDown). A turn the restart cut off leaves a status message or
+        // its prompt pending or back in the draft; one that finished leaves none, and has its reply.
+        const settled = check.value.task
+        if (result.code === 'bridge_closed' && generation === this.sendGeneration && settled &&
+            settled.status !== 'In Progress' && !settled.statusMessage && !settled.pendingSubmittedPrompt && !(settled.hasUnsentDraft && settled.savedPrompt === message)) {
+          const rows = check.value.messages
+          const prompt = rows.slice().reverse().find(row => row.role === 'user' && row.text === message)
+          if (prompt?.turnID && rows.slice(rows.indexOf(prompt) + 1).some(row =>
+            row.role === 'assistant' && row.turnID === prompt.turnID && row.phase !== 'commentary')) return succeeded()
+        }
         void transcript?.refresh()
         this.error = result.message
         return
@@ -1025,21 +1083,46 @@ export class ComposerState {
 
   // MARK: Goal and suggestion
 
+  /** The goal was met by a turn that was still running, whose end records the achievement. */
+  private goalMetInTurn = false
+  private goalMetTurnID?: string
+  private goalReads = 0
+  private goalReadApplied = 0
+
+  /** The window changed the goal itself: a read begun before that no longer says what it is. */
+  private supersedeGoalReads() {
+    this.goalReadApplied = ++this.goalReads
+    if (this.transcript) this.transcript.completedGoalTurnID = undefined
+  }
+
   /** The task's Goal; `activeOnly` (a turn starting) replaces what shows only with an active Goal. */
   async loadGoal(activeOnly = false) {
+    const read = ++this.goalReads
+    const endedBefore = this.transcript?.completedGoalTurnID
     const result = await call<Goal | null>({ op: 'goal', taskID: this.taskID, action: 'get' })
     if (this.disposed || !result.ok) return
     if (activeOnly && result.value?.status !== 'active') return
+    // Reads can overlap (a turn's end, its send's own end); one that a newer read overtook is stale.
+    if (read < this.goalReadApplied) return
+    this.goalReadApplied = read
     const goal = result.value ?? undefined
     const transcript = this.transcript
+    // An unmet goal wasn't met by a turn that had ended when this read began; one that ended since may have.
+    if (transcript && goal?.status !== 'complete' && transcript.completedGoalTurnID === endedBefore) transcript.completedGoalTurnID = undefined
     if (goal && transcript) {
       // A goal this window saw pursued and now finds met was met by the turn that just ended: its
       // row follows that turn's last recorded message (refreshGoalAfterTurn), once the history has
       // it. A goal already met when the conversation opens follows its objective's turn.
-      const metHere = goal.status === 'complete' && !!this.goal && this.goal.status !== 'complete'
-      if (metHere) await transcript.refresh()
-      if (this.disposed) return
-      transcript.noteGoal(goal, metHere ? transcript.timeline.latestTurnID : undefined)
+      const metHere = goal.status === 'complete' && (this.goalMetInTurn || (!!this.goal && this.goal.status !== 'complete'))
+      const waits = () => metHere && transcript.goalTurnPending(this.provider)
+      if (goal.status === 'complete' && !transcript.goalIsRecorded(goal) && !waits()) await transcript.refresh()
+      if (this.disposed || read < this.goalReadApplied) return
+      // Codex names the turn that ended, or (its end was missed) it is the one that ran when the goal
+      // was first seen met; a Claude goal was met by the newest one.
+      if (!metHere) this.goalMetTurnID = undefined
+      else if (waits()) this.goalMetTurnID ??= transcript.latestTurnID
+      const turnID = this.provider === 'codex' ? transcript.completedGoalTurnID ?? this.goalMetTurnID : metHere ? transcript.timeline.latestTurnID : undefined
+      this.goalMetInTurn = !transcript.noteGoal(goal, turnID, waits()) && metHere
     }
     this.goal = goal
   }
@@ -1048,6 +1131,7 @@ export class ComposerState {
     const goal = this.goal
     if (!goal) return
     if (action === 'resume' && this.provider === 'claude') {
+      this.supersedeGoalReads()
       this.goal = { ...goal, status: 'active' }
       return this.run(`/goal ${goal.objective}`, undefined, [], 'default', this.transcript)
     }
@@ -1056,6 +1140,7 @@ export class ComposerState {
     const result = await call<Goal | null>({ op: 'goal', taskID: this.taskID, action })
     if (!result.ok) { this.error = result.message; return }
     if (action !== 'clear' && result.value) this.transcript?.noteGoal(result.value)
+    this.supersedeGoalReads()
     this.goal = action === 'clear' ? undefined : result.value ?? { ...goal, status: action === 'pause' ? 'paused' : 'active' }
   }
 

@@ -93,7 +93,7 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   cli('schedule', 'tick')
   expect(compactions(taskID).length).toBe(1)
 
-  await openTask(page, 'Warm compaction')
+  await openTask(page, 'Warm compaction', { promptCleared: false })
   const automaticActivity = page.locator(`${rowsSelector}[aria-label*="Context compacted automatically"]`).first()
   await expect(automaticActivity, 'The maintenance turn should have a labelled timeline activity.').toBeAttached({ timeout: 10_000 })
   await attachScreenshot(page, WARM, 'Warm idle compaction is labelled in the conversation')

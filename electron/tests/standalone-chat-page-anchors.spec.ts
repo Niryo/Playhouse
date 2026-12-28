@@ -238,9 +238,9 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   // The labels sit left of the transcript: newest pages only, compact, long titles cut.
   await expect(column(), 'The chat shows its page labels beside the transcript.').toBeVisible({ timeout: 10_000 })
   expect(await valueOf(column()), 'Only the 10 newest pages\' labels are read at first.').toBe('10 pages, older pages above')
-  // Native counts 126 of 144 here: its newest turn's 18 earlier replies fold into the Worked for
-  // row. The Electron transcript counts every stored message, so the total is the CLI's.
-  expect(await until(async () => (await chatValue(page)).startsWith('Showing latest ') && (await chatValue(page)).endsWith(` of ${totalMessages} messages`), 10_000),
+  // The newest turn's 18 earlier replies fold into its Worked for row, leaving 126 of the 144.
+  expect(totalMessages, 'The chat stores every reply.').toBe(144)
+  expect(await until(async () => (await chatValue(page)).startsWith('Showing latest ') && (await chatValue(page)).endsWith(' of 126 messages'), 10_000),
     await chatValue(page)).toBe(true)
   expect(await until(async () => await exists(label('Harbor')) && await exists(label(longTitle)), 5_000), "The newest pages' labels are in view.").toBe(true)
   expect(await labelOf(label('Harbor')), "A label is its page's title.").toBe('Harbor')
@@ -279,6 +279,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
     })
     return `scroll ${pane.scrollTop}/${pane.scrollHeight - pane.clientHeight} (client ${pane.clientHeight}), top row "${first?.getAttribute('aria-label')?.slice(0, 40)}", rows ${rows.join(' | ')}`
   })}.`).toBe(true)
+  expect(await scrollView().evaluate(pane => pane.scrollHeight - pane.clientHeight - pane.scrollTop), 'The transcript stays at its end as the window grows.').toBeLessThanOrEqual(2)
   expect(await exists(page.getByTestId('chat-jump-to-latest'))).toBe(false)
   expect(await valueOf(column()), 'Growing the window reads no more labels.').toBe('10 pages, older pages above')
   await attachScreenshot(page, CASE, 'chat-page-anchors-newest-ten')
@@ -309,7 +310,7 @@ test('test_standalone_chat_page_anchors_jump_and_recall', async ({ playhouse }) 
   await jump('Topic 03')
   expect(await valueOf(column()), "Scrolling the labels up reads the older pages' labels.").toBe('45 pages')
   let value = await chatValue(page)
-  expect(value.startsWith('Showing earlier ') && value.endsWith(` of ${totalMessages} messages`), value).toBe(true)
+  expect(value.startsWith('Showing earlier ') && value.endsWith(' of 126 messages'), value).toBe(true)
   expect(await renderedCount(page), "A jump renders the page's own window of its first messages, not the pages around it.").toBeLessThanOrEqual(6)
   expect(await chatContains(page, 'Topic 03 reply 1.'), "The page's messages are shown.").toBe(true)
   expect(await chatPageSeparatorIsVisible(page, 'Harbor'), 'The newest page is not rendered below a page jumped to.').toBe(false)

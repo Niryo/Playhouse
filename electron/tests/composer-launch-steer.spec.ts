@@ -833,6 +833,20 @@ test('test_opencode_steer_and_stop_running_turn', async ({ playhouse }) => {
   expect(steerRequests.map(request => request.body?.delivery), "The steer goes to the running execution's inbox once.").toEqual(['steer'])
   await attachScreenshot(page, CASE, 'opencode-7-steered')
 
+  // A steer sent before OpenCode delivers the turn's prompt joins that turn, never the queue.
+  rmSync(ready, { force: true })
+  await sendFromComposer(page, '[[hold]] [[late-delivery]] Work again.')
+  await waitForFile(`${executable}.delivery-held`, 20_000, 'OpenCode holds the accepted prompt.')
+  await steerFromComposer(page, 'Early steer.')
+  await expect(transcriptMessage(page, 'OpenCode fixture took the steer: Early steer.'), 'OpenCode answers the early steer in the same turn.')
+    .toBeAttached({ timeout: 20_000 })
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000 }).toBe(true)
+  expect(playhouse.diagnostics().filter(event => event.event === 'opencode.turn.steer_waiting').length, 'The steer was sent before the delivery.').toBe(1)
+  expect(jsonLines(`${executable}.history`).filter(entry => entry && typeof entry === 'object').length,
+    'The early steer never waits in the queue for an execution of its own.').toBe(2)
+  expect(playhouse.cli<any[]>('conversation', 'queue-list', taskID), 'Nothing is queued.').toEqual([])
+  await attachScreenshot(page, CASE, 'opencode-7-early-steer')
+
   rmSync(ready, { force: true })
   await sendFromComposer(page, '[[hold]] Keep going.')
   await waitForFile(ready, 20_000, 'The second OpenCode turn holds.')

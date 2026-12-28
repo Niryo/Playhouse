@@ -267,8 +267,38 @@ Playhouse.service.on("agent.finished", async function (e) {
         self.assertLess(texts.index("Holding the OpenCode turn."), texts.index("Also check the tests."),
                         f"What OpenCode wrote before the steer is recorded above it: {texts}")
 
-        # Stop interrupts the running execution; the task waits for the user without a failure.
+        # A steer sent before OpenCode delivers the turn's prompt still joins that turn.
+        waiting = lambda: sum(event.get("event") == "opencode.turn.steer_waiting" for event in self.diagnostic_events())
         ready.unlink()
+        sender = self.start_cli("conversation", "send", task["id"], "--message", "[[hold]] [[late-delivery]] Work again.", extra_environment=environment)
+        self.wait_for(Path(f"{executable}.delivery-held").is_file, "OpenCode holds the accepted prompt.")
+        early = self.assert_success(self.call_cli("conversation", "steer", task["id"], "--message", "Early steer.", extra_environment=environment)[0])
+        self.assertEqual(waiting(), 1, "The steer waited for the prompt's delivery.")
+        self.assertEqual(early, {"accepted": True, "queued": False}, "A steer into the launching turn is never queued.")
+        self.assert_success(self.finish_cli(sender, "conversation send", timeout=60)[0])
+        executions = self.opencode_records(executable, "history")
+        self.assertEqual(len(executions), 2, "The early steer never starts an execution of its own.")
+        self.assertEqual(executions[-1]["steer"], "Early steer.")
+
+        # Stopping the turn while the steer still waits for that delivery stops the steer with it.
+        ready.unlink(missing_ok=True)
+        Path(f"{executable}.delivery-held").unlink()
+        waited = waiting()
+        sender = self.start_cli("conversation", "send", task["id"], "--message", "[[hold]] [[late-delivery]] Stop this.", extra_environment=environment)
+        self.wait_for(Path(f"{executable}.delivery-held").is_file, "OpenCode holds the accepted prompt.")
+        steer = self.start_background_cli("conversation", "steer", task["id"], "--message", "Stopped steer.",
+                                          expected_status=1, environment=environment)
+        self.wait_for(lambda: waiting() > waited, "The steer waits for the prompt's delivery.")
+        self.assert_success(self.call_cli("conversation", "stop", task["id"], extra_environment=environment)[0])
+        self.assertEqual(self.finish_background_cli(steer)["error"]["code"], "turn_stopped", "The steer is stopped with its turn.")
+        sender.communicate(timeout=60)
+        self.assertEqual(self.assert_success(self.call_cli("conversation", "queue-list", task["id"], extra_environment=environment)[0]), [],
+                         "The stopped steer isn't queued.")
+        executions = self.opencode_records(executable, "history")
+        self.assertEqual((len(executions), executions[-1]["result"]), (3, "interrupted"), "The stopped steer never starts an execution of its own.")
+
+        # Stop interrupts the running execution; the task waits for the user without a failure.
+        ready.unlink(missing_ok=True)
         sender = self.start_cli("conversation", "send", task["id"], "--message", "[[hold]] Keep going.", extra_environment=environment)
         self.wait_for(ready.is_file, "The second OpenCode turn holds.")
         self.assert_success(self.call_cli("conversation", "stop", task["id"], extra_environment=environment)[0])

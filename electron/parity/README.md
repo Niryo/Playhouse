@@ -57,11 +57,22 @@ shared contract. `--summary FILE` writes the outstanding ports by owner as Markd
   the suite's real runner, and records the run in `suite-runs.json`. Each record holds the commands,
   the revision and whether the tree had local changes, start and finish times, the expected,
   executed, passed, failed, skipped and unavailable counts, per-case results, and log and artifact
-  paths. `--case` and `--batch K/N` runs merge into the suite's record per case. The remote Linux
+  paths. `--case` and `--batch K/N` runs merge into the suite's record per case; `--step TEXT` reruns
+  some steps of a suite without cases and keeps the others' records. The live UI cases need a Mac
+  signed in to the providers: `PLAYHOUSE_LIVE_UI_ON_HOST=1`, only on the user's request, runs them on
+  the host and records that command. The remote Linux
   runner stops each run after 45 minutes, so the GTK suite runs in batches. `--ledger` fails unless
   every suite has passed on each required platform, with every case it defines, and with nothing
   failed, skipped or unavailable. Linux suites record `unavailable` unless
   `PLAYHOUSE_ALLOW_LINUX_TESTS=1`.
+  The Electron window's own live cases (`electron/tests/live-providers.spec.ts`, `live_*`) run through
+  `scripts/test-electron-live.sh --provider claude|codex` under the same opt-in; other Playwright runs leave them out.
+  A suite with a `notRequired` reason in the matrix (the original app's own UI suites, and the Linux, packaging, screenshot and performance runs) runs only when named with
+  `--suite`, and `--ledger` doesn't ask for it.
+- Every result also stores a fingerprint of the files it tests (`scripts/suite_inputs.py`): the product and
+  shared test files of its suite, and the file its case is written in. `--ledger --fresh` lists the results
+  recorded before those files last changed; rerun them before finishing a change. CI leaves `--fresh` out,
+  since it would make every product change rerun every suite.
 - CI runs `--require-complete --ledger`. A new shared case therefore needs a passing run of its
   Playwright, CLI and native UI cases (and its Linux registrations) merged into the ledger, for
   example `scripts/run-every-suite.py --suite playwright --case test_x`.
@@ -74,6 +85,7 @@ suite at the base revision and fails when, since then:
 - a shared case was removed, or a suite (macOS CLI, macOS UI, Linux CLI registration, GTK UI,
   installed package or Playwright) stopped running a case;
 - a case has fewer assertions in any suite;
+- a suite is newly marked `notRequired`, or requires a recorded run on fewer platforms (kind `suite`);
 - a port status went back (`ported` → `partial` → `pending`);
 - an Electron or native pixel gate loosened (a weaker mode or a larger tolerance) or a
   fixture was removed.

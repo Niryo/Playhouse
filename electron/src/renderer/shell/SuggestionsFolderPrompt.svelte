@@ -2,8 +2,8 @@
   The Suggestions from modal (SuggestionsFolderPromptModifier), built from the same atoms: the
   undismissable sheet asking where the repositories live, its message, an error when the chosen
   folder can't be used, and Choose Folder…, which opens the folder panel and saves the folder as
-  the default parent through the settings command the CLI runs. It opens when a send needs the
-  folder (suggestionsFolder.svelte.ts) and stays until a folder is set; a cancelled panel brings it
+  the default parent through the settings command the CLI runs. It opens at launch, and when
+  a send or a schedule needs the folder (suggestionsFolder.svelte.ts) and stays until a folder is set; a cancelled panel brings it
   back. A folder saved elsewhere (Settings, the CLI) closes it too.
 -->
 <script lang="ts">
