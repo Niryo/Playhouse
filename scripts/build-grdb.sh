@@ -10,6 +10,9 @@ repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 architecture="${1:-$(uname -m)}"
 deployment_target="${2:-14.0}"
 sdk="${3:-$(xcrun --sdk macosx --show-sdk-path)}"
+# Swift 6.4 can abort in swift_task_dealloc in optimized SerializedDatabase.execute
+# when the Debug daemon awaits a GRDB read or write.
+optimization_flag="${SWIFT_OPTIMIZATION_LEVEL:--Onone}"
 package_root="${repository_root}/Vendor/GRDB.swift"
 sqlite_module="${package_root}/Sources/GRDBSQLite"
 
@@ -20,7 +23,7 @@ done < <(find "${package_root}/GRDB" -name '*.swift' -print0 | LC_ALL=C sort -z)
 
 fingerprint="$(
   {
-    printf '%s\n' "${architecture}" "${deployment_target}" "${sdk}" "$(xcrun --sdk macosx swiftc -version 2>&1)"
+    printf '%s\n' "${architecture}" "${deployment_target}" "${sdk}" "${optimization_flag}" "$(xcrun --sdk macosx swiftc -version 2>&1)"
     shasum -a 256 "${BASH_SOURCE[0]}" "${sqlite_module}"/* "${sources[@]}"
   } | shasum -a 256 | awk '{print $1}'
 )"
@@ -43,7 +46,7 @@ xcrun --sdk macosx swiftc \
   -D SQLITE_ENABLE_SNAPSHOT \
   -target "${architecture}-apple-macosx${deployment_target}" \
   -sdk "${sdk}" \
-  -O \
+  "${optimization_flag}" \
   -whole-module-optimization \
   -I "${sqlite_module}" \
   -emit-module \

@@ -109,7 +109,7 @@ cli_sources=(
 # The daemon compiles the app's sources as one Swift 5 module, so GRDB (a Swift 6
 # package) is linked as its own prebuilt static module. Its output path embeds
 # the GRDB source fingerprint.
-grdb_module="$("${repository_root}/scripts/build-grdb.sh" "${architecture}" "${deployment_target}" "${sdk}")"
+grdb_module="$(SWIFT_OPTIMIZATION_LEVEL="${optimization_flag}" "${repository_root}/scripts/build-grdb.sh" "${architecture}" "${deployment_target}" "${sdk}")"
 
 bridge_stamp="${TARGET_BUILD_DIR}/.playhouse-bridge-build-stamp-${PRODUCT_BUNDLE_IDENTIFIER//./_}"
 bridge_inputs=(
