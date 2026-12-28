@@ -58,15 +58,12 @@ export async function box(locator: Locator): Promise<Box> {
 /**
  * test_whole_screen_appearance's Settings surfaces in one theme, as the native case shows them
  * after saving the theme: Settings with its Theme row labelled from the row's leading edge and
- * the on Sounds switch in the accent color, its Theme menu open, and its folder chooser.
- * `capture` saves a window capture under the fixture's name on a reference display; the folder
- * sheet, which the system draws over the window, is captured from the screen by `captureSheet`.
+ * the on Sounds switch in the accent color, and its Theme menu open.
+ * `capture` saves a window capture under the fixture's name on a reference display.
  */
 export async function showSettingsSurfaces(app: ElectronApplication, page: Page, playhouse: Playhouse, theme: 'dark' | 'light',
-  capture: (surface: string) => Promise<unknown>, captureSheet: (surface: string) => Promise<unknown>) {
-  // The native case launches with the fixture's suggestions folder, which Settings shows.
-  const parent = repositoryFixture(playhouse).parent
-  if (settingsValue(playhouse, 'defaultParentFolder') !== parent) playhouse.cli('settings', 'set-parent', parent)
+  capture: (surface: string) => Promise<unknown>) {
+  useFixtureParent(playhouse)
   await openSettings(app, page)
   const picker = page.getByTestId('appearance-picker')
   await expect.poll(() => picker.getAttribute('data-accessibility-value'), { timeout: 10_000 }).toBe(theme === 'dark' ? 'Dark' : 'Light')
@@ -87,8 +84,25 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   await page.keyboard.press('Escape')
   await expect(page.getByRole('menuitemcheckbox', { name: other, exact: true })).toHaveCount(0)
   await expect(settingsPage(page), 'Escape closes the menu, not Settings.').toBeVisible()
-  // The folder chooser is the system's open panel, a sheet over the window, which a page capture
-  // doesn't show: it is read and dismissed through the Accessibility API and captured from the screen.
+  await closeSettings(page)
+}
+
+/** The native case launches with the fixture's suggestions folder, which Settings shows. */
+function useFixtureParent(playhouse: Playhouse) {
+  const parent = repositoryFixture(playhouse).parent
+  if (settingsValue(playhouse, 'defaultParentFolder') !== parent) playhouse.cli('settings', 'set-parent', parent)
+}
+
+/**
+ * Settings' folder chooser in the current theme: the system's open panel, a sheet over the window,
+ * which a page capture doesn't show. It is read and dismissed through the Accessibility API, and
+ * `captureSheet` captures it from the screen. While it is open it blocks the whole window, so the
+ * case shows it after everything else: a panel that stays open costs only the other theme's.
+ */
+export async function showFolderChooser(app: ElectronApplication, page: Page, playhouse: Playhouse,
+  captureSheet: (surface: string) => Promise<unknown>) {
+  useFixtureParent(playhouse)
+  await openSettings(app, page)
   const choose = page.getByTestId('choose-default-parent-folder-button')
   await expect(choose).toHaveText('Change…')
   const pid = await appPID(app)

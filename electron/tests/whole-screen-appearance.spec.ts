@@ -7,7 +7,7 @@ import {
 } from './support/playhouse'
 import { accentMean, accentShare, decodePNG, pixelAt } from './support/pixels'
 import { clickStop, openTask, returnToBoard, revealWholeTranscript, wheel } from './support/transcript'
-import { closeSettings, openSettings, showSettingsSurfaces } from './support/settings'
+import { closeSettings, openSettings, showFolderChooser, showSettingsSurfaces } from './support/settings'
 import { openCatalog } from './support/catalog'
 import { openNewTaskConversation } from './support/repositories'
 import { openSkillsPage, selectKind } from './support/skills'
@@ -112,8 +112,8 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
 
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(app, playhouse, page, theme)
-    // Settings, its Theme menu and its folder chooser (support/settings.ts).
-    await showSettingsSurfaces(app, page, playhouse, theme, surface => capture(surface, theme), surface => captureScreenWindow(surface, theme))
+    // Settings and its Theme menu (support/settings.ts); its folder chooser comes last, below.
+    await showSettingsSurfaces(app, page, playhouse, theme, surface => capture(surface, theme))
     const card = page.getByTestId(`task-card-${initial.review}`)
     await expect(card).toBeVisible()
     const cardTitle = page.getByTestId(`task-title-${initial.review}`)
@@ -163,7 +163,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
   }
 
-  // The standalone chat in each theme, after both have shown every other surface, as the native case.
+  // The standalone chat in each theme, after both have shown every surface above.
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(app, playhouse, page, theme)
     await page.getByTestId('chat-sidebar-button').click()
@@ -542,4 +542,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await page.getByTestId('skills-back-button').click()
   await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   await returnToBoard(page)
+
+  // Settings' folder chooser in both themes, last: an open system panel blocks the window, so one
+  // that fails to close costs no other surface's capture.
+  for (const theme of ['dark', 'light'] as const) {
+    await applyTheme(app, playhouse, page, theme)
+    await showFolderChooser(app, page, playhouse, surface => captureScreenWindow(surface, theme))
+    expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
+  }
 })
