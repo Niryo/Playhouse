@@ -400,7 +400,7 @@ test('test_plugin_renderer_commits_minimal_ops_and_runs_handlers', async ({ play
   await expect.poll(() => pluginText(catalog.getByTestId('editor-text')), { timeout: 5_000, message: 'Typing ran onChange.' }).toBe('Text: hi')
   await catalog.keyboard.press('Enter')
   await expect.poll(() => pluginText(catalog.getByTestId('editor-last')), { timeout: 5_000, message: 'Return ran onSubmit with the typed text.' }).toBe('Last: submit hi')
-  await catalog.keyboard.press('Meta+Enter')
+  await catalog.keyboard.press('ControlOrMeta+Enter')
   await expect.poll(() => pluginText(catalog.getByTestId('editor-last')), { timeout: 5_000, message: 'Command-Return ran onSteerSubmit.' }).toBe('Last: steer')
   await attachScreenshot(catalog, CASE, 'Editor atom after Return and Command-Return')
 

@@ -253,7 +253,7 @@ final class SerializedDatabase {
         _ block: @Sendable (Database) throws -> T
     ) async throws -> T {
         let cancelMutex = Mutex<(@Sendable () -> Void)?>(nil)
-        return try await withTaskCancellationHandler {
+        return try await withTaskCancellationHandler(operation: {
             try await actor.execute {
                 defer {
                     cancelMutex.store(nil)
@@ -264,9 +264,9 @@ final class SerializedDatabase {
                 try Task.checkCancellation()
                 return try block(db)
             }
-        } onCancel: {
+        }, onCancel: {
             cancelMutex.withLock { $0?() }
-        }
+        }, isolation: #isolation)
     }
     
     func interrupt() {

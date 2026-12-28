@@ -137,7 +137,11 @@ extension TaskConversationView {
                     AtomButton(
                         props: ButtonProps(emphasis: 3, overhang: true),
                         common: AtomCommon(testID: "show-artifacts", label: "Show artifacts sidebar", help: "Show artifacts sidebar"),
-                        action: { artifactsPresented = true }
+                        action: {
+                            // Showing the sidebar again brings back the tabs closed in it.
+                            closedArtifactIDs = []
+                            artifactsPresented = true
+                        }
                     ) {
                         AtomStack(
                             props: StackProps(axis: "h", spacing: 6, fill: "primary", fillOpacity: 0.06, cornerRadius: 6, stroke: "primary", strokeOpacity: 0.13),

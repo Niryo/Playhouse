@@ -353,7 +353,7 @@ export type ArtifactFormat = 'pdf' | 'html' | 'mp4'
  * A deliverable the conversation's agent declared (ConversationArtifact): its tab's title and
  * format, the turn that declared it, and the revision of its published preview, if any.
  */
-export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string }
+export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string; sourceURL?: string; previewPath?: string }
 /**
  * A comment on selected conversation text (ConversationAnnotation): its message, the blocks and
  * UTF-16 offsets of the selection in their shown text, the text, the comment, and whether it is
@@ -443,6 +443,11 @@ export type PluginEditorSession = PluginAuthoringSession & { task: Task; authori
 /** What the plugin editor's preview shows (`plugin versions`): the history, the draft and whether it differs. */
 export type PluginDraftState = { versions: number[]; hasChanges: boolean; installed: boolean; draft?: PluginRecord; draftSignature?: string }
 export type PluginList = { revision: number; directory: string; plugins: PluginRecord[]; sessions: PluginAuthoringSession[] }
+/** A row of the Plugins menu as the Linux title bar draws it; `icon` is an SF Symbol name. */
+export type PluginMenuRow = {
+  id?: string; label: string; help?: string; testID?: string; icon?: string
+  separator: boolean; enabled: boolean; checked?: boolean; submenu?: PluginMenuRow[]
+}
 /** A Plugins menu or editor action: the CLI's `plugin` commands. */
 export type PluginAction =
   | { op: 'enable' | 'disable' | 'delete' | 'edit' | 'save' | 'discard' | 'versions'; pluginID: string }
@@ -584,8 +589,10 @@ export interface Bridge {
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */
   setMinimumWidth(width: number): Promise<void>
-  /** Plugins ▸ Plugin Catalog from the Linux title bar. */
-  openPluginsMenu(): Promise<void>
+  /** The Plugins menu's rows, for the Linux title bar, and choosing one by its ID. */
+  pluginsMenu(): Promise<PluginMenuRow[]>
+  choosePluginsMenuItem(id: string): Promise<void>
+  /** Plugins ▸ Plugin Catalog. */
   openCatalog(): Promise<void>
   /** Debug ▸ Highlight Native Atoms from the Linux title bar. */
   setHighlight(enabled: boolean): Promise<void>

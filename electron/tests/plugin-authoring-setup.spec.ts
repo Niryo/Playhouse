@@ -212,7 +212,7 @@ test('test_plugin_authoring_task_starts_with_placement_and_skill', async ({ play
   await preview.getByTestId('plugin-upper').click()
   await expect.poll(previewValue, { timeout: 10_000 }).toBe('FRESH DRAFT')
   await previewComposer.click()
-  await page.keyboard.press('Meta+ArrowLeft')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home')
   for (let index = 0; index < 5; index++) await page.keyboard.press('Shift+ArrowRight')
   await expect.poll(() => previewText('plugin-selection'), { timeout: 10_000 }).toBe('FRESH')
   await preview.getByTestId('plugin-insert').click()
@@ -221,6 +221,7 @@ test('test_plugin_authoring_task_starts_with_placement_and_skill', async ({ play
   await page.keyboard.type('other')
   expect(await composerText(page)).toContain('other')
   await preview.getByTestId('plugin-focus').click()
+  await expect(preview.getByRole('textbox', { name: 'Preview message' }), 'The plugin focuses its composer.').toBeFocused({ timeout: 10_000 })
   await page.keyboard.type('?')
   await expect.poll(async () => (await previewValue()).includes('?'), { timeout: 10_000 }).toBe(true)
 

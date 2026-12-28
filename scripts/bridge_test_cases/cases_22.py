@@ -643,6 +643,24 @@ Playhouse.render(h(Items));
         self.assertEqual(unchanged["revision"], before["revision"] + 1)
         self.assertEqual(unchanged["plugins"], before["plugins"], "An unchanged refresh lists identical plugins.")
 
+        # A change made while the plugins folder is read has a newer revision than the list that missed it,
+        # so a window that compares them reads again. The slow plugin holds each read long enough to overlap.
+        self.write_installed_plugin("slow-to-read", "var until = Date.now() + 1000; while (Date.now() < until) {} " + hello, placement="mainSidebar", presentation="page")
+        for command in ("list", "refresh"):
+            for _ in range(5):
+                read = self.start_cli("plugin", command)
+                time.sleep(0.5)
+                disabled = self.assert_success(self.call_cli("plugin", "disable", "--id", "changes")[0])
+                reading = read.poll() is None
+                overlapped = self.assert_success(self.finish_cli(read, f"plugin {command}")[0])
+                self.assert_success(self.call_cli("plugin", "enable", "--id", "changes")[0])
+                if reading and by_id({"plugins": overlapped["plugins"][:6]})["changes"]["enabled"]:
+                    break
+            else:
+                self.fail(f"plugin {command} never overlapped the change.")
+            self.assertLess(overlapped["revision"], disabled["revision"], f"plugin {command} reports the revision of the state it lists.")
+        self.assert_success(self.call_cli("plugin", "delete", "--id", "slow-to-read")[0])
+
         # A built-in is compiled in: it can only be disabled.
         for command in (("delete",), ("edit",)):
             refused = self.call_cli("plugin", *command, "--id", "changes", expected_status=2)[0]
@@ -742,7 +760,13 @@ Playhouse.render(h(Items));
         # A fresh daemon (as after a relaunch) reads the disabled ids and states back from settings.
         environment = self.restart_service_environment("claude", "/usr/bin/false")
         try:
-            fresh = by_id(self.assert_success(self.call_cli("plugin", "list", extra_environment=environment)[0]))
+            # The suite's daemon is still running, and macOS hands its settings to another process a moment later.
+            deadline = time.monotonic() + 5
+            while True:
+                fresh = by_id(self.assert_success(self.call_cli("plugin", "list", extra_environment=environment)[0]))
+                if not fresh["changes"]["enabled"] or time.monotonic() > deadline:
+                    break
+                time.sleep(0.1)
             self.assertFalse(fresh["changes"]["enabled"])
             self.assertEqual(fresh["workspace-probe"]["state"], {"clicks": 1})
             self.assertTrue(fresh["hello-board"]["enabled"])

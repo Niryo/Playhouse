@@ -3,6 +3,7 @@ import { mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { CPUUsage } from '../usage-types'
+import { openOnDesktop } from './gtk-theme'
 import type { usageOperations } from './usage'
 
 /**
@@ -30,7 +31,7 @@ export function registerUsageHandlers(operations: ReturnType<typeof usageOperati
     // written asynchronously because the text can be a long transcript.
     const file = join(await mkdtemp(join(tmpdir(), 'playhouse-raw-input-')), name)
     await writeFile(file, text, { mode: 0o600 })
-    await shell.openPath(file)
+    await openOnDesktop(() => shell.openPath(file))
   })
   void operations.watchCPUUsage(usage => {
     latest = usage

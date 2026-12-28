@@ -4,7 +4,9 @@
  * Chat row's hover hint (AppKit's help tag for the element's title) and the system folder chooser
  * (an NSOpenPanel sheet). A page capture shows none of these, so they are taken with screencapture
  * and driven through the Accessibility API (systemUI.swift), which the Tart guest's agent is allowed
- * to use (macOS only).
+ * to use. On Linux the same steps go through the X server and its window manager (x11.ts), and the
+ * Plugins and Debug menus open from the window's own title bar. What only macOS has (`automation`,
+ * `systemUI` and the menu bar) stays macOS only.
  * Rectangles are in screen points with a top-left origin, as Electron's window bounds are.
  */
 import { test, type ElectronApplication, type Locator, type Page } from '@playwright/test'
@@ -15,6 +17,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { decodePNG, pixel, type Bitmap } from './pixels'
 import { refocusApp } from './pluginServices'
+import * as x11 from './x11'
+
+const linux = process.platform === 'linux'
 
 export type Rect = { x: number; y: number; width: number; height: number }
 
@@ -57,10 +62,14 @@ export function captureScreen(rect: Rect, save?: string, pixels: 'points' | 'dis
   const [x, y, width, height] = [rect.x, rect.y, rect.width, rect.height].map(Math.round)
   const raw = join(directory, 'raw.png'), scaled = join(directory, 'scaled.png')
   try {
-    run('screencapture', ['-x', '-t', 'png', '-R', `${x},${y},${width},${height}`, raw])
-    // screencapture takes the display's pixels (two per point on Tart); the fixtures are one per point.
-    // Scaling averages thin text with what is behind it; its real brightness is in the display's pixels.
-    run('sips', ['-s', 'format', 'png', ...(pixels === 'points' ? ['-z', String(height), String(width)] : []), raw, '--out', scaled])
+    // The runner's X screen has one pixel per point, so its pixels need no scaling.
+    if (linux) x11.captureX11(rect, scaled)
+    else {
+      run('screencapture', ['-x', '-t', 'png', '-R', `${x},${y},${width},${height}`, raw])
+      // screencapture takes the display's pixels (two per point on Tart); the fixtures are one per point.
+      // Scaling averages thin text with what is behind it; its real brightness is in the display's pixels.
+      run('sips', ['-s', 'format', 'png', ...(pixels === 'points' ? ['-z', String(height), String(width)] : []), raw, '--out', scaled])
+    }
     if (save) copyFileSync(scaled, save)
     return decodePNG(readFileSync(scaled))
   } finally {
@@ -85,6 +94,7 @@ export const appPID = (app: ElectronApplication) => app.evaluate(() => process.p
 
 /** Brings the app to the front, so its menus are the menu bar's and its window is key. */
 export async function bringToFront(app: ElectronApplication) {
+  if (linux) return x11.activateWindow(await x11.appWindow(app))
   await app.evaluate(({ app: electron, BrowserWindow }) => {
     electron.focus({ steal: true })
     BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().endsWith('#catalog'))?.focus()
@@ -124,6 +134,14 @@ export async function activateOtherAppThenReturn(app: ElectronApplication): Prom
 
 /** Brings the app to the front with the window it last had in front, which its menus then act on. */
 async function bringForward(app: ElectronApplication) {
+  if (linux) {
+    // A window just focused gets the focus from the window manager a moment later.
+    const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL())
+    let url = await focused()
+    for (const deadline = Date.now() + 2_000; url === undefined && Date.now() < deadline; url = await focused()) await new Promise(resolve => setTimeout(resolve, 30))
+    const catalog = url?.endsWith('#catalog') === true
+    return x11.activateWindow(await x11.appWindow(app, catalog))
+  }
   await app.evaluate(({ app: electron }) => electron.focus({ steal: true }))
   systemUI('front', await appPID(app))
 }
@@ -140,6 +158,47 @@ export function openMenuBarMenu(pid: number, title: string): MenuFrames {
   return systemUI('open-menu', pid, title)
 }
 
+/** The Linux title bar's menus by title, whose items are the menu bar's. */
+const titleBarMenus: Record<string, string> = { Plugins: 'plugins-menu', Debug: 'debug-menu' }
+
+/**
+ * The app's Plugins and Debug menus as a person opens them: in the macOS menu bar, or on Linux,
+ * which has none, with the pointer in the window's title bar. Their frames are on the screen, and
+ * `within` is what each opens inside: the display, or the window on Linux.
+ */
+export async function appMenus(app: ElectronApplication, page: Page) {
+  const pid = await appPID(app)
+  if (!linux) {
+    const display = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().size)
+    return {
+      within: { x: 0, y: 0, ...display } as Rect,
+      titles: async (titles: string[]) => menuBarTitles(pid, titles),
+      open: async (title: string) => openMenuBarMenu(pid, title),
+      isOpen: async () => menuBarMenuOpen(pid)
+    }
+  }
+  const button = (title: string) => page.getByTestId(titleBarMenus[title])
+  const menu = page.getByRole('menu')
+  return {
+    within: await contentBounds(app),
+    titles: (titles: string[]) => Promise.all(titles.map(title => screenFrame(app, button(title)))),
+    async open(title: string): Promise<MenuFrames> {
+      const frame = await screenFrame(app, button(title))
+      x11.clickPointer(frame.x + frame.width / 2, frame.y + frame.height / 2)
+      await menu.waitFor({ timeout: 5_000 })
+      // The pointer leaves, so no row's hover hint or highlight is over what is read.
+      movePointer(4, 4)
+      await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
+      const rows = await menu.locator('[role^="menuitem"]').all()
+      return {
+        title: frame, menu: await screenFrame(app, menu),
+        rows: await Promise.all(rows.map(async row => ({ ...await screenFrame(app, row), name: (await row.innerText()).trim() })))
+      }
+    },
+    isOpen: async () => await menu.count() > 0
+  }
+}
+
 /** Whether a menu of the app is on the screen. */
 export function menuBarMenuOpen(pid: number): boolean {
   return systemUI('menu-open', pid)
@@ -147,16 +206,18 @@ export function menuBarMenuOpen(pid: number): boolean {
 
 /** Presses Escape as the keyboard does, for whatever has the system's key focus (a menu, a sheet). */
 export function pressEscape() {
-  systemUI('escape', process.pid)
+  if (linux) x11.pressKey('Escape')
+  else systemUI('escape', process.pid)
 }
 
-/** The key codes of the shortcuts the cases press. */
-const commandKeys = { ',': '43', w: '13', v: '9' } as const
+/** The shortcuts the cases press: their macOS key codes and X key names. */
+const commandKeys = { ',': ['43', 'comma'], w: ['13', 'w'], v: ['9', 'v'] } as const
 
-/** Presses Command and `key` as the keyboard does, for the app in front: its menu bar takes the shortcut. */
+/** Presses Command (Control on Linux) and `key` as the keyboard does, for the app's window in front. */
 export async function pressCommandKey(app: ElectronApplication, key: keyof typeof commandKeys) {
   await bringForward(app)
-  systemUI('command-key', process.pid, commandKeys[key])
+  if (linux) x11.pressKey(`ctrl+${commandKeys[key][1]}`)
+  else systemUI('command-key', process.pid, commandKeys[key][0])
 }
 
 /**
@@ -187,6 +248,7 @@ export function sheetCount(pid: number): number {
 
 /** Moves the system pointer to a screen point with a real mouse-moved event, as a person's mouse does. */
 export function movePointer(x: number, y: number) {
+  if (linux) return x11.movePointer(x, y)
   automation(`ObjC.import('CoreGraphics')
     const event = $.CGEventCreateMouseEvent(null, $.kCGEventMouseMoved, $.CGPointMake(${x}, ${y}), $.kCGMouseButtonLeft)
     $.CGEventPost($.kCGHIDEventTap, event)
@@ -207,14 +269,15 @@ export function changedBox(before: Bitmap, after: Bitmap, threshold = 48): Rect 
 
 /**
  * A menu's, popover's or help tag's pixels, as the native case's popupPixels: the brightest
- * channel at its corners (a point in, outside its rounded corners), for each band (a row range in
+ * channel at its corners (`inset` points in, outside its rounded corners; 0 for a square popup, whose
+ * outermost pixels are where a black surround would show), for each band (a row range in
  * the bitmap's points) where its runs of ink start, in points from its leading edge, and its
  * brightest channel anywhere. Ink is what differs from the popup's background 4 points in.
  */
-export function popupPixels(bitmap: Bitmap, bands: [number, number][] = []): { corners: number[]; runs: number[][]; peak: number } {
+export function popupPixels(bitmap: Bitmap, bands: [number, number][] = [], inset = 1): { corners: number[]; runs: number[][]; peak: number } {
   const { width, height } = bitmap
   if (width < 4 || height < 4) return { corners: [], runs: [], peak: 0 }
-  const corners = [[1, 1], [width - 2, 1], [1, height - 2], [width - 2, height - 2]].map(([x, y]) => Math.max(...pixel(bitmap, x, y)))
+  const corners = [[inset, inset], [width - 1 - inset, inset], [inset, height - 1 - inset], [width - 1 - inset, height - 1 - inset]].map(([x, y]) => Math.max(...pixel(bitmap, x, y)))
   const runs = bands.map(([from, to]) => {
     const top = Math.max(0, Math.floor(from)), bottom = Math.min(height, Math.floor(to))
     if (top >= bottom) return []

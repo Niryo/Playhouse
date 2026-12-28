@@ -6,7 +6,7 @@ import { expect, test } from './support/playhouse'
 import { transcriptMessage, until } from './support/transcript-live'
 import { disclosure, expandActivityDetails } from './support/transcript-tools'
 import {
-  conversationTurnLockWaiter, createOpenCodeTask, historyTexts, killDaemon, openCodeAgentManifest, openCodeLaunches, openCodeServerTurns,
+  conversationTurnLockWaiter, createOpenCodeTask, historyTexts, killDaemon, openCodeAgentManifest, openCodeLaunches, openCodeServerTurns, openCodeSessions,
   openTaskFromAnywhere, processIsAlive, transcriptMessages, useOpenCodeFixture, waitForStatus
 } from './support/transcript-opencode'
 
@@ -33,6 +33,77 @@ async function sendFromComposer(page: Page, text: string) {
   await expect(send, 'Send starts a new turn once no turn is active.').toHaveAttribute('title', 'Send message', { timeout: 10_000 })
   await send.click()
 }
+
+const RETRY = 'test_opencode_retried_request_decides_the_turn'
+
+// case-contract: test_opencode_retried_request_decides_the_turn | An OpenCode turn whose model request fails on a rate limit, is retried by OpenCode, fails again on a lost connection and is retried once more ends as its last request did. When that request answers, the send succeeds, the answer is recorded once with no error, and the task waits for the user with no usage limit or automatic continue. The same holds when the daemon is killed after those failures: the next daemon rebuilds the turn from the session's messages, follows it, and records its answer. When the last request loses its connection too, the turn fails with that connection error and the task is Blocked on it, not on the earlier request's usage limit. A last request that hits the usage limit while no daemon follows the turn is read back by the next daemon, which leaves the task Blocked with an automatic continue a minute after the reset, counted from when the request failed. In the window each recovered answer shows with no error, and the failed turns show the connection error and when the task continues.
+test('test_opencode_retried_request_decides_the_turn', async ({ playhouse }) => {
+  test.setTimeout(240_000)
+  const executable = useOpenCodeFixture(playhouse, 'opencode-fixture-ui-retry')
+  let app = await playhouse.launch()
+  let page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  const taskID = createOpenCodeTask(playhouse, 'OpenCode retry', [playhouse.repository('primary')])
+  await expect(card(page, 'OpenCode retry')).toBeVisible({ timeout: 10_000 })
+  await openTaskFromAnywhere(page, 'OpenCode retry')
+  const error = page.getByTestId('codex-chat-error')
+  const continueAt = () => playhouse.cli('task', 'get', taskID).limitContinueAt ?? null
+  const answered = 'OpenCode fixture answered in build mode with fixture/fast.'
+  try {
+    await sendFromComposer(page, '[[retry]] Answer me.')
+    await expect(transcriptMessage(page, answered), "The window shows the answer OpenCode's retry gave.").toBeAttached({ timeout: 30_000 })
+    expect(await waitForStatus(playhouse, taskID, 'Waiting Response'), 'The recovered turn waits for the user.').toBe(true)
+    await expect(error, 'A request OpenCode retried shows no error.').toHaveCount(0)
+    expect(continueAt(), 'A rate limit OpenCode got past sets no automatic continue.').toBeNull()
+    expect(historyTexts(playhouse, taskID).filter(text => text === answered)).toHaveLength(1)
+    await attachScreenshot(page, RETRY, 'opencode-retry-1-recovered')
+
+    await sendFromComposer(page, '[[retry]] [[hold]] [[step]] Survive a restart.')
+    await expect.poll(() => existsSync(executable + '.hold-ready'), { timeout: 20_000, message: 'The fixture holds the turn.' }).toBe(true)
+    await expect(transcriptMessage(page, 'Holding the OpenCode turn.')).toBeAttached({ timeout: 10_000 })
+    await killDaemon(playhouse)
+    expect(await waitForStatus(playhouse, taskID, 'In Progress'), 'The next daemon carries the turn on.').toBe(true)
+    writeFileSync(executable + '.hold-release', '')
+    await expect(transcriptMessage(page, 'Released the OpenCode turn.'), 'The window shows the answer given after the restart.').toBeAttached({ timeout: 30_000 })
+    expect(await waitForStatus(playhouse, taskID, 'Waiting Response'), 'The reattached turn ends as its last request did.').toBe(true)
+    await expect(error, 'The requests that failed before the restart show no error.').toHaveCount(0)
+
+    await sendFromComposer(page, '[[retry]] [[retry-fails]] Try again.')
+    await expect(error, "The failed turn shows its last request's error.").toContainText('Connection lost while reading the response', { timeout: 30_000 })
+    expect(await waitForStatus(playhouse, taskID, 'Blocked')).toBe(true)
+    expect(continueAt(), "The last failure isn't the earlier request's rate limit.").toBeNull()
+    await attachScreenshot(page, RETRY, 'opencode-retry-2-connection-error')
+
+    // The last request fails with no window or daemon following the turn.
+    rmSync(executable + '.hold-ready')
+    // The failed turn may have returned its prompt to the composer; start from an empty one.
+    await page.getByTestId('message-composer').click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.press('Backspace')
+    await sendFromComposer(page, '[[hold]] [[step]] [[limit-fails]] Hit the limit.')
+    await expect.poll(() => existsSync(executable + '.hold-ready'), { timeout: 20_000, message: 'The fixture holds the turn.' }).toBe(true)
+    const session: string = playhouse.cli('task', 'get', taskID).openCodeSessionID
+    await app.close()
+    await killDaemon(playhouse)
+    writeFileSync(executable + '.hold-release', '')
+    const messages = (): any[] => openCodeSessions(executable)[session]?.messages ?? []
+    await expect.poll(() => messages().at(-1)?.outcome, { timeout: 20_000, message: 'The turn fails with no daemon running.' }).toBe('failed')
+    const failedAt = messages().at(-2).time.completed
+    app = await playhouse.launch()
+    page = await app.firstWindow()
+    page.on('pageerror', error => console.error(error))
+    expect(await waitForStatus(playhouse, taskID, 'Blocked'), 'The next daemon reads the failure back.').toBe(true)
+    const limited = playhouse.cli('task', 'get', taskID)
+    expect(Math.abs(Date.parse(limited.limitContinueAt) - (failedAt + 7_260_000)),
+      'The continue is a minute after the reset, counted from when the request failed.').toBeLessThan(2_000)
+    expect(limited.statusMessage).toContain('Usage limit reached. Continues automatically')
+    await openTaskFromAnywhere(page, 'OpenCode retry')
+    await expect(page.getByTestId('task-status-message'), 'The Blocked header says when the task continues.').toContainText(limited.statusMessage, { timeout: 15_000 })
+    await attachScreenshot(page, RETRY, 'opencode-retry-3-usage-limit-after-restart')
+  } finally {
+    writeFileSync(executable + '.hold-release', '')
+  }
+})
 
 const RESTART = 'test_opencode_turn_survives_daemon_restart'
 

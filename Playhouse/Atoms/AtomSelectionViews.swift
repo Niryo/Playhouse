@@ -319,7 +319,7 @@ package struct AtomScroll<Content: PHView>: PHView {
 
     @PHViewBuilder
     private var surface: some PHView {
-        if props.axis == "horizontal" {
+        if props.axis == "horizontal" || props.axis == "h" {
             PHScrollView(.horizontal, content: content)
         } else if props.axis == "both" {
             PHScrollView([.horizontal, .vertical], content: content)

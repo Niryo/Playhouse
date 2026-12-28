@@ -132,7 +132,7 @@ test('test_plugin_enable_disable_and_builtins', async ({ playhouse }) => {
   await expectText(page, 'probe-status', 'chat: unavailable')
   await el('probe-save').click()
   await expectText(page, 'probe-state', 'saved 1', 'Playhouse.setState comes back as props.state.')
-  expect(await pluginText(el('probe-status'))).toBe('save: ok')
+  await expectText(page, 'probe-status', 'save: ok')
   const probeState = playhouse.cli<{ state: Record<string, unknown>; enabled: boolean }>('plugin', 'state', '--id', 'workspace-probe')
   expect(probeState.state, 'The saved state is stored.').toEqual({ clicks: 1 })
   expect(probeState.enabled, "Reading a plugin's state also says whether it is enabled.").toBe(true)
@@ -147,7 +147,7 @@ test('test_plugin_enable_disable_and_builtins', async ({ playhouse }) => {
   await expect(el('workspace-diff-overlay'), "openDiff opens the window's diff view.").toBeVisible({ timeout: 10_000 })
   await expect(el('workspace-diff-title')).toHaveText('notes.txt')
   await expectText(page, 'probe-open', 'open notes.txt', "The open diff reaches the plugin's props.")
-  expect(await pluginText(el('probe-status'))).toBe('openDiff: ok')
+  await expectText(page, 'probe-status', 'openDiff: ok')
   await attachScreenshot(page, CASE, 'plugin-builtins-2-open-diff')
   await page.keyboard.press('Escape')
   await expect(el('workspace-diff-overlay')).toHaveCount(0, { timeout: 5_000 })
@@ -188,7 +188,7 @@ test('test_plugin_enable_disable_and_builtins', async ({ playhouse }) => {
   expect(labels(probeRow), 'An installed plugin keeps Edit and Delete beside Enable.').toEqual(['Enable', 'Edit\u2026', 'Delete\u2026', 'Settings\u2026'])
   // A refresh with nothing changed bumps the revision, and the window's reload finds the same
   // plugins: the menu isn't rebuilt, so a submenu open in it stays open.
-  await markMenu(app)
+  await markMenu(app, 'Workspace Probe \u2014 Conversation sidebar (Disabled)')
   const before = playhouse.cli<{ revision: number }>('plugin', 'list').revision
   expect(playhouse.cli<{ revision: number }>('plugin', 'refresh').revision).toBeGreaterThan(before)
   await page.waitForTimeout(2_000)

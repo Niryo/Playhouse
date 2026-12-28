@@ -9,7 +9,8 @@
 <script lang="ts">
   import { DropdownMenu } from 'bits-ui'
   import { onMount } from 'svelte'
-  import MenuContent from '../atoms/controls/MenuContent.svelte'
+  import type { PluginMenuRow } from '../../api'
+  import MenuContent, { type MenuItem } from '../atoms/controls/MenuContent.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
   import UpdatePill from './updates/UpdatePill.svelte'
@@ -25,6 +26,24 @@
   // Settings is Control-comma on Linux, where the title bar carries it; the macOS menu bar's
   // Settings… item has Command-comma.
   useAppShortcut(AppShortcut.settings, () => linux, () => openSettings())
+
+  // The Plugins menu is the menu bar's own (main/plugins-ipc.ts), read each time it opens.
+  let plugins = $state<PluginMenuRow[]>()
+  async function togglePlugins(open: boolean) {
+    plugins = open ? await window.playhouse.pluginsMenu() : undefined
+  }
+  /** The menu bar's rows as menu groups: its separators divide them, and a section's title is a plain row. */
+  function menuGroups(rows: PluginMenuRow[]): MenuItem[][] {
+    const groups: MenuItem[][] = [[]]
+    for (const row of rows) {
+      if (row.separator) { groups.push([]); continue }
+      groups[groups.length - 1].push({
+        id: row.id ?? row.label, title: row.label, help: row.help, testID: row.testID, icon: row.icon, disabled: !row.enabled,
+        informational: !row.id, submenu: row.submenu && menuGroups(row.submenu), checked: row.checked
+      })
+    }
+    return groups
+  }
 
   function maximize(event: MouseEvent) {
     if (linux && !(event.target as HTMLElement).closest('button')) void window.playhouse.windowControl('maximize')
@@ -43,7 +62,10 @@
           select={() => void window.playhouse.setHighlight(!highlight)} />
       </DropdownMenu.Root>
     {/if}
-    <button type="button" class="command" data-testid="plugins-menu" onclick={() => void window.playhouse.openPluginsMenu()}>Plugins</button>
+    <DropdownMenu.Root bind:open={() => plugins !== undefined, open => void togglePlugins(open)}>
+      <DropdownMenu.Trigger class="command" data-testid="plugins-menu">Plugins</DropdownMenu.Trigger>
+      <MenuContent groups={menuGroups(plugins ?? [])} iconWidth={18} select={id => void window.playhouse.choosePluginsMenuItem(id)} />
+    </DropdownMenu.Root>
     <button type="button" class="command settings" data-testid="open-workspace-settings" aria-label="Settings"
       title={hint('Open Settings', AppShortcut.settings)} onclick={openSettings}>
       <PHIcon name="gearshape" size={12} />Settings

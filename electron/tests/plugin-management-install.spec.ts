@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { alertNamed, attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import { pluginsFolder, writeInstalledPlugin } from './support/plugins'
-import { clickPluginsMenuItem, clickPluginAction, expectNoPluginRow, expectPluginRow, installedPluginIDs, pluginRow } from './support/pluginMenus'
+import { clickPluginsMenuItem, clickPluginAction, expectNoPluginRow, expectPluginRow, expectTitleBarSubmenu, installedPluginIDs, pluginRow } from './support/pluginMenus'
 
 /**
  * Installing, refreshing and deleting plugins (PlayhouseUITests+Cases31). The Plugins menu is the
@@ -56,6 +56,8 @@ test('test_plugin_install_refresh_and_delete', async ({ playhouse }) => {
   expect(error!.enabled, 'The error is informational.').toBe(false)
   expect(item(throwsRow!, 'Edit\u2026')?.enabled && item(throwsRow!, 'Delete\u2026')?.enabled, "The invalid plugin's actions are in its submenu.").toBe(true)
   expect(item(throwsRow!, 'Settings\u2026')?.enabled).toBe(false)
+  await expectTitleBarSubmenu(app, 'Hello Board \u2014 Main sidebar', () => attachScreenshot(page, CASE, 'plugin-install-title-bar-submenu'))
+  await expectTitleBarSubmenu(app, 'Throws \u2014 Chat input actions', () => attachScreenshot(page, CASE, 'plugin-install-title-bar-invalid-submenu'))
 
   // Two independently mounted sessions. A script-only refresh replaces just the broken one.
   const section = { placement: 'mainSidebarBottom', presentation: 'section' }

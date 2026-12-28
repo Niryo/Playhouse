@@ -197,6 +197,9 @@ test('test_task_terminal_opens_shell_in_task_worktree', { annotation: { type: 'a
   await expect.poll(() => terminalNumber(terminal, expectedPrefix), { timeout: 20_000, message: 'The shell runs in the task worktree with the task ID.' })
     .toBeDefined()
   const shellPID = (await terminalNumber(terminal, expectedPrefix))!
+  // The GTK theme the app pins for itself on Linux stays out of the shell, which starts the user's own apps.
+  await run(page, terminal, `printf 'gtk-theme=%s;\\n' "\${GTK_THEME:+1}0"`)
+  await expect.poll(() => terminalNumber(terminal, 'gtk-theme='), { timeout: 10_000, message: "The shell has no GTK_THEME of the app's." }).toBe('0')
   // Clear Dark's ANSI blue #6D96B4 (xterm.js's own is #2472C8) on a solid black background.
   await run(page, terminal, `printf '\\033[44m%24s\\033[0m\\n' ''`)
   await expect.poll(() => contains(terminal, [0x6D, 0x96, 0xB4]), { timeout: 10_000, message: "ANSI blue renders in Clear Dark's blue." }).toBe(true)
