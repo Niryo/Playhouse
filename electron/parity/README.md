@@ -136,7 +136,9 @@ native fixture IDs. A capture runs only on a display at least 1880 × 1100, as t
 macOS references in `scripts/screen-snapshots/macos`, through the shared comparator, and writes
 `comparison/report.html` with a `side-by-side.png` per fixture (the comparator labels the
 Electron capture "Linux"). Both runners call it: the Tart runner on the host after the VM run,
-the Linux runner in its container. New fixtures start `advisory`; tighten each to a measured
+the Linux runner in its container. It also fails when any of the case's fixtures, `pending` ones
+included, has no capture. With `--atoms` both runners capture the atoms even after a failed case, so
+a failed run still leaves that evidence. New fixtures start `advisory`; tighten each to a measured
 `tolerance` once its screen matches.
 
 Atom fixtures (`atom:<id>`) compare the captures `capture-atoms.mjs` writes with `--atoms` under
