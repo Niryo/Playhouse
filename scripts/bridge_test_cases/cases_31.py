@@ -451,6 +451,64 @@ Playhouse.service.on("agent.finished", async function (e) {
         self.assertEqual(signed_in["account"], "anthropic")
         self.assertIsNone(signed_in.get("plan"))
 
+    # case-contract: test_opencode_retried_request_decides_the_turn | An OpenCode turn whose model request fails on a rate limit, is retried by OpenCode, fails again on a lost connection and is retried once more ends as its last request did. When that request answers, the send succeeds, the answer is recorded once with no error, and the task waits for the user with no usage limit or automatic continue. The same holds when the daemon is killed after those failures: the next daemon rebuilds the turn from the session's messages, follows it, and records its answer. When the last request loses its connection too, the turn fails with that connection error and the task is Blocked on it, not on the earlier request's usage limit. A last request that hits the usage limit while no daemon follows the turn is read back by the next daemon, which leaves the task Blocked with an automatic continue a minute after the reset, counted from when the request failed. In the window each recovered answer shows with no error, and the failed turns show the connection error and when the task continues.
+    def test_opencode_retried_request_decides_the_turn(self):
+        executable, _ = self.opencode_fixture("opencode-fixture-retry")
+        environment = self.restart_service_environment("opencode", executable)
+        task_id = self.create_task("OpenCode retry", roots=[self.primary], provider="opencode")["id"]
+        answered = "OpenCode fixture answered in build mode with fixture/fast."
+
+        def assert_recovered(record):
+            self.assertEqual(record["status"], "Waiting Response", record)
+            self.assertIsNone(record.get("limitContinueAt"), "A rate limit OpenCode got past sets no automatic continue.")
+            self.assertNotIn("limit", (record.get("statusMessage") or "").lower())
+
+        self.assert_success(self.call_cli("conversation", "send", task_id, "--message", "[[retry]] Answer me.", extra_environment=environment)[0])
+        assert_recovered(self.task_for(task_id, environment))
+        texts, _ = self.history_texts(task_id, environment)
+        self.assertEqual(texts.count(answered), 1, texts)
+        self.assertFalse([text for text in texts if "Connection lost" in text or "Rate limit" in text], texts)
+        session_id = self.task_for(task_id, environment)["openCodeSessionID"]
+        requests = [message for message in self.opencode_sessions(executable)[session_id]["messages"] if message["type"] == "assistant"]
+        self.assertEqual([(message.get("error") or {}).get("type") for message in requests],
+                         ["provider.rate_limit", "provider.transport", None], "The answer came from the third request.")
+
+        # The next daemon reads the failed requests back from the session's messages.
+        sender = self.start_cli("conversation", "send", task_id, "--message", "[[retry]] [[hold]] [[step]] Survive a restart.", extra_environment=environment)
+        self.wait_for(Path(f"{executable}.hold-ready").is_file, "The retried turn holds before the daemon dies.")
+        self.kill_daemon(environment)
+        self.assert_failure(self.finish_cli(sender, "OpenCode send on killed daemon", expected_status=69, timeout=15)[0], "service_unavailable")
+        self.assertEqual(self.task_for(task_id, environment)["status"], "In Progress", "The next daemon carries the turn on.")
+        Path(f"{executable}.hold-release").touch()
+        self.wait_for(lambda: self.task_for(task_id, environment)["status"] != "In Progress", "The reattached turn ends.", timeout=40)
+        assert_recovered(self.task_for(task_id, environment))
+        texts, _ = self.history_texts(task_id, environment)
+        self.assertEqual(texts.count("Released the OpenCode turn."), 1, texts)
+
+        failed = self.call_cli("conversation", "send", task_id, "--message", "[[retry]] [[retry-fails]] Try again.", expected_status=1, extra_environment=environment)[0]
+        self.assertFalse(failed.get("ok"), failed)
+        self.assertIn("Connection lost while reading the response", failed["error"]["message"])
+        blocked = self.task_for(task_id, environment)
+        self.assertEqual(blocked["status"], "Blocked", blocked)
+        self.assertIn("Connection lost while reading the response", blocked["statusMessage"])
+        self.assertIsNone(blocked.get("limitContinueAt"), "The last failure isn't the earlier request's rate limit.")
+
+        # The last request fails with no daemon following the turn: the next one reads the failure back.
+        Path(f"{executable}.hold-ready").unlink()
+        sender = self.start_cli("conversation", "send", task_id, "--message", "[[hold]] [[step]] [[limit-fails]] Hit the limit.", extra_environment=environment)
+        self.wait_for(Path(f"{executable}.hold-ready").is_file, "The turn holds before the daemon dies.")
+        self.kill_daemon(environment)
+        self.assert_failure(self.finish_cli(sender, "OpenCode send on killed daemon", expected_status=69, timeout=15)[0], "service_unavailable")
+        Path(f"{executable}.hold-release").touch()
+        self.wait_for(lambda: self.opencode_sessions(executable)[session_id]["messages"][-1].get("outcome") == "failed", "The turn fails with no daemon running.")
+        failed_at = self.opencode_sessions(executable)[session_id]["messages"][-2]["time"]["completed"] / 1000
+        self.wait_for(lambda: self.task_for(task_id, environment)["status"] == "Blocked", "The next daemon reads the failure back.", timeout=40)
+        limited = self.task_for(task_id, environment)
+        continue_at = self.parse_record_date(limited["limitContinueAt"])
+        self.assertAlmostEqual(continue_at.timestamp(), failed_at + 2 * 3600 + 60, delta=2,
+                               msg="The continue is a minute after the reset, counted from when the request failed.")
+        self.assertEqual(limited["statusMessage"], self.usage_limit_status(continue_at))
+
     # case-contract: test_opencode_turn_survives_daemon_restart | An OpenCode turn runs on a shared server that outlives a daemon killed mid-turn and records the running turn in its manifest; the next daemon reconnects to the same server, rebuilds the turn from the session's messages and follows it live, and records the answer OpenCode gives after the restart exactly once, without repeating what was recorded before. The session's messages reach the token map's log while the turn runs, once a model request ends, and the reattached turn writes the rest when it finishes, so the map holds both of its requests. The finished turn leaves its server with no turn recorded, and the adopted server stops once it has been idle for the idle timeout, removing its manifest. In the window the answer given after the restart appears once in the conversation and the task leaves In Progress.
     def test_opencode_turn_survives_daemon_restart(self):
         executable, _ = self.opencode_fixture("opencode-fixture-reattach")
