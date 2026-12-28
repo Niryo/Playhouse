@@ -9,10 +9,11 @@
 # the baseline the GTK cases start from: 0.1.10 open on one task, its check finding only a
 # release for a newer Ubuntu.
 set -euo pipefail
+architecture="$(dpkg --print-architecture)"
 work="$1"
 test_case="${2:-}"
 [[ "$work" =~ ^/var/tmp/playhouse-electron-update\.[A-Za-z0-9]+$ ]]
-[[ "$(uname -m)" == aarch64 && -f /.dockerenv ]]
+[[ "$(uname -m)" == aarch64 && -f /.dockerenv || "${PLAYHOUSE_AMD64_FIXTURE:-}:$(uname -m)" == 1:x86_64 && -f /run/.containerenv ]]
 app=/usr/bin/playhouse-electron
 cli=/usr/bin/playhouse-electron-cli
 port=9333
@@ -174,7 +175,7 @@ window click update-action
 poll 90 has_record installed
 [[ "$(record_field fromVersion)" == 0.1.10 && "$(record_field toVersion)" == 0.1.11 ]]
 [[ "$(installed_version)" == 0.1.11 ]]
-! kill -0 "$first_desktop" 2>/dev/null
+poll 15 bash -c '! kill -0 "$1" 2>/dev/null' _ "$first_desktop"
 poll 30 new_desktop "$first_desktop"
 second_desktop="$(desktop_pid)"
 [[ "$("$cli" version | result_field version)" == 0.1.11 ]]

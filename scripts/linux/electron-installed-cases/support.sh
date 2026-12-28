@@ -87,7 +87,8 @@ installed_versions_are() {
 installed_hash() { sha256sum "$lib/playhouse-electron" "$bin/playhouse-cli" "$bin/playhouse-daemon"; }
 # Nothing staged for a version: neither its signed manifest nor its archive, nor a half-written one.
 nothing_staged() {
-  test ! -e "$updates/packages/$1.deb" && test ! -e "$updates/packages/$1.json"
+  test ! -e "$updates/packages/$1.deb"
+  test ! -e "$updates/packages/$1.json"
   [[ -z "$(find "$updates/packages" -maxdepth 1 -name '*-*-*-*-*.deb' -print -quit 2>/dev/null)" ]]
 }
 record_json() { cat "$updates/last-install.json"; }

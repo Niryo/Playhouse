@@ -6,7 +6,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/support.sh"
 
 baseline_hash="$(installed_hash)"
 offer="$work/public/releases/download/v0.1.11/playhouse-electron-linux-release.json"
-archive="$work/public/releases/download/v0.1.11/playhouse-electron_0.1.11_arm64.deb"
+archive="$work/public/releases/download/v0.1.11/playhouse-electron_0.1.11_${architecture}.deb"
 keep="$work/original-archive.deb"
 cp "$archive" "$keep"
 

@@ -17,8 +17,10 @@ ui_activate update-action
 poll 100 has_record rolledBack
 installed_versions_are 0.1.10
 adopt_reopened_desktop "$before_app" 60
-nothing_staged 0.1.12
+# The installer writes its record after relaunch. The desktop's next update.launched
+# consumes that record, discards the spent archives and publishes the notice.
 poll 15 ui_text_is update-notice "Update didn't install"
+nothing_staged 0.1.12
 message="$(record_field message)"
 [[ -n "$message" && "$message" != None ]]
 ui_help_contains update-notice "$message"

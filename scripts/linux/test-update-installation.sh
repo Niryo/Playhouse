@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
+architecture="$(dpkg --print-architecture)"
 work="$1"
 [[ "$work" =~ ^/var/tmp/playhouse-fusion-update\.[A-Za-z0-9]+$ ]]
 platform="${2:-fusion}"
 test_case="${3:-}"
-[[ "$(uname -m)" == aarch64 ]]
+[[ "$(uname -m)" == aarch64 || "${PLAYHOUSE_AMD64_FIXTURE:-}:$(uname -m)" == 1:x86_64 && -f /run/.containerenv ]]
 case "$platform" in
   fusion) [[ "$(systemd-detect-virt --vm)" == vmware ]] ;;
-  docker) [[ -f /.dockerenv ]] ;;
+  docker) [[ -f /.dockerenv || -f /run/.containerenv ]] ;;
   *) exit 2 ;;
 esac
 if pgrep -u "$(id -u)" -x playhouse >/dev/null; then
@@ -128,7 +129,7 @@ polkit.addRule(function(action, subject) {
 POLKIT
 previous_package="$work/prior.deb"
 [[ "$(dpkg-deb -f "$previous_package" Package)" == playhouse ]]
-[[ "$(dpkg-deb -f "$previous_package" Architecture)" == arm64 ]]
+[[ "$(dpkg-deb -f "$previous_package" Architecture)" == "$architecture" ]]
 [[ "$(dpkg-deb -f "$previous_package" Version)" == "$(installed_version)" ]]
 trap cleanup EXIT
 sudo -n install -m 644 "$work/package-authorization.rules" "$rule"
@@ -145,7 +146,7 @@ poll 15 python3 -c 'from urllib.request import urlopen; urlopen("https://127.0.0
 printf 'Linux updater 1/4: install fixture baseline and open the task\n'
 fixture_install_attempted=yes
 sudo -n apt-get install --yes --reinstall --allow-downgrades --no-install-recommends \
-  "$work/public/releases/download/v0.1.10/playhouse_0.1.10_arm64.deb"
+  "$work/public/releases/download/v0.1.10/playhouse_0.1.10_${architecture}.deb"
 [[ "$(installed_version)" == 0.1.10 ]]
 git init -q -b main "$work/repository"
 git -C "$work/repository" -c user.name=Playhouse -c user.email=fixture@example.invalid \

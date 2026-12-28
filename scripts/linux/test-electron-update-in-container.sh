@@ -2,6 +2,7 @@
 # Root setup for scripts/linux/test-electron-update-installation.sh in a disposable arm64 container.
 # Usage: test-electron-update-in-container.sh [CASE_ID]   (no case: the whole update workflow)
 set -euo pipefail
+architecture="$(dpkg --print-architecture)"
 test_case="${1:-}"
 
 export DEBIAN_FRONTEND=noninteractive
@@ -31,7 +32,7 @@ cp /src/scripts/fixtures/*_fixture_*.py "$work/provider-fixtures/"
 install -m 755 /src/scripts/fixtures/claude-code-fixture.py "$work/provider-fixtures/claude-fixture-reattach"
 install -m 755 /src/scripts/fixtures/codex-app-server-fixture.py "$work/provider-fixtures/codex-fixture-reattach"
 # The baseline the package manager installed, as a user would have it.
-apt-get install -y --no-install-recommends "$work/public/releases/download/v0.1.10/playhouse-electron_0.1.10_arm64.deb"
+apt-get install -y --no-install-recommends "$work/public/releases/download/v0.1.10/playhouse-electron_0.1.10_${architecture}.deb"
 chown -R playhouse-update:playhouse-update "$work"
 result=0
 runuser -u playhouse-update -- xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -eu -c '

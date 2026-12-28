@@ -84,6 +84,18 @@ if [[ ! -s "$deps" || ! -s "$deps.sha256" ]]; then
   ls -t "$cache"/deps-*.tar.gz 2>/dev/null | tail -n +3 | while read -r stale; do rm -f "$stale" "$stale.sha256"; done
 fi
 
+if [[ "${2:-}" == amd64-test ]]; then
+  bash "$root/scripts/linux/electron-deb-inputs.sh" "$output/inputs" amd64-test >&2
+  driver="$(node -p 'const fs = require("node:fs"), path = require("node:path")
+    path.dirname(require.resolve("playwright-core/package.json", { paths: [fs.realpathSync("node_modules/playwright")] }))')"
+  mkdir "$output/inputs/driver"
+  cp -R "$driver" "$output/inputs/driver/playwright-core"
+  app="$output/electron-app.tar.gz"
+  tar -czf "$app" -C "$output/inputs" app node-pty driver electron-version
+  printf '%s\t%s\t%s\t%s\n' "$deps" "$(cat "$deps.sha256")" "$app" "$(shasum -a 256 "$app" | cut -d' ' -f1)"
+  exit
+fi
+
 echo "Building the Electron app for the Linux runner." >&2
 # Build against the same lockfile the archive was installed from (close to free when current).
 "${pnpm[@]}" install --frozen-lockfile --prefer-offline >&2

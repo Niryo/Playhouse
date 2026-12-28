@@ -16,8 +16,10 @@ progress=[line["payload"]["progress"] for line in lines if line.get("type")=="up
 assert progress and progress[-1]==1 and progress==sorted(progress) and 0<progress[0]<1,progress
 assert lines[-1]["ok"] and lines[-1]["result"]["phase"]=="ready",lines[-1]
 PY
-test -s "$updates/packages/0.1.11.deb" && test -s "$updates/packages/0.1.11.json"
-test -s "$updates/packages/0.1.10.deb" && test -s "$updates/packages/0.1.10.json"
+test -s "$updates/packages/0.1.11.deb"
+test -s "$updates/packages/0.1.11.json"
+test -s "$updates/packages/0.1.10.deb"
+test -s "$updates/packages/0.1.10.json"
 installed_versions_are 0.1.10
 # The window opens with the release already downloaded, as the macOS case launches the app after it.
 relaunch_desktop
@@ -37,9 +39,11 @@ installed_versions_are 0.1.11
 daemon_after="$("$cli" status | result_field processID)"
 [[ "$daemon_after" != "$daemon_before" ]]
 poll 25 bash -c '! kill -0 "$1" 2>/dev/null' _ "$daemon_before"
+# The installer writes its record after relaunch. The desktop's next update.launched
+# consumes that record, discards the spent archives and publishes the notice.
+poll 30 ui_text_is update-notice 'Playhouse 0.1.11 was installed.'
 nothing_staged 0.1.11
 nothing_staged 0.1.10
-poll 30 ui_text_is update-notice 'Playhouse 0.1.11 was installed.'
 ui_absent update-action
 capture_state installed update-notice
 assert_status 's["currentVersion"]=="0.1.11" and s["phase"]=="upToDate" and s["lastInstall"]["acknowledged"] is False'
