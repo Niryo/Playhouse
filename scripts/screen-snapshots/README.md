@@ -81,7 +81,12 @@ committing updated reference PNGs.
 ## Baselines
 
 The current macOS references come from the focused Tart
-`test_whole_screen_appearance` run on the Backlog pull request mode preset change
+`test_whole_screen_appearance` run on master `8bf538e8` (2026-12-29, guest clock in UTC) with a
+1920 × 1200 guest display, refreshed so their dates match the Electron captures measured the same
+day, and because a Backlog card's pull request mode pill now shows only while the pointer is over
+the card (`d3b62e78`, #594, merged after the previous references). Apart from the pill, dates, times, the folder chooser's file list and what lies under the menu bar's
+menus, they differ from the previous ones by at most 0.3% of pixels. Those came
+from the same run on the Backlog pull request mode preset change
 (on master `8b222a0b`) with a 1920 × 1200 guest display, refreshed because a Backlog card
 in a repository now shows the pull request mode pill on its time row, before the Send arrow
 (`Review import performance` on the board, so the board, busy board and captures drawn over

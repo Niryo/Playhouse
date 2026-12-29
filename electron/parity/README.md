@@ -150,9 +150,22 @@ included, has no capture. With `--atoms` both runners capture the atoms even aft
 a failed run still leaves that evidence. New fixtures start `advisory`; tighten each to a measured
 `tolerance` once its screen matches.
 
+Electron takes its window captures from the page, so they hold no traffic lights, and places its
+window where the native case does, since the menu bar's menus show what lies under them. A popover
+crop spans the native popover's window (13 points around its body), a help tag crop ends at its
+border, and the Plugin Catalog is captured whole at the native window's size. Both sides
+show UTC and US English. The references were captured on the day the limits were measured, so card
+dates match; a run on another day differs by at most 0.24% on the fixtures with dates, which every
+limit leaves room for. Message times and running timers follow each run's clock.
+
+No screen fixture is `pending`. A `tolerance` there holds what was measured, so a screen can't
+drift further away; its `reason` names what still differs and the task that owns it. That task
+tightens the limit. The fixtures left `advisory` have no useful limit, for the `reason` each gives.
+
 Atom fixtures (`atom:<id>`) compare the captures `capture-atoms.mjs` writes with `--atoms` under
 `<artifacts>/atom_snapshots` against `scripts/atom-snapshots/macos`, into `comparison-atoms`,
-with the same gates.
+with the same gates. Both sides hold a Spinner at the first of its 24 frames, and its fixtures
+hold only the spinners, so their limit fails on a spinner one spoke out of phase.
 
 ## Native x86_64 package evidence
 
