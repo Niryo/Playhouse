@@ -2,8 +2,8 @@ import Foundation
 
 /// The bridge commands of plugins' background work: running a script
 /// plugin's service handlers (`plugin.service`, `plugin.services`), calling
-/// an MCP tool directly (`mcp.call`) and running an agent (`agent.run`,
-/// `agent.cancel`, `agent.runs`). The window, the CLI and a plugin's
+/// an MCP tool directly (`mcp.call`), running a bash command (`shell.run`)
+/// and running an agent (`agent.run`, `agent.cancel`, `agent.runs`). The window, the CLI and a plugin's
 /// `Playhouse.bridge` all reach these same handlers.
 extension PlayhouseBridgeRuntime {
     package func pluginBackgroundOperation(
@@ -37,6 +37,24 @@ extension PlayhouseBridgeRuntime {
             })])
         case "mcp.call":
             return try await callMcpTool(request, library: library, conversationClients: conversationClients, mcpWorkspace: mcpWorkspace)
+        case "shell.run":
+            let command = try PluginShell.Request(request.arguments)
+            let started = Date()
+            // The command itself can hold secrets, so only how it ended is recorded.
+            func record(_ outcome: String) {
+                PlayhouseDiagnostics.record("shell.run.finished", fields: [
+                    "pluginID": request.arguments["pluginID"]?.string ?? "", "outcome": outcome,
+                    "seconds": String(format: "%.2f", Date().timeIntervalSince(started))
+                ])
+            }
+            do {
+                let result = try await PluginShell.run(command)
+                record("exit \(result.object?["exitCode"]?.int ?? 0)")
+                return result
+            } catch {
+                record((error as? BridgeCommandError)?.code ?? "operation_failed")
+                throw error
+            }
         case "agent.run":
             let plugin = try scriptPlugin(request, settings: settings, library: library)
             guard plugin.events.contains(PluginEvent.agentFinished) else {
