@@ -1,4 +1,5 @@
 import type { GeneralSettings, SystemPrompt } from '../../../api'
+import { settingsTabs, type SettingsTab } from '../../../settingsTabs'
 import type { PluginNode } from '../../atoms/types'
 import type { TreeBuilder } from '../board/model'
 
@@ -8,10 +9,10 @@ import type { TreeBuilder } from '../board/model'
  * (SettingsPage.svelte) owns the state and passes what each control does.
  */
 
-export type SettingsTab = 'general' | 'system-prompts'
+export type { SettingsTab }
 export const tabs: { id: SettingsTab; title: string; icon: string }[] = [
-  { id: 'general', title: 'General', icon: 'gearshape' },
-  { id: 'system-prompts', title: 'System Prompts', icon: 'text.bubble' }
+  { id: 'general', title: settingsTabs.general.title, icon: 'gearshape' },
+  { id: 'system-prompts', title: settingsTabs['system-prompts'].title, icon: 'text.bubble' }
 ]
 
 /** A number as the native fields' `.number` format shows it: grouped in the reader's locale. */
@@ -98,7 +99,7 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
   const folder = settings.defaultParentAvailable ? settings.defaultParentFolder : undefined
   const shownFolder = folder ?? 'No folder selected'
   const press = (action: () => void) => (event: string) => { if (event === 'onPress') action() }
-  return b.node('Stack', { group: true, layout: 'form', testID: 'workspace-settings-general-form', width: 560, fillHeight: true }, [
+  return b.node('Stack', { group: true, layout: 'form', testID: 'workspace-settings-general-form', width: settingsTabs.general.width, fillHeight: true }, [
     section(b, 'Appearance', [
       b.keyed('appearance-picker', 'Segmented', {
         style: 'menu', showsLabel: true, fitContent: false, selected: settings.appearance,
@@ -106,7 +107,6 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
         testID: 'appearance-picker', label: 'Theme', value: settings.appearance === 'dark' ? 'Dark' : 'Light'
       }, [], (event, value) => { if (event === 'onChange' && (value === 'dark' || value === 'light')) actions.setAppearance(value) }, ['onChange'])
     ]),
-    updates,
     section(b, 'Sounds', [
       b.keyed('status-sounds-toggle', 'Toggle', {
         isOn: settings.statusSounds, showsLabel: true, style: 'automatic', testID: 'status-sounds-toggle',
@@ -158,7 +158,8 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
     ]),
     section(b, undefined, [
       note(b, 'Changing this setting affects suggestions for new tasks. It does not change the working folders saved on existing tasks.')
-    ])
+    ]),
+    updates
   ])
 }
 
@@ -171,7 +172,7 @@ export type PromptActions = {
 
 /** Settings ▸ System Prompts (SystemPromptsSettingsView): each prompt in an editor with its status, Reset to Default and Save. */
 export function promptsForm(b: TreeBuilder, prompts: SystemPrompt[], actions: PromptActions): PluginNode {
-  return b.node('Stack', { layout: 'form', testID: 'workspace-settings-system-prompts-form', width: 640, fillHeight: true }, [
+  return b.node('Stack', { layout: 'form', testID: 'workspace-settings-system-prompts-form', width: settingsTabs['system-prompts'].width, fillHeight: true }, [
     section(b, undefined, [
       note(b, "Change how the agent writes these. Playhouse still adds what each flow needs, such as the task's conversation or its Git and outcome rules, so a changed prompt can't break the flow.")
     ]),

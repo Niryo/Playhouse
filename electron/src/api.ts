@@ -160,6 +160,9 @@ export type GeneralSettings = {
 }
 /** A prompt Playhouse sends on its own that Settings ▸ System Prompts rewrites (`settings prompts`). */
 export type SystemPrompt = { id: string; title: string; usage: string; text: string; defaultText: string; custom: boolean }
+/** An option of a pop-up button's system menu. */
+export type PopUpMenuItem = { value: string; label: string; checked: boolean }
+
 /** A Settings change, each a `settings` bridge command the CLI also runs. */
 export type SettingsOperation =
   | { op: 'set-appearance'; appearance: 'dark' | 'light' }
@@ -596,8 +599,12 @@ export interface Bridge {
   openCatalog(): Promise<void>
   /** Debug ▸ Highlight Native Atoms from the Linux title bar. */
   setHighlight(enabled: boolean): Promise<void>
-  /** App commands chosen in the menu bar: Settings… (Command-comma). */
-  onCommand(callback: (name: 'settings') => void): () => void
+  /** Titles and sizes macOS's Settings window for its chosen tab. */
+  showSettingsTab(tab: 'general' | 'system-prompts'): Promise<void>
+  /** Whether macOS's Keyboard navigation setting lets the Tab key reach every control. */
+  keyboardNavigation(): Promise<boolean>
+  /** Opens a pop-up button's system menu (macOS) with its checked item at the point; the chosen value, or null. */
+  popUpMenu(items: PopUpMenuItem[], x: number, y: number): Promise<string | null>
   /** The SF Symbol named `name`, on macOS only (null elsewhere or for an unknown name). */
   symbol(name: string): Promise<SymbolImage | null>
   /** Renders a catalog page in the daemon, replaying `events` (`<testID>:<event>[:<value>]`) in order. */

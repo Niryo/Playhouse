@@ -13,9 +13,13 @@ import type { Dispatch } from './types'
 export type Axis = 'v' | 'h' | 'z'
 const AXIS = Symbol('ph-parent-axis')
 const DISPATCH = Symbol('ph-dispatch')
+const GROUPED = Symbol('ph-grouped-section')
 
 export function setParentAxis(axis: Axis) { setContext(AXIS, axis) }
 export function parentAxis(): Axis { return getContext<Axis>(AXIS) ?? 'v' }
+/** Whether an atom sits in a grouped form's section, whose switches are mini as the grouped form style draws them. */
+export function setGroupedSection() { setContext(GROUPED, true) }
+export function inGroupedSection(): boolean { return getContext<boolean>(GROUPED) ?? false }
 export function setDispatch(dispatch: Dispatch) { setContext(DISPATCH, dispatch) }
 export function getDispatch(): Dispatch { return getContext<Dispatch>(DISPATCH) ?? (() => {}) }
 const LINKS = Symbol('ph-link-opener')

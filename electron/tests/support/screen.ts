@@ -77,9 +77,9 @@ export function captureScreen(rect: Rect, save?: string, pixels: 'points' | 'dis
   }
 }
 
-/** The window's content area on the screen. */
+/** The board window's content area on the screen. */
 export async function contentBounds(app: ElectronApplication): Promise<Rect> {
-  return app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().endsWith('#catalog'))!.getContentBounds())
+  return app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => !/#(catalog|settings)$/.test(window.webContents.getURL()))!.getContentBounds())
 }
 
 /** An element's frame on the screen. */
@@ -92,12 +92,14 @@ export async function screenFrame(app: ElectronApplication, locator: Locator): P
 /** The main process's pid, which the system names the app's process by. */
 export const appPID = (app: ElectronApplication) => app.evaluate(() => process.pid)
 
-/** Brings the app to the front, so its menus are the menu bar's and its window is key. */
+/** Brings the app to the front, so its menus are the menu bar's and its window (Settings', while open) is key. */
 export async function bringToFront(app: ElectronApplication) {
   if (linux) return x11.activateWindow(await x11.appWindow(app))
   await app.evaluate(({ app: electron, BrowserWindow }) => {
     electron.focus({ steal: true })
-    BrowserWindow.getAllWindows().find(window => !window.webContents.getURL().endsWith('#catalog'))?.focus()
+    const named = (hash: string) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith(hash))
+    const board = BrowserWindow.getAllWindows().find(window => !/#(catalog|settings)$/.test(window.webContents.getURL()))
+    ;(named('#settings') ?? board)?.focus()
   })
   systemUI('front', await appPID(app))
 }

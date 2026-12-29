@@ -35,10 +35,10 @@ async function applyTheme(app: ElectronApplication, playhouse: Playhouse, page: 
   await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme), {
     timeout: 10_000, message: 'The open window follows the saved appearance by itself.'
   }).toBe(theme)
-  await openSettings(app, page)
-  await expect(page.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
+  const settings = await openSettings(app, page)
+  await expect(settings.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
     .toHaveAttribute('data-accessibility-value', theme === 'dark' ? 'Dark' : 'Light', { timeout: 10_000 })
-  await closeSettings(page)
+  await closeSettings(app, settings)
 }
 
 async function assertCanvas(page: Page, theme: 'dark' | 'light') {
@@ -111,7 +111,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   }
   const capture = async (surface: string, theme: string) => {
     if (['settings', 'theme-menu', 'board', 'repository-popover'].includes(surface)) await expectNoDesktopTheme(surface, theme)
-    if (reference) await captureWindow(page, CASE, `screen-${surface}-${theme}`)
+    if (!reference) return
+    // macOS's Settings is a window over the board, so it is read from the screen with the board's.
+    if (!linux && ['settings', 'theme-menu'].includes(surface)) captureScreen(await contentBounds(app), join(captures, `screen-${surface}-${theme}.png`))
+    else await captureWindow(page, CASE, `screen-${surface}-${theme}`)
   }
   /** A capture of the window's content from the screen, for what the system draws over it (the folder chooser). */
   const captureScreenWindow = async (surface: string, theme: string) => {

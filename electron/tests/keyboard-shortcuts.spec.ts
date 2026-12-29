@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { join } from 'node:path'
 import { clickMenuItem, openCatalog, selectAtom } from './support/catalog'
 import { captureDirectory, expect, test } from './support/playhouse'
+import { attachSettings, closeSettings, openSettings, settingsPage } from './support/settings'
 
 const CASE = 'test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints'
 const linux = process.platform === 'linux'
@@ -149,28 +150,42 @@ test('test_keyboard_shortcuts_press_buttons_and_name_them_in_hover_hints', async
   await expect(page.getByTestId('chat-sidebar'), 'Shift-Command-C closes the standalone chat.').toBeHidden()
   await expect.poll(() => minimumWidth(), { message: 'Closing the chat restores the minimum width.' }).toBe(980)
 
-  // Settings, from the macOS menu bar's Settings… or the Linux title bar's Settings button, covers
-  // the board like a task: the board is inert and its shortcuts are off, and Escape returns focus.
-  const opener = page.getByTestId(linux ? 'open-workspace-settings' : 'new-task-button')
-  if (linux) await expectHint(page, 'open-workspace-settings', 'Open Settings (Ctrl+,)')
-  await page.getByTestId('new-task-button').focus()
-  await clickMenuItem(app, 'settings')
-  const settings = page.getByTestId('workspace-settings-page')
-  await expect(settings, 'Settings opens over the board.').toBeVisible()
-  await expect(page.getByTestId('close-workspace-settings'), 'Settings focuses its Back button.').toBeFocused()
-  expect(await scroller.evaluate(element => element.closest('[inert]') !== null), 'The board under Settings is inert.').toBe(true)
-  expect(await scroller.evaluate(element => element.closest('[aria-hidden="true"]') !== null)).toBe(true)
-  await capture(page, 'settings-over-board.png')
-  await page.keyboard.press(`Shift+${cmd}+KeyD`)
-  await page.keyboard.press('Escape')
-  await expect(settings, 'Escape closes Settings.').toBeHidden()
-  await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D did nothing under Settings.').toBeHidden()
-  await expect(opener, 'Closing Settings returns focus to what opened it.').toBeFocused()
+  // The Linux title bar's Settings button opens Settings over the board like a task: the board is
+  // inert and its shortcuts are off, and Escape returns focus.
   if (linux) {
+    await expectHint(page, 'open-workspace-settings', 'Open Settings (Ctrl+,)')
+    await clickMenuItem(app, 'settings')
+    const settings = page.getByTestId('workspace-settings-page')
+    await expect(settings, 'Settings opens over the board.').toBeVisible()
+    await expect(page.getByTestId('close-workspace-settings'), 'Settings focuses its Back button.').toBeFocused()
+    expect(await scroller.evaluate(element => element.closest('[inert]') !== null), 'The board under Settings is inert.').toBe(true)
+    expect(await scroller.evaluate(element => element.closest('[aria-hidden="true"]') !== null)).toBe(true)
+    await capture(page, 'settings-over-board.png')
+    await page.keyboard.press(`Shift+${cmd}+KeyD`)
+    await page.keyboard.press('Escape')
+    await expect(settings, 'Escape closes Settings.').toBeHidden()
+    await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D did nothing under Settings.').toBeHidden()
+    await expect(page.getByTestId('open-workspace-settings'), 'Closing Settings returns focus to what opened it.').toBeFocused()
     await page.keyboard.press('Control+Comma')
     await expect(settings, 'Control-comma opens Settings on Linux.').toBeVisible()
     await page.getByTestId('close-workspace-settings').click()
     await expect(settings, 'Back closes Settings.').toBeHidden()
+  } else {
+    // The macOS menu bar's Settings… opens one window of its own: the board stays live behind it with
+    // its shortcuts, Settings… again brings the same window forward, and Escape leaves it open.
+    const settings = await openSettings(app, page)
+    expect(await scroller.evaluate(element => element.closest('[inert], [aria-hidden="true"]') === null), 'The board behind Settings stays live.').toBe(true)
+    await attachSettings(app, settings, CASE, 'settings-window-over-board')
+    await page.keyboard.press(`Shift+${cmd}+KeyD`)
+    await expect(page.getByTestId('done-archive-title'), 'Shift-Command-D still opens the archive behind Settings.').toBeVisible()
+    await page.keyboard.press(`Shift+${cmd}+KeyD`)
+    await expect(page.getByTestId('done-archive-title')).toBeHidden()
+    expect(await openSettings(app, page), 'Settings… again shows the same window.').toBe(settings)
+    expect(app.windows().length, 'There is one Settings window.').toBe(2)
+    await settings.keyboard.press('Escape')
+    await expect(settingsPage(settings), 'Escape leaves the Settings window open.').toBeVisible()
+    await closeSettings(app, settings)
+    await expect(page.getByTestId('board-title'), 'Closing Settings leaves the board open.').toBeVisible()
   }
 
   // The Plugin Catalog's Button page: Shift-Command-B presses its Shortcut button.

@@ -1,9 +1,9 @@
 /**
  * The window's navigation state, as the native KanbanBoardView's @State: no router and no URL,
- * just what is showing. The board is always mounted; a task conversation, or on any platform
- * the Settings page, covers it, and while covered the board stays live (its queries keep
- * updating) but is inert, hidden from assistive technology and its shortcuts are off. Going back
- * shows the same board again, so its scroll positions, the open standalone chat and the Done
+ * just what is showing. The board is always mounted; a task conversation, or on Linux the
+ * Settings page (macOS opens a window of its own), covers it, and while covered the board stays
+ * live (its queries keep updating) but is inert, hidden from assistive technology and its
+ * shortcuts are off. Going back shows the same board again, so its scroll positions, the open standalone chat and the Done
  * archive come back as they were, and focus returns to the control that opened the cover.
  */
 import { tick } from 'svelte'

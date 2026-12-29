@@ -10,9 +10,9 @@
   stacked Texts sit on each other's line boxes and other neighbors 8 apart, as SwiftUI's adaptive
   spacing on macOS. `textSize` and `textColor` set the font size and color its texts inherit.
   `layout` "form" is macOS's grouped Form: its sections scroll inside the frame it is given, 20
-  points from its sides and 20 apart. "section" is one of them: its `sectionTitle` in bold above a
-  rounded, lightly filled group whose children are rows 10 points in from its sides, 8 above and
-  below, with a hairline between them; a labelled Toggle or Segmented there puts its label at the
+  points from its edges and 10 apart, 20 more before a titled one. "section" is one of them: its
+  `sectionTitle` in bold above a rounded, lightly filled group whose children are rows 10 points in
+  from its edges, with a hairline between them and mini switches; a labelled Toggle or Segmented there puts its label at the
   row's leading edge and the control at its trailing one, as the grouped form style does.
   With an onHover handler it raises onHover with true as the pointer enters it and false as it leaves.
 -->
@@ -22,7 +22,7 @@
   import AtomNode from './AtomNode.svelte'
   import ScrollKnob from './containers/ScrollKnob.svelte'
   import { color, paint } from './color'
-  import { accessibility, css, flexibility, frameAlignment, frameStyle, getDispatch, greedyWidth, parentAxis, setParentAxis, shadowBlur, type Axis } from './common'
+  import { accessibility, css, flexibility, frameAlignment, frameStyle, getDispatch, greedyWidth, parentAxis, setGroupedSection, setParentAxis, shadowBlur, type Axis } from './common'
   import { fontStyle } from '../design/typography'
   import { atomChildren, type PluginNode } from './types'
 
@@ -123,6 +123,8 @@
     hovered = inside
     dispatch(node, 'onHover', inside ? 'true' : 'false')
   }
+  // svelte-ignore state_referenced_locally
+  if (prop.layout === 'section') setGroupedSection()
   const formLayout = $derived(prop.layout === 'form' || prop.layout === 'section' ? prop.layout as 'form' | 'section' : undefined)
 </script>
 
@@ -137,7 +139,7 @@
     <AtomOutline {atom} />
   </div>
 {:else if formLayout === 'section'}
-  <div class="ph-atom section" data-atom={atom} {...accessibility(prop)} {role} style={css(frameStyle(prop, { axis: parent }), text)}>
+  <div class="ph-atom section" class:titled={typeof prop.sectionTitle === 'string'} data-atom={atom} {...accessibility(prop)} {role} style={css(frameStyle(prop, { axis: parent }), text)}>
     {#if typeof prop.sectionTitle === 'string'}<div class="section-title">{prop.sectionTitle}</div>{/if}
     <div class="section-rows">
       {#each atomChildren(node) as child (child.id)}<div class="section-row"><AtomNode node={child} /></div>{/each}
@@ -170,18 +172,25 @@
   .form { position: relative; display: flex; flex-direction: column; box-sizing: border-box; min-height: 0; }
   .form-viewport { flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
   .form-viewport::-webkit-scrollbar { display: none; }
-  .form-sections { display: flex; flex-direction: column; gap: 20px; padding: 18px 20px; }
-  .section { display: flex; flex-direction: column; gap: 9px; }
-  .section-title { padding-left: 10px; font-size: 13px; font-weight: 700; line-height: 16px; color: var(--ph-color-primary); }
-  .section-rows { display: flex; flex-direction: column; border-radius: 6px; background: color-mix(in srgb, var(--ph-color-primary) 5%, transparent); }
+  .form-sections { display: flex; flex-direction: column; gap: 10px; padding: 20px; }
+  .section { display: flex; flex-direction: column; gap: 10px; }
+  .section.titled:not(:first-child) { margin-top: 20px; }
+  .section-title { padding-left: 10px; font-size: 13px; font-weight: 600; line-height: 16px; color: var(--ph-color-primary); }
+  .section-rows { display: flex; flex-direction: column; border-radius: 12px; background: light-dark(rgb(0 0 0 / 0.031), rgb(255 255 255 / 0.032)); }
   .section-row {
     position: relative; display: flex; flex-direction: column; align-items: stretch; justify-content: center;
-    box-sizing: border-box; min-height: 37px; padding: 8px 10px;
+    box-sizing: border-box; min-height: 36px; padding: 10px;
   }
+  /* The hairline takes a point of its own above its row. */
+  .section-row + .section-row { min-height: 37px; padding-top: 11px; }
+  /* A row is as tall as its control makes it: a mini switch half a point more than text, a pop-up a point and a half. */
+  .section-row:has(> :global([data-atom='Toggle'])) { padding-bottom: 10.5px; }
+  .section-row:has(> :global([data-atom='Segmented'])) { min-height: 37.5px; }
   .section-row + .section-row::before {
     content: ''; position: absolute; top: 0; left: 10px; right: 10px; height: 1px;
     background: color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
   }
   .section-row > :global([data-atom='Toggle']) { flex-direction: row-reverse; justify-content: space-between; }
+  .section-row > :global([data-atom='Toggle'] .track) { translate: 0 0.5px; }
   .section-row > :global([data-atom='Segmented']) { justify-content: space-between; }
 </style>
