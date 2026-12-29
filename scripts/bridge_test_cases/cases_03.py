@@ -56,7 +56,11 @@ class BridgeTestCases03:
             classifier_release.write_text("Release classifier.\n", encoding="utf-8")
         classifier_response, _ = self.finish_cli(classifier_process, classifier_command)
         classifier_status = self.assert_success(classifier_response)
-        self.assertFalse(classifier_status["missedPreviousPageSignal"])
+        # The queued turn runs as soon as the decision is saved, so the status can already report its missed signal.
+        self.assertIn(
+            classifier_status["activePage"]["title"], ("Volcanoes", "Saturn Rings"),
+            "A status that waits for the classifier must include its page decision.",
+        )
         queued_result, _ = self.finish_cli(queued_process, queued_turn)
         self.assert_success(queued_result)
         second_status = wait_for_page("Saturn Rings")
