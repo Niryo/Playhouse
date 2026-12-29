@@ -9,4 +9,4 @@ For a pull request in `Niryo/Playhouse`, read the code changes and explain in pl
 
 Run the regular verifier agents and the CLI suite. Run only the UI cases relevant to the change. Include showcase screenshots for visible changes.
 
-Fix verifier findings and failing tests, then commit and push the fixes.
+Fix verifier findings and failing tests, then commit and push the fixes on the original pr, don't create a separate pr.
