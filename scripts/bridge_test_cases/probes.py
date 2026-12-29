@@ -17,7 +17,7 @@ CODEX_QUESTION_PROBE_NAME = "codex-question-ownership-probe"
 def codex_question_probe_build():
     """The probe's swiftc command and sources: all of PlayhouseCore, as one module, the way the
     daemon links it."""
-    command = ["xcrun", "--sdk", "macosx", "swiftc", "-parse-as-library", "-swift-version", "5", "-D", "DEBUG", "-Onone",
+    command = ["xcrun", "--sdk", "macosx", "swiftc", "-j1", "-parse-as-library", "-swift-version", "5", "-D", "DEBUG", "-Onone",
                "-package-name", "playhouse"]
     for framework in ("Foundation", "JavaScriptCore"):
         command.extend(["-framework", framework])
