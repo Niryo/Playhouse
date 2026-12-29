@@ -197,6 +197,8 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   playhouse.cli('task', 'todo', 'start', taskID, '3')
   await expect.poll(async () => await counts(2, 4) && await rowStatus(3) === 'in_progress', { timeout: 10_000 }).toBe(true)
 
+  await expect(page.getByTestId('conversation-todos-collapse'), 'The button above the list folds it.').toHaveAttribute('aria-label', 'Hide todos')
+
   // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
   const more = async () => (await page.getByTestId('conversation-todos-more').count()) ? await page.getByTestId('conversation-todos-more').textContent() : undefined
   async function shows(from: number, to: number) {

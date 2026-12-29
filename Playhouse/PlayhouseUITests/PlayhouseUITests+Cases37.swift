@@ -1871,6 +1871,8 @@ extension PlayhouseUITests {
         _ = try runCLI(["task", "todo", "start", taskID, "3"])
         XCTAssertTrue(waitUntil({ counts(2, 4) && rowStatus(3) == "in_progress" }, timeout: 10))
 
+        XCTAssertEqual(element("conversation-todos-collapse").label, "Hide todos", "The button above the list folds it.")
+
         // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
         func more() -> String? {
             let label = element("conversation-todos-more")
