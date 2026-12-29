@@ -213,6 +213,39 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
     .toBe('selectable')
   await attachScreenshot(catalog, PROPS_CASE, 'Text atom: selected text in the catalog')
 
+  // Text: AppKit's metrics. A width frames the text as SwiftUI's frame does: it hugs its widest line,
+  // rounded up to a whole pixel, in the middle of the frame, whatever `align` does to its lines.
+  const textRow = (text: string) => catalog.locator('[data-atom=Text]').filter({ hasText: text })
+  const inset = (text: string) => textRow(text).evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element.querySelector('.shifted') ?? element.firstChild!)
+    return Math.min(...[...range.getClientRects()].map(line => line.left)) - element.getBoundingClientRect().left
+  })
+  if (process.platform === 'darwin') {
+    expect(await catalog.evaluate(() => document.fonts.check('11px "System SF Mono"')), "The system's SF Mono loads from its file.").toBe(true)
+    expect(Math.abs((await box(selectable)).width - 266), 'Monospaced text has SF Mono\'s advance (0.618 em), not the bundled fallback\'s.').toBeLessThanOrEqual(1)
+    const face = (text: string) => textRow(text).evaluate(element => {
+      const style = getComputedStyle(element)
+      return { axes: style.fontVariationSettings.replaceAll('"', "'"), smoothing: style.getPropertyValue('-webkit-font-smoothing') }
+    })
+    expect(await face('Label: 10 semibold'), "Semibold draws at AppKit's weight, with its smoothing.").toEqual({ axes: "'wght' 590", smoothing: 'auto' })
+    const medium = (await face('1.2M (monospaced')).axes
+    expect(medium, "Medium monospaced text draws at AppKit's weight and stroke.").toContain("'wght' 483.54")
+    expect(medium).toContain("'YAXS' 320.7")
+    expect((await face('Detail: 10 secondary')).axes, 'Regular text sets no axes.').toBe('normal')
+    expect(Math.abs(await inset('wrap: true') - 3), 'Wrapped text sits in the middle of its 220-point frame.').toBeLessThanOrEqual(0.6)
+    expect(Math.abs(await inset('lineLimit: 2') - 3), 'Cut-off text sits there too, its ellipsis included.').toBeLessThanOrEqual(0.6)
+    for (const name of ['red', 'orange', 'blue', 'accent']) {
+      const pixels = await catalog.locator('[data-atom=Text]').filter({ hasText: new RegExp(`^${name}$`) }).first()
+        .evaluate(element => (element as HTMLElement).getBoundingClientRect().width * devicePixelRatio)
+      expect(Math.abs(pixels - Math.round(pixels)), `The text "${name}" is a whole number of pixels wide.`).toBeLessThanOrEqual(0.05)
+    }
+  }
+  const cut = await box(textRow('lineLimit: 2'))
+  expect(Math.abs(cut.height - 26), 'lineLimit keeps two lines of a longer text.').toBeLessThanOrEqual(1)
+  await showInCatalog(catalog, textRow('wrap: true'))
+  await attachScreenshot(catalog, PROPS_CASE, 'Text atom: wrapped, cut-off and monospaced text')
+
   // TextField: secure, Escape, multiline, focus requests.
   await open(catalog, 'TextField')
   const secure = catalog.getByTestId('text-field-secure')

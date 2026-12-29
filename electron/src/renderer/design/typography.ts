@@ -15,9 +15,50 @@ export const textStyles: Record<string, { size: number; weight?: string }> = {
 
 export const weights: Record<string, number> = { regular: 400, medium: 500, semibold: 600, bold: 700 }
 
+/**
+ * The variation axes AppKit sets on SF Pro and SF Mono for a named weight (CTFontCopyVariation of
+ * the system fonts), where they differ from the nominal weight's: its medium and semibold are a
+ * little lighter and narrower. They go in font-variation-settings beside the nominal font-weight,
+ * since Chromium blurs the system font at a font-weight between the named ones.
+ */
+const systemAxes: Record<string, string> = { medium: "'wght' 510", semibold: "'wght' 590" }
+const monospacedAxes: Record<string, string> = {
+  regular: "'YAXS' 324.33", medium: "'wght' 483.54, 'YAXS' 320.7", semibold: "'wght' 571.31, 'YAXS' 324.94", bold: "'wght' 683.29, 'YAXS' 335.84"
+}
+
+/** The CSS declarations for a named weight, as the platform's fonts draw it natively. */
+function weightStyle(weight: string, monospaced: boolean): string[] {
+  const nominal = `font-weight:${weights[weight] ?? 400}`
+  if (platform !== 'darwin') return [nominal]
+  // Always set: the axes are inherited, and must not outlive a weight an inner atom changes.
+  return [nominal, `font-variation-settings:${(monospaced ? monospacedAxes[weight] ?? monospacedAxes.regular : systemAxes[weight]) ?? 'normal'}`]
+}
+
 let platform = 'darwin'
 /** Set once at startup from the preload's platform. */
 export function setTypographyPlatform(value: string) { platform = value }
+
+/**
+ * The CSS width of a text that hugs its content: SwiftUI rounds it up to a whole pixel, which
+ * places what follows it in a row. `shrinks` lets it wrap or cut off in less room.
+ */
+export function huggingWidth(shrinks: boolean): string {
+  if (platform !== 'darwin') return ''
+  return `width:calc-size(${shrinks ? 'fit-content' : 'max-content'}, round(up, size, var(--ph-device-pixel)))${shrinks ? ';max-width:100%' : ''}`
+}
+
+/** The faces fonts.css loads for a platform. Without its face, text falls back silently to another font. */
+const loadedFonts: Record<string, string[]> = {
+  darwin: ['13px "System SF Mono"'], linux: ['13px "Inter Variable"', '13px "JetBrains Mono"']
+}
+
+/** Loads the platform's faces and returns the ones that failed (a blocked load, a missing file). */
+export async function loadFonts(): Promise<string[]> {
+  const fonts = loadedFonts[platform] ?? []
+  await Promise.all(fonts.map(font => document.fonts.load(font).catch(() => [])))
+  await document.fonts.ready
+  return fonts.filter(font => !document.fonts.check(font))
+}
 
 /** SF Pro's tracking in pixels per character at `size` and `weight`, which Inter needs on Linux. */
 export function tracking(size: number, weight = 'regular'): number {
@@ -58,7 +99,7 @@ export function fontStyle(props: FontProps, fallbackSize = 13): string {
   if (!style && props.size == null && props.weight == null && props.design == null && !props.monospacedDigits) return ''
   const size = style?.size ?? props.size ?? fallbackSize
   const weight = props.weight ?? style?.weight ?? 'regular'
-  const parts = [`font-size:${size}px`, `font-weight:${weights[weight] ?? 400}`]
+  const parts = [`font-size:${size}px`, ...weightStyle(weight, props.design === 'monospaced')]
   parts.push(`--ph-line-height:${lineHeight(size)}`)
   if (props.design === 'monospaced') parts.push('font-family:var(--ph-font-monospaced)')
   else if (props.design === 'rounded') parts.push('font-family:var(--ph-font-rounded)')

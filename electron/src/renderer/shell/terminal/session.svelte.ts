@@ -9,6 +9,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import '@xterm/xterm/css/xterm.css'
 import type { TerminalPane, TerminalSession } from '../../../api'
+import { loadFonts } from '../../design/typography'
 import { terminalTheme } from './theme'
 
 export type PaneView = {
@@ -72,6 +73,10 @@ export class TerminalSessionView {
 
   /** Starts the shells the first time; later calls follow the task's worktrees and keep running shells. */
   async open() {
+    // xterm measures its cell once, when it opens.
+    await loadFonts()
+    // Closed meanwhile: shells started now would have nothing to end them.
+    if (this.closed) return
     this.apply(await window.playhouse.openTerminal(this.taskID, this.size()))
   }
 
