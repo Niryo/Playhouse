@@ -3,8 +3,8 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, type Playhouse } from './playhouse'
-import { chooseMenuItem, ownsMenuBar } from './screen'
+import { captureDirectory, expect, type Playhouse } from './playhouse'
+import { captureScreen, chooseMenuItem, ownsMenuBar } from './screen'
 
 /**
  * The Linux title bar's path to each menu bar command: Linux has no menu bar, so a person opens
@@ -147,4 +147,18 @@ export function expectRenderErrors(playhouse: Playhouse, cases: [string, string]
     const failed = renderPluginSource(playhouse, source, true)
     expect(failed.errors.some(error => error.includes(message)), `${source} reports ${message}: ${JSON.stringify(failed.errors)}`).toBe(true)
   }
+}
+
+/** Include the system title bar at the same frame as the native catalog reference. */
+export async function captureCatalogFrame(app: ElectronApplication, catalog: Page, id: string, name: string) {
+  if (process.platform !== 'darwin') return
+  const bounds = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('#catalog'))!
+    win.setSize(1114, 680)
+    win.focus()
+    return win.getBounds()
+  })
+  await expect.poll(() => catalog.evaluate(() => globalThis.innerWidth)).toBe(1114)
+  await catalog.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  captureScreen(bounds, join(captureDirectory(id), name + '.png'))
 }

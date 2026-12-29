@@ -21,11 +21,14 @@
     native: Snippet
   } = $props()
 
+  let available = $state(0)
   const tree = $derived.by(() => {
     const b = new TreeBuilder()
+    const columnWidth = id === 'repository-chips' && available
+      ? Math.min(width, Math.max(320, Math.floor((available - 76) / 2))) : width
     const columns = [
-      comparisonColumn(b, javaScriptTitle, width, `plugin-catalog-js-${id}`, [b.slot('js')]),
-      comparisonColumn(b, nativeTitle, width, `plugin-catalog-native-${id}`, [b.slot('native')])
+      comparisonColumn(b, javaScriptTitle, columnWidth, `plugin-catalog-js-${id}`, [b.slot('js')]),
+      comparisonColumn(b, nativeTitle, columnWidth, `plugin-catalog-native-${id}`, [b.slot('native')])
     ]
     return pageColumn(b, title, stacked ? columns : [comparisonRow(b, columns)])
   })
@@ -37,4 +40,4 @@
 {#snippet js()}<CatalogSurface {page} />{/snippet}
 {#snippet nativeSide()}{@render native()}{/snippet}
 
-<AtomNode node={tree} />
+<div bind:clientWidth={available}><AtomNode node={tree} /></div>

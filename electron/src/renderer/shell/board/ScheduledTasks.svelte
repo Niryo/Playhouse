@@ -186,4 +186,4 @@
 </script>
 
 <AtomNode node={built.tree} />
-{#if confirm}<Alert alert={confirm} close={() => { confirm = undefined }} />{/if}
+{#if confirm}<Alert surfaceID="plugin-surface-scheduled-tasks" alert={confirm} close={() => { confirm = undefined }} />{/if}

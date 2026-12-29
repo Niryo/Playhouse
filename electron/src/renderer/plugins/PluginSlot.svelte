@@ -123,4 +123,4 @@
 {/snippet}
 
 {#if built.tree}<AtomNode node={built.tree} />{/if}
-{#if alert}<Alert {alert} close={() => { confirmation = undefined }} />{/if}
+{#if alert}<Alert surfaceID={`plugin-surface-${popover}`} {alert} close={() => { confirmation = undefined }} />{/if}

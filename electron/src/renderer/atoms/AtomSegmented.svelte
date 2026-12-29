@@ -1,7 +1,7 @@
 <!--
   Segmented (AtomSegmented): AppKit's segmented control (a Bits UI RadioGroup, so the arrow keys
   move the choice). It is controlled: `selected` is what it shows and choosing a segment raises
-  onChange with its value. The segments share one width, the widest label's (at least 65 points),
+  onChange with its value. The segments share one width, the widest label's,
   and the chosen one takes the control accent with a white label; a divider separates two
   unchosen neighbours. It is as wide as its segments: a `width` frames it, centered, as the native
   control keeps its own size. `style` "menu" shows the choice as a pop-up button (a menu of the
@@ -119,7 +119,7 @@
     position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
     margin: 0; padding: 0 10px; border: none; background: none; color: inherit; font: inherit; white-space: nowrap; cursor: pointer;
   }
-  .segmented-root :global(.segmented .ph-segment) { min-width: 65px; height: 24px; border-radius: 6px; }
+  .segmented-root :global(.segmented .ph-segment) { min-width: max-content; height: 24px; border-radius: 6px; }
   .segmented-root :global(.segmented .ph-segment.chosen) { background: var(--ph-control-accent); color: #ffffff; }
   .segmented-root :global(.segmented .ph-segment.divided)::before {
     content: ''; position: absolute; left: -0.5px; top: 5px; bottom: 5px; width: 1px;

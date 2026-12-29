@@ -242,6 +242,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await openSkillsPage(page)
     const kinds = page.getByTestId('skills-kind-picker')
     await expect(kinds).toBeVisible()
+    expect((await kinds.boundingBox())!.width).toBeLessThan(195)
     expect((await kinds.boundingBox())!.height, 'The Skills, Rules, and MCP labels fit on one line.').toBeLessThanOrEqual(34)
     await settle(page)
     await capture('skills', theme)
@@ -366,6 +367,17 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const renameInk = renameRow.runs[0] ?? []
   expect(renameInk.length >= 2 && renameInk[0] >= 10 && renameInk[0] <= 28 && renameInk[1] >= 32 && renameInk[1] <= 48,
     `The Rename row shows its icon 10–28 points in, then its title 32–48 points in: ${renameInk}`).toBe(true)
+  expect(menuBox.width).toBeLessThan(145)
+  const starts = await menu.locator('.ph-card-menu-item').evaluateAll(rows => rows.map(row => {
+    const range = document.createRange()
+    range.selectNodeContents(row.lastChild!)
+    return range.getBoundingClientRect().left
+  }))
+  expect(new Set(starts).size).toBe(1)
+  await expect(menu.locator('[data-destructive]')).toHaveCSS('color', await menu.evaluate(node => getComputedStyle(node).color))
+  await expect(rename.locator('.menu-icon')).toHaveCSS('color', 'rgb(0, 122, 204)')
+  await expect(menu).toHaveCSS('border-radius', '12px')
+  await expect(menu).toHaveCSS('box-shadow', /inset/)
   await crop(menu, 'task-context-menu')
   await crop(rename, 'element-menu-row')
   await rename.click()
@@ -377,13 +389,30 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await expectSpread(save)
     await expect(save).toHaveCSS('background-color', 'rgb(0, 122, 204)')
   }
+  const checkSheet = async () => {
+    const sheet = page.locator('.ph-modal')
+    await expect(sheet).toHaveCSS('background-color', 'rgb(36, 40, 42)')
+    await expect(sheet).toHaveCSS('box-shadow', /inset/)
+    await expect(page.locator('.ph-modal-backdrop')).toHaveCSS('background-color', 'rgba(22, 23, 24, 0.61)')
+    await expect(sheet.locator('input:focus, button:focus')).toHaveCount(1)
+    expect(await sheet.evaluate(node => {
+      const active = node.querySelector(':focus')!
+      return getComputedStyle(active).outlineStyle === 'solid' || getComputedStyle(active.closest('label') ?? active).boxShadow !== 'none'
+    })).toBe(true)
+    await expect(sheet).toHaveCSS('border-radius', '24px')
+    await expect(sheet.locator('input:focus, button:focus')).toHaveCount(1)
+  }
+  await checkSheet()
   await capture('rename-sheet', 'dark')
+  await page.keyboard.type('Replacement')
+  await expect(page.locator('.ph-modal input:focus')).toHaveValue('Replacement')
   await page.keyboard.press('Escape')
   await expect(renameField).toHaveCount(0, { timeout: 5_000 })
   await (await rightClickCard('edit-task-labels-menu-item')).click()
   const labelsSheet = page.getByTestId('task-labels')
   await expect(labelsSheet).toBeVisible({ timeout: 5_000 })
   await settle(page)
+  await checkSheet()
   await capture('labels-sheet', 'dark')
   await page.getByTestId('task-labels-close').click()
   await expect(labelsSheet).toHaveCount(0, { timeout: 5_000 })
@@ -391,6 +420,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const epicPicker = page.getByTestId('epic-picker')
   await expect(epicPicker).toBeVisible({ timeout: 5_000 })
   await settle(page)
+  await checkSheet()
   await capture('add-to-epic', 'dark')
   await page.getByTestId('epic-picker-close').click()
   await expect(epicPicker).toHaveCount(0, { timeout: 5_000 })
@@ -399,6 +429,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const tokenStatsEmpty = page.getByTestId('token-stats-empty')
   await expect(tokenStatsEmpty).toBeVisible({ timeout: 10_000 })
   await settle(page)
+  await checkSheet()
   await capture('token-stats', 'dark')
   await page.getByTestId('close-token-stats-button').click()
   await expect(tokenStatsEmpty).toHaveCount(0, { timeout: 5_000 })
@@ -668,6 +699,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const claudeChoice = page.getByTestId('conversation-provider-claude')
   await expect(claudeChoice).toBeVisible({ timeout: 5_000 })
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
+  expect((await frame(page.getByRole('menu').filter({ has: claudeChoice }))).width).toBeLessThan(160)
+  const providerPanel = page.getByRole('menu').filter({ has: claudeChoice })
+  await expect(providerPanel).toHaveCSS('border-radius', '10px')
+  await expect(providerPanel).toHaveCSS('box-shadow', /inset/)
+  await expect(providerPanel.locator('[data-icon="checkmark"]').first()).toHaveCSS('color', 'rgb(0, 122, 204)')
   await crop(page.getByRole('menu').filter({ has: claudeChoice }), 'provider-picker')
   await page.keyboard.press('Escape')
   await expect(claudeChoice).toHaveCount(0, { timeout: 5_000 })
@@ -678,6 +714,9 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   // The native crop is the popover's window, which leaves its arrow and shadow 13 points on every side.
   if (!linux) await expectSpread(page.getByTestId('model-picker-popover').locator('[data-icon="checkmark"]').first())
   const picker = await frame(page.getByTestId('model-picker-popover'))
+  await expect(page.getByTestId('model-picker-popover').getByRole('separator')).toHaveCSS('height', '1px')
+  expect(picker.width).toBe(320)
+  expect((await frame(page.getByTestId('model-picker-popover').getByRole('button').first())).height).toBe(32)
   const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
   if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })
   await page.getByTestId('model-picker-menu').click()
@@ -689,6 +728,22 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(catalog.getByTestId('plugin-catalog-atom-Stack')).toBeVisible({ timeout: 10_000 })
   await settle(catalog)
   // The whole window with its title bar, at the size of the native capture (macOS; X11 captures the page).
+  if (!linux) {
+    await expect(catalog.locator('html')).toHaveCSS('color-scheme', 'light')
+    await expect(catalog.locator('nav')).toHaveCSS('background-color', 'rgb(239, 245, 250)')
+    const titleBar = catalog.getByTestId('catalog-title-bar')
+    await expect(titleBar).toHaveText('Plugin Catalog')
+    await expect(titleBar).toHaveCSS('height', '52px')
+    await expect(titleBar).toHaveCSS('color', 'rgb(71, 71, 71)')
+    const toggle = titleBar.getByRole('button', { name: 'Toggle sidebar' })
+    await toggle.click()
+    await expect(catalog.locator('nav')).toBeHidden()
+    await toggle.click()
+    await expect(catalog.locator('nav')).toBeVisible()
+    await expect(catalog.locator('nav')).toHaveCSS('scrollbar-width', 'none')
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+      .find(w => w.webContents.getURL().endsWith('#catalog'))!.getSize())).toEqual([1000, 760])
+  }
   const catalogFrame = await app.evaluate(({ BrowserWindow }, size) => {
     const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))!
     if (size) window.setSize(size.width, size.height)
