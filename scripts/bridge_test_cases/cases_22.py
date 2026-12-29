@@ -1075,6 +1075,112 @@ Playhouse.render(h(Page));
         self.assertEqual(local["hostCalls"][1]["error"]["code"], "invalid_argument")
         with urllib.request.urlopen(f"{base}/requests", timeout=10) as response:
             self.assertEqual(len(json.loads(response.read())), before + 1, "Only the mount's greeting reached the server; file:// made no request.")
+    # case-contract: test_plugin_shell_runs_bash_commands | Plugins have Playhouse.shell.run(command, {args, cwd, env, stdin, timeout}), the bridge's shell.run and the CLI's shell run, which runs a bash command as the user in the daemon from every placement and from a plugin's background half. It resolves with {stdout, stderr, exitCode, truncated}: a command run on mount in the plugin's folder shows the file it read; args reach the command as $1 without being evaluated, beside an environment variable and standard input; a failing command still resolves, with its exit code and both outputs; and a command writes a real file. A command that outlives its timeout is stopped with everything it started and rejects with timeout, and a cwd that isn't a folder rejects with invalid_argument. A state change made from the plugin's surface or the CLI wakes its background half, which runs a command and saves its output. `plugin refresh` keeps a plugin that runs a command on mount valid without running it. `plugin render` records each call in hostCalls as shell.run, and --mock answers it without running anything. A command runs in the home folder unless told otherwise. shell.run reports a signal as 128 plus its number, cuts each output at 10 MB with truncated true, answers when bash ends though a background process still holds its output, stops running commands when the daemon stops, and refuses an empty command, a relative cwd, args or env that aren't strings, a NUL character and a timeout outside 0 to 600 seconds; the CLI resolves a relative --cwd against its own folder. In the window a page plugin from the board's sidebar shows the mount's output and each button's result.
+    def test_plugin_shell_runs_bash_commands(self):
+        folder = self.plugins_folder() / "shell-runner"
+        self.write_installed_plugin("shell-runner", f"var FOLDER = {json.dumps(str(folder))};\n" + self.PLUGIN_SHELL_SOURCE,
+                                    placement="mainSidebar", presentation="page", manifest={"events": ["plugin.stateChanged"]})
+        (folder / "greeting.txt").write_text("hello from bash\n", encoding="utf-8")
+        plugins = [plugin for plugin in self.assert_success(self.call_cli("plugin", "refresh")[0])["plugins"] if not plugin["builtIn"]]
+        self.assertEqual([(plugin["id"], plugin["valid"], plugin["errors"]) for plugin in plugins], [("shell-runner", True, [])],
+                         "A plugin that runs a command on mount stays valid.")
+        self.assertFalse((folder / "runs.txt").exists(), "Validating a plugin runs none of its commands.")
+
+        def press(event, *options, status):
+            rendered = self.assert_success(self.call_cli("plugin", "render", "--plugin", "shell-runner", "--event", f"{event}:onPress", *options)[0])
+            self.assertEqual(rendered["errors"], [])
+            self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "shell-status")), status)
+            self.assertEqual([(call["kind"], call["name"]) for call in rendered["hostCalls"]], [("bridge", "shell.run")] * 2)
+            return rendered
+
+        values = press("shell-values", status="a b $(exit 9), hi, piped")
+        self.assertEqual(self.plugin_text(self.plugin_node(values["tree"], "shell-greeting")), "hello from bash")
+        self.assertEqual((folder / "runs.txt").read_text(encoding="utf-8"), "ran\n", "The mount's command ran once, in the plugin's folder.")
+        self.assertEqual(values["hostCalls"][1]["arguments"], {
+            "pluginID": "shell-runner", "command": 'printf "%s, %s, " "$1" "$GREETING"; cat',
+            "args": ["a b $(exit 9)"], "env": {"GREETING": "hi"}, "stdin": "piped",
+        })
+        self.assertEqual(values["hostCalls"][1]["result"], {"stdout": "a b $(exit 9), hi, piped", "stderr": "", "exitCode": 0, "truncated": False})
+
+        failed = press("shell-fail", status="3 partial broken")
+        self.assertTrue(failed["hostCalls"][1]["ok"], "A command that fails still answers.")
+
+        press("shell-write", "--mock", 'shell.run={"stdout":"","stderr":"","exitCode":7,"truncated":false}', status="wrote 7")
+        self.assertFalse((folder / "made.txt").exists(), "A mocked command doesn't run.")
+        press("shell-write", status="wrote 0")
+        self.assertEqual((folder / "made.txt").read_text(encoding="utf-8"), "made by bash\n")
+
+        stopped = press("shell-timeout", status="error: timeout")
+        self.assertEqual(stopped["hostCalls"][1]["error"]["code"], "timeout")
+        sleeper = int((folder / "sleeper.txt").read_text(encoding="utf-8"))
+
+        def is_gone(pid):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            return False
+        self.wait_for(lambda: is_gone(sleeper), "A timeout also stops what the command started.")
+
+        press("shell-invalid", status="error: invalid_argument")
+
+        # The background half hears the state change in the daemon and runs its own command.
+        self.assert_success(self.call_cli("plugin", "state", "--id", "shell-runner", "--key", "ask", "--value", '"background"')[0])
+
+        def answer():
+            return self.assert_success(self.call_cli("plugin", "state", "--id", "shell-runner")[0])["state"].get("answer")
+        self.wait_for(lambda: answer() == "background half", "The background half saves its command's output.")
+
+        # The CLI's own command, against the same runner.
+        def shell(*arguments):
+            return self.assert_success(self.call_cli("shell", "run", *arguments)[0])
+        home = shell("--command", 'pwd -P; echo ~')["stdout"].splitlines()
+        self.assertEqual(home[0], os.path.realpath(home[1]), "A command runs in the home folder by default.")
+        self.assertEqual(shell("--command", 'pwd; echo "$1 $2 $NAME"; cat', "--cwd", folder, "--arg", "one", "--arg", "two", "--env", "NAME=a=b", "--stdin", "in")["stdout"],
+                         f"{os.path.realpath(folder)}\none two a=b\nin")
+        self.assertEqual(shell("--command", "kill -9 $$")["exitCode"], 137)
+        flood = shell("--command", "yes | head -c 12000000")
+        self.assertEqual((len(flood["stdout"]), flood["truncated"], flood["exitCode"]), (10 * 1024 * 1024, True, 0))
+        started = time.monotonic()
+        left = shell("--command", "sleep 30 & echo $!")
+        self.assertLess(time.monotonic() - started, 20, "A process left in the background doesn't hold up the answer.")
+        os.kill(int(left["stdout"]), signal.SIGKILL)
+        self.assertEqual(shell("--command", "pwd -P", "--cwd", "~")["stdout"], home[0] + "\n")
+        relative = os.path.relpath(folder)
+        self.assertEqual(shell("--command", "pwd -P", "--cwd", relative)["stdout"].strip(), os.path.realpath(folder), "The CLI resolves a relative folder.")
+        # Bash ignores SIGTERM here, and its child leads a process group of its own.
+        stubborn = folder / "stubborn.txt"
+        self.assert_failure(self.call_cli("shell", "run", "--command", 'trap "" TERM; set -m; sleep 60 & echo $! > "$1"; wait; sleep 60',
+                                          "--arg", stubborn, "--timeout", "1", expected_status=1)[0], "timeout")
+        self.wait_for(lambda: is_gone(int(stubborn.read_text(encoding="utf-8"))), "A child in its own group is stopped too.")
+        # A daemon that stops takes its running commands with it, since their timeouts end too.
+        private = {"PLAYHOUSE_BRIDGE_SERVICE_NAME": f"{arguments.service_name}.shell-{uuid.uuid4().hex[:8]}"}
+        orphan = folder / "orphan.txt"
+
+        def run_until_shutdown():
+            try:
+                self.call_cli("shell", "run", "--command", 'echo $$ > "$1"; sleep 60; true', "--arg", orphan, extra_environment=private)
+            except AssertionError:
+                pass  # The daemon goes away without an answer.
+        running = threading.Thread(target=run_until_shutdown, daemon=True)
+        running.start()
+        self.wait_for(lambda: orphan.exists() and orphan.read_text(encoding="utf-8").strip(), "The command starts.")
+        self.assert_success(self.call_cli("daemon", "shutdown", extra_environment=private)[0])
+        self.wait_for(lambda: is_gone(int(orphan.read_text(encoding="utf-8"))), "Stopping the daemon stops its running command.")
+        running.join(30)
+        self.assertFalse(running.is_alive(), "The caller hears that the daemon went away.")
+        for refused in (["--command", " "], ["--command", "pwd", "--cwd", folder / "missing"], ["--command", "pwd", "--timeout", "0"], ["--command", "pwd", "--timeout", "601"]):
+            self.assert_failure(self.call_cli("shell", "run", *refused, expected_status=2)[0], "invalid_argument")
+        # What the CLI's flags can't express, a plugin can still send.
+        source = """
+        var results = [];
+        [{ args: [1] }, { args: "one" }, { env: { N: 1 } }, { cwd: "relative" }, { timeout: "soon" }, { args: ["a" + String.fromCharCode(0)] }].reduce(function (before, options) {
+          return before.then(function () { return Playhouse.shell.run("pwd", options); }).then(function () { results.push("ran"); }, function (error) { results.push(error.code); });
+        }, Promise.resolve()).then(function () { Playhouse.render(h(Text, { testID: "refusals" }, results.join(" "))); });
+        """
+        rendered = self.assert_success(self.render_plugin(source))
+        self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "refusals")), " ".join(["invalid_argument"] * 6))
+        self.assertIn(("shell-runner", "timeout"), [(event.get("pluginID"), event.get("outcome")) for event in self.diagnostic_events() if event.get("event") == "shell.run.finished"])
     # case-contract: test_plugin_image_atom_loads_caches_and_falls_back | An Image atom shows a picture its window loads natively from its url. An installed page plugin's circular 48-point Image of a PNG served over http from 127.0.0.1 draws the picture's red and blue halves clipped to a circle and is one accessibility element with its label, a 64 by 32 file:// Image draws the same PNG from the plugin's folder with its corners rounded, an unlabeled Image of the same URL is decorative (hidden from accessibility), and an Image whose URL answers with something that isn't a picture, or whose server refuses the connection, draws its placeholder symbol instead, with no plugin error. The window loads the served picture once: the copies mounted together share one request, and a second copy mounted by a re-render (the readout reads Copies: 2) and the page closed and opened again draw it with no further request to the server, which marks it no-store; the failed URL isn't asked for again at once either. The Plugin Catalog's Image page draws a data:image picture filled (covering its 64-point square, cropped), fitted (letterboxed inside it), clipped to a circle and with rounded corners, shows the failing URL's placeholder symbol, and keeps its unlabeled Image out of accessibility. `plugin render` reports the plugin's Image nodes and their props (url, size, width and height, circle, cornerRadius, contentMode, placeholder, label) without loading any picture, the added copy is one commit that creates one Image and changes the readout, and the catalog page renders without errors. An Image url that isn't an absolute https, http, file or data:image URL (ftp, a relative path, a data URL of text, an https URL with no host), a missing url, a mistyped size, circle or contentMode, a child, or an event is reported in errors with exit 1, naming the prop and what is wrong.
     def test_plugin_image_atom_loads_caches_and_falls_back(self):
         base, closed = self.start_plugin_fetch_server()

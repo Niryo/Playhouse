@@ -2094,6 +2094,47 @@ extension PlayhouseUITests {
         press("fetch-file", expecting: "error: invalid_argument", "A file URL is refused.")
         attachScreenshot(named: "A plugin's fetch refused for a file URL")
     }
+    // case-contract: test_plugin_shell_runs_bash_commands | Plugins have Playhouse.shell.run(command, {args, cwd, env, stdin, timeout}), the bridge's shell.run and the CLI's shell run, which runs a bash command as the user in the daemon from every placement and from a plugin's background half. It resolves with {stdout, stderr, exitCode, truncated}: a command run on mount in the plugin's folder shows the file it read; args reach the command as $1 without being evaluated, beside an environment variable and standard input; a failing command still resolves, with its exit code and both outputs; and a command writes a real file. A command that outlives its timeout is stopped with everything it started and rejects with timeout, and a cwd that isn't a folder rejects with invalid_argument. A state change made from the plugin's surface or the CLI wakes its background half, which runs a command and saves its output. `plugin refresh` keeps a plugin that runs a command on mount valid without running it. `plugin render` records each call in hostCalls as shell.run, and --mock answers it without running anything. A command runs in the home folder unless told otherwise. shell.run reports a signal as 128 plus its number, cuts each output at 10 MB with truncated true, answers when bash ends though a background process still holds its output, stops running commands when the daemon stops, and refuses an empty command, a relative cwd, args or env that aren't strings, a NUL character and a timeout outside 0 to 600 seconds; the CLI resolves a relative --cwd against its own folder. In the window a page plugin from the board's sidebar shows the mount's output and each button's result.
+    func test_plugin_shell_runs_bash_commands() throws {
+        let folder = pluginsFolder.appendingPathComponent("shell-runner", isDirectory: true)
+        let path = String(decoding: try JSONEncoder().encode(folder.path), as: UTF8.self)
+        try writeInstalledPlugin("shell-runner", source: "var FOLDER = \(path);\n" + Self.pluginShellSource, placement: "mainSidebar",
+                                 presentation: "page", icon: "terminal", extra: ["events": ["plugin.stateChanged"]])
+        try "hello from bash\n".write(to: folder.appendingPathComponent("greeting.txt"), atomically: true, encoding: .utf8)
+        func contents(_ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+        launchApp(defaultParent: fixture.parent.path)
+        let plugins = try XCTUnwrap((try runCLI(["plugin", "refresh"])["result"] as? [String: Any])?["plugins"] as? [[String: Any]])
+        XCTAssertEqual(plugins.filter { $0["builtIn"] as? Bool != true }.map { $0["valid"] as? Bool }, [true], "A plugin that runs a command on mount stays valid: \(plugins)")
+        XCTAssertNil(contents("runs.txt"), "Validating a plugin runs none of its commands.")
+
+        let entry = element("plugin-entry-shell-runner")
+        XCTAssertTrue(entry.waitToExist(timeout: 15))
+        entry.click()
+        let page = element("plugin-surface-shell-runner")
+        XCTAssertTrue(page.waitToExist(timeout: 10), "The shell plugin opens.")
+        XCTAssertTrue(waitForStableFrame(page), "The page finishes sliding in before it is clicked.")
+        let greeting = page.descendants(matching: .any)["shell-greeting"]
+        XCTAssertTrue(waitUntil({ self.pluginText(greeting) == "hello from bash" }, timeout: 15), "The command run on mount shows the file it read.")
+        XCTAssertEqual(contents("runs.txt"), "ran\n", "The mount's command ran once, in the plugin's folder.")
+        let status = page.descendants(matching: .any)["shell-status"]
+        func press(_ testID: String, expecting expected: String, _ message: String) {
+            page.descendants(matching: .any)[testID].click()
+            XCTAssertTrue(waitUntil({ self.pluginText(status) == expected }, timeout: 15), "\(message) Status: \(pluginText(status))")
+        }
+        press("shell-values", expecting: "a b $(exit 9), hi, piped", "An argument, a variable and standard input reach the command unevaluated.")
+        attachAppWindowScreenshot(named: "A plugin page showing a bash command's output")
+        press("shell-fail", expecting: "3 partial broken", "A failing command resolves with its exit code and both outputs.")
+        attachAppWindowScreenshot(named: "A plugin page showing a failed command's exit code and output")
+        press("shell-write", expecting: "wrote 0", "A command writes a file.")
+        XCTAssertEqual(contents("made.txt"), "made by bash\n")
+        press("shell-timeout", expecting: "error: timeout", "A command that outlives its timeout is stopped.")
+        press("shell-invalid", expecting: "error: invalid_argument", "A folder that doesn't exist is refused.")
+        let background = page.descendants(matching: .any)["shell-background"]
+        XCTAssertEqual(pluginText(background), "not asked")
+        press("shell-ask", expecting: "asked", "The surface saves a value.")
+        XCTAssertTrue(waitUntil({ self.pluginText(background) == "background half" }, timeout: 20), "The background half's command output reaches the open page.")
+        attachAppWindowScreenshot(named: "A plugin page showing what its background half's command printed")
+    }
     // case-contract: test_plugin_image_atom_loads_caches_and_falls_back | An Image atom shows a picture its window loads natively from its url. An installed page plugin's circular 48-point Image of a PNG served over http from 127.0.0.1 draws the picture's red and blue halves clipped to a circle and is one accessibility element with its label, a 64 by 32 file:// Image draws the same PNG from the plugin's folder with its corners rounded, an unlabeled Image of the same URL is decorative (hidden from accessibility), and an Image whose URL answers with something that isn't a picture, or whose server refuses the connection, draws its placeholder symbol instead, with no plugin error. The window loads the served picture once: the copies mounted together share one request, and a second copy mounted by a re-render (the readout reads Copies: 2) and the page closed and opened again draw it with no further request to the server, which marks it no-store; the failed URL isn't asked for again at once either. The Plugin Catalog's Image page draws a data:image picture filled (covering its 64-point square, cropped), fitted (letterboxed inside it), clipped to a circle and with rounded corners, shows the failing URL's placeholder symbol, and keeps its unlabeled Image out of accessibility. `plugin render` reports the plugin's Image nodes and their props (url, size, width and height, circle, cornerRadius, contentMode, placeholder, label) without loading any picture, the added copy is one commit that creates one Image and changes the readout, and the catalog page renders without errors. An Image url that isn't an absolute https, http, file or data:image URL (ftp, a relative path, a data URL of text, an https URL with no host), a missing url, a mistyped size, circle or contentMode, a child, or an event is reported in errors with exit 1, naming the prop and what is wrong.
     func test_plugin_image_atom_loads_caches_and_falls_back() throws {
         let server = try PluginFetchServer()

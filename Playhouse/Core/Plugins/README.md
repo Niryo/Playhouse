@@ -471,6 +471,7 @@ Installed plugins also get host calls. Each returns a Promise:
 | Call | What it does |
 | --- | --- |
 | `Playhouse.bridge(command, arguments)` | Full app access: any bridge command the CLI sends (`"task.list"`, `"task.rename"`, `"conversation.send"`, …) except `plugin.render`, which would recurse. It resolves with the command's result, or rejects with an Error carrying `code` and `message`. In the app it goes through `DaemonClient`; in `plugin render`, through the daemon's own `PlayhouseBridgeRuntime` |
+| `Playhouse.shell.run(command, {args, cwd, env, stdin, timeout})` | Runs a bash command as the user and resolves with its `{stdout, stderr, exitCode, truncated}` (see "Running shell commands") |
 | `Playhouse.setState(key, value)` | Saves one of the plugin's values, which come back as `props.state`; `plugin.state.set` with the plugin's id |
 | `Playhouse.ui.close()` | Closes the surface |
 | `Playhouse.ui.openTask(taskID)` | Opens a task; a page plugin stays open behind it, so closing the task returns to the page |
@@ -689,6 +690,44 @@ Code is the default, since a plugin's MCP servers (claude.ai connectors among
 them) are configured per provider. A manifest's `mcpTools`, when present, lists
 the only tools the plugin calls; any other is `permission_denied`. It catches
 mistakes and is not a security boundary.
+
+#### Running shell commands
+
+`Playhouse.shell.run(command, {args, cwd, env, stdin, timeout})` (the bridge's
+`shell.run`, with `pluginID` filled in; the CLI's `shell run --command <bash
+command> [--arg <value>...] …`) runs `command` with `/bin/bash -c` as the user,
+from every placement and from a background half. It resolves with `{stdout,
+stderr, exitCode, truncated}`, also when the command fails: check `exitCode`
+(128 plus the signal for a command a signal ended).
+
+- `args` are the command's `$1`, `$2` and so on. Pass task titles, paths and
+  anything else a plugin didn't write itself through them (quoted, `"$1"`)
+  rather than building them into the command, where bash would evaluate them.
+- `cwd` is an absolute folder, or one under `~`; the home folder by default. A
+  task's worktree is `Playhouse.props.repositories[0].worktreePath`.
+- `env` adds variables to the daemon's environment, whose `PATH` also gets
+  Homebrew's folder and `~/.local/bin`. The user's shell profile isn't read.
+- `stdin` is text; without it the command reads nothing.
+- `timeout` is in seconds, 60 by default and 600 at most. A command that runs
+  past it is stopped with the processes it started, except one that detached
+  itself from it completely (its own session and no living parent).
+
+Each output is text, read as UTF-8 and cut at 10 MB (`truncated`). A process
+the command leaves in the background keeps running, but its output closes soon
+after bash exits and writing to it then ends the process, so redirect it. Errors: `invalid_argument` (an empty
+command, a `cwd` that isn't a folder, a bad option), `timeout` and
+`operation_failed` (bash couldn't start).
+
+`PluginShell` (`Services/PluginShell.swift`) runs it in the daemon, so it
+finishes even if the surface that asked closes. A daemon that exits, for an
+update say, stops the commands still running. Diagnostics record how it ended
+(`shell.run.finished`), never the command or its output. `plugin render`,
+`plugin service` and the plugin editor's preview run commands for real unless
+`--mock 'shell.run={"stdout":"…","stderr":"","exitCode":0,"truncated":false}'`
+answers them; `plugin refresh` runs none (`unavailable`). A background handler
+still has its 60 seconds, whatever the command's `timeout`. There is no sandbox
+and no permission prompt: a plugin has the user's full access here, as it does
+through `Playhouse.bridge`.
 
 #### Running an agent
 

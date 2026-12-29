@@ -967,6 +967,29 @@ extension PlayhouseCLI {
             default:
                 throw CLIError.unknownCommand(args)
             }
+        case "shell":
+            guard rest.first == "run" else { throw CLIError.unknownCommand(args) }
+            let flags = try parseFlags(Array(rest.dropFirst()), valueFlags: ["--command", "--arg", "--cwd", "--env", "--stdin", "--timeout", "--plugin"])
+            var arguments: [String: BridgeValue] = ["command": .string(try requiredFlag("--command", flags: flags).first!)]
+            arguments["args"] = flags["--arg"].map { .array($0.map(BridgeValue.string)) }
+            arguments["cwd"] = flags["--cwd"]?.first.map { path in
+                .string(URL(fileURLWithPath: (path as NSString).expandingTildeInPath, relativeTo: URL(fileURLWithPath: FileManager.default.currentDirectoryPath)).standardizedFileURL.path)
+            }
+            if let entries = flags["--env"] {
+                var variables: [String: BridgeValue] = [:]
+                for entry in entries {
+                    guard let index = entry.firstIndex(of: "="), index != entry.startIndex else { throw CLIError.usage("Use --env NAME=value.") }
+                    variables[String(entry[..<index])] = .string(String(entry[entry.index(after: index)...]))
+                }
+                arguments["env"] = .object(variables)
+            }
+            arguments["stdin"] = flags["--stdin"]?.first.map(BridgeValue.string)
+            arguments["pluginID"] = flags["--plugin"]?.first.map(BridgeValue.string)
+            if let timeout = flags["--timeout"]?.first {
+                guard let seconds = Double(timeout), seconds.isFinite else { throw CLIError.usage("--timeout is a number of seconds.") }
+                arguments["timeout"] = .decimal(seconds)
+            }
+            return BridgeRequest(command: "shell.run", arguments: arguments)
         case "usage":
             switch rest.first {
             case "get":

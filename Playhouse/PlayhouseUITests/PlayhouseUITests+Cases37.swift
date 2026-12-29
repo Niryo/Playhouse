@@ -898,22 +898,34 @@ extension PlayhouseUITests {
         XCTAssertEqual(try epicCLI(["epic", "create", "--title", "Crowded"])["colorIndex"] as? Int, 2)
     }
 
-    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
+    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. A member given a repeating schedule is off the board, so its epic neither lists nor counts it until the schedule is removed, and deleting the epic with its Backlog tasks keeps it scheduled, with no epic. An epic marked done without its repeating schedule returns to the Backlog, needing a new Mark Done, once that schedule becomes a task again. Deleting an unknown epic is rejected.
     func test_epic_delete_keeps_or_deletes_its_tasks() throws {
         launchApp(defaultParent: fixture.parent.path)
         let keptTitles = ["Kept task one", "Kept task two"]
         let memberTitles = ["Backlog member", "Review member", "Done member", "In Progress member"]
-        for title in keptTitles + memberTitles + ["Bystander task"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
+        for title in keptTitles + memberTitles + ["Bystander task", "Scheduled member"] { try createTaskFixture(title: title, roots: [fixture.primary.path]) }
         let kept = try keptTitles.map { try taskID(named: $0) }
         let members = try memberTitles.map { try taskID(named: $0) }
+        let scheduled = try taskID(named: "Scheduled member")
         let keeping = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Keep my tasks", "--task", kept[0], "--task", kept[1]])["id"] as? String)
-        let deleting = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Delete my tasks", "--task", members[0], "--task", members[1], "--task", members[2], "--task", members[3]])["id"] as? String)
+        let deleting = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Delete my tasks", "--task", members[0], "--task", members[1], "--task", members[2], "--task", members[3], "--task", scheduled])["id"] as? String)
         try seedTaskStatus("Review", taskIDs: [members[1]])
         try seedTaskStatus("Done", taskIDs: [members[2]])
         try seedTaskStatus("In Progress", taskIDs: [members[3]])
         XCTAssertTrue(element("epic-\(deleting)").waitToExist(timeout: 10))
         element("epic-toggle-\(deleting)").click()
         XCTAssertTrue(waitUntil({ self.element("epic-done-\(deleting)").label == "1 done" }, timeout: 10), "The done member still counts in its epic.")
+        // A member that becomes a repeating schedule leaves the board, and its epic until it is one no more.
+        let waiting = element("epic-waiting-\(deleting)"), scheduledCard = element("task-card-\(scheduled.uppercased())")
+        XCTAssertTrue(waitUntil({ waiting.label == "2 waiting" && scheduledCard.exists }, timeout: 10))
+        let schedule = ["schedule", "set", scheduled, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Scheduled member"]
+        _ = try runCLI(schedule)
+        XCTAssertTrue(waitUntil({ waiting.label == "1 waiting" && !scheduledCard.exists }, timeout: 10), "The epic neither counts nor shows a repeating schedule.")
+        attachAppWindowScreenshot(named: "Open epic without its repeating schedule")
+        _ = try runCLI(["schedule", "clear", scheduled])
+        XCTAssertTrue(waitUntil({ waiting.label == "2 waiting" && scheduledCard.exists }, timeout: 10), "Removing the schedule returns the task to its epic.")
+        _ = try runCLI(schedule)
+        XCTAssertTrue(waitUntil({ waiting.label == "1 waiting" && !scheduledCard.exists }, timeout: 10))
         element("epic-toggle-\(deleting)").click()
         XCTAssertTrue(waitUntil({ !self.element("epic-tasks-\(deleting)").exists }, timeout: 5), "The epic closes again, so its card's right-click is the epic's.")
         assertTaskVisible(memberTitles[1], inColumn: "Review")
@@ -955,6 +967,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !self.element("epic-\(deleting)").exists }, timeout: 10))
         assertCLIError(try runCLI(["epic", "get", deleting], expectedStatus: 3), code: "not_found")
         assertCLIError(try runCLI(["task", "get", members[0]], expectedStatus: 3), code: "not_found")
+        XCTAssertEqual((try XCTUnwrap(taskRecord(id: scheduled))["schedule"] as? [String: Any])?["kind"] as? String, "recurring", "Deleting the Backlog tasks keeps the repeating schedule.")
+        XCTAssertNil(try taskRecord(id: scheduled)?["epicID"])
         XCTAssertFalse(element("task-card-\(members[0].uppercased())").exists)
         assertTaskVisible(memberTitles[1], inColumn: "Review")
         assertTaskVisible(memberTitles[3], inColumn: "In Progress")
@@ -966,6 +980,24 @@ extension PlayhouseUITests {
         assertTaskVisible("Bystander task", inColumn: "Backlog")
         revealOnBoard(element("task-card-\(members[1].uppercased())"))
         attachAppWindowScreenshot(named: "Review task remains after deleting its epic")
+
+        // An epic can be marked done without its repeating schedule; the task returning once the
+        // schedule is removed is work again, so the epic returns too and needs a new Mark Done.
+        _ = try runCLI(["schedule", "clear", scheduled])
+        let finished = try XCTUnwrap(try epicCLI(["epic", "create", "--title", "Finish without it", "--task", kept[0], "--task", scheduled])["id"] as? String)
+        try seedTaskStatus("Done", taskIDs: [kept[0]])
+        _ = try runCLI(schedule)
+        let markDone = element("epic-mark-done-\(finished)")
+        XCTAssertTrue(markDone.waitToExist(timeout: 10), "A repeating schedule doesn't keep its epic unfinished.")
+        markDone.click()
+        XCTAssertTrue(waitUntil({ !self.element("epic-\(finished)").exists }, timeout: 10), "A done epic leaves the Backlog.")
+        XCTAssertTrue(waitUntil({ (try? self.epicCLI(["epic", "get", finished]))?["completedAt"] != nil }, timeout: 20), "Marking the epic done is saved.")
+        _ = try runCLI(["schedule", "clear", scheduled])
+        XCTAssertTrue(waitUntil({ self.element("epic-\(finished)").exists && !markDone.exists }, timeout: 10), "The returning task brings its epic back, unfinished.")
+        try seedTaskStatus("Done", taskIDs: [scheduled])
+        XCTAssertTrue(markDone.waitToExist(timeout: 10), "Finishing the returned task offers Mark Done instead of marking the epic done by itself.")
+        XCTAssertNil(try epicCLI(["epic", "get", finished])["completedAt"])
+        attachAppWindowScreenshot(named: "Reopened epic asks to be marked done again")
     }
 
     /// The board's labels by name, from `label list`.
@@ -2190,6 +2222,9 @@ extension PlayhouseUITests {
         try seedTaskStatus("Review", taskIDs: [abandoned])
         let closed = app.links["task-pr-link-\(abandoned)-733"]
         XCTAssertTrue(waitUntil({ closed.value as? String == "closed" }, timeout: 15))
+        // The board shows the prerequisite where it was moved, with both of its links.
+        assertTaskVisible("Abandoned prerequisite", inColumn: "Review")
+        XCTAssertTrue(app.links["task-pr-link-\(abandoned)-731"].exists)
         XCTAssertFalse(element("task-complete-merged-pr-\(abandoned)").exists)
         XCTAssertEqual(try dependencyCLI(["list", stillWaiting])["waiting"] as? Bool, true)
         attachScreenshot(named: "Closed unmerged pull request keeps the dependent waiting")

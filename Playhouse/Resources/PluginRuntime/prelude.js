@@ -470,6 +470,15 @@
           }));
         }
       },
+      // Runs a bash command as the user, in the daemon: resolves {stdout, stderr, exitCode,
+      // truncated}, also when the command fails. options: {args (its $1, $2, …), cwd, env,
+      // stdin, timeout}. Pass values through args rather than building them into the command.
+      shell: {
+        run: function (command, options) {
+          var plugin = Playhouse.props.plugin || {};
+          return hostCall("bridge", "shell.run", Object.assign({}, options || {}, { pluginID: plugin.id, command: String(command) }));
+        }
+      },
       // Runs an agent in the background: {prompt, model, allowedTools, jsonSchema,
       // context, cwd} resolves {runID} at once; the plugin's background half hears
       // agent.finished with {runID, status, result, error, context} when it ends.

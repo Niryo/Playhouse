@@ -391,7 +391,8 @@ class BridgeTestCases03:
             build_command, open_command = 'bash "${repository_root}/scripts/linux/build-app.sh"', "setsid -f env"
         else:
             run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
-            build_command, open_command = "xcodebuild build", "open -n"
+            build_command, open_command = "xcodebuild build", 'if [[ "$mode" != --electron ]]; then\n  open -n'
+            self.assertIn("exec node_modules/.bin/electron .", run_script)
         self.assertIn(f"playhouse_clear_inherited_bridge_overrides\n{open_command}", run_script,
                       "run.sh must clear inherited bridge overrides right before it opens the app.")
         self.assertIn(f'terminate_running_playhouse "now that the new build is ready"\nplayhouse_clear_inherited_bridge_overrides\n{open_command}', run_script,

@@ -45,3 +45,21 @@ test("the window's socket is the one the Swift CLI derives for its service", () 
   assert.equal(bridgeSocket(service, 'linux', { XDG_RUNTIME_DIR: '/' + 'r'.repeat(80) }, 1000), `/tmp/playhouse-bridge/1000/${name}`)
   assert.equal(bridgeSocket(service, 'darwin', { XDG_RUNTIME_DIR: '/run/user/1000' }, 501), `/tmp/playhouse-bridge/501/${name}`)
 })
+
+if (process.platform === 'darwin') test('run.sh shares the native store and bridge without test overrides', () => {
+  for (const id of ['com.playhouse.app', 'com.playhouse.app.worktree.w0123456789abcdef']) {
+    const dataDirectory = join(appData, id)
+    const options = {
+      PLAYHOUSE_ELECTRON_ID: id, PLAYHOUSE_PROFILE_BUNDLE_ID: id,
+      PLAYHOUSE_DATA_DIRECTORY: dataDirectory, PLAYHOUSE_PROFILE_DATA_DIRECTORY: dataDirectory,
+      PLAYHOUSE_E2E_DEFAULTS_SUITE: 'foreign', PLAYHOUSE_E2E_WORKTREE_DIRECTORY: 'foreign'
+    }
+    const { request, env, socket } = profile(root, false, appData, options)
+    assert.deepEqual(request, { dataDirectory })
+    assert.equal(env.PLAYHOUSE_BRIDGE_SERVICE_NAME, id + '.bridge')
+    assert.equal(socket, bridgeSocket(id + '.bridge', 'darwin', {}, process.getuid()))
+    assert.equal(env.PLAYHOUSE_E2E_DEFAULTS_SUITE, undefined)
+    assert.equal(env.PLAYHOUSE_E2E_WORKTREE_DIRECTORY, undefined)
+    assert.throws(() => profile(root, false, appData, { ...options, PLAYHOUSE_DATA_DIRECTORY: root }), /mismatch/)
+  }
+})

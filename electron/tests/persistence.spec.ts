@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { attachScreenshot, card, expectTaskIn } from './support/board'
+import { alertNamed, attachScreenshot, card, expectTaskIn } from './support/board'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { chooseRepositorySuggestion, openNewTaskConversation, repositoryFixture, saveNewTaskPromptAndReturnToBoard } from './support/repositories'
-import { openTask } from './support/transcript'
+import { openTask, returnToBoard } from './support/transcript'
 
 /**
  * Task-store persistence (PlayhouseUITests+Cases02): open and read failures of an isolated store
@@ -227,4 +227,70 @@ with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) 
   for (const [path, contents] of legacyFiles) expect(readFileSync(path, 'utf8'), `${path} stays as it was.`).toBe(contents)
   expect(readdirSync(playhouse.dataDirectory).filter(name => name.startsWith('.store-migration-') || name.startsWith('.swiftdata-')),
     'No import snapshot is written.').toEqual([])
+})
+
+const LEGACY_ARTIFACTS = 'test_legacy_artifact_store_gains_source_urls'
+
+// case-contract: test_legacy_artifact_store_gains_source_urls | A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview.
+test('test_legacy_artifact_store_gains_source_urls', async ({ playhouse }) => {
+  const titles = ['Legacy artifact', 'Unrelated task']
+  const begin = (task: string, title: string, heading: string, url?: string): string => {
+    const declared = playhouse.cli('conversation', 'artifact', 'begin', task, '--title', title, '--format', 'html', ...(url ? ['--url', url] : []))
+    writeFileSync(declared.stagingPath, `<h1>${heading}</h1>`)
+    playhouse.cli('conversation', 'artifact', 'publish', task, declared.id)
+    return declared.id
+  }
+  const artifacts = (task: string) => playhouse.cli<{ sourceURL?: string }[]>('conversation', 'artifact', 'list', task)
+  const tasks = titles.map(title => playhouse.cli('task', 'create', '--title', title, '--prompt', 'Keep this report.').id as string)
+  const legacyArtifact = begin(tasks[0], 'Report', 'Legacy report')
+  begin(tasks[1], 'Report', 'Unrelated report')
+  // Leave the store as version 12 wrote it before artifacts had URLs, with nothing holding it open.
+  playhouse.cli('daemon', 'shutdown')
+  const downgrade = spawnSync('python3', ['-c', `
+import sqlite3, sys
+with sqlite3.connect(sys.argv[1], timeout=30) as db:
+    db.execute("ALTER TABLE conversation_artifacts DROP COLUMN sourceURL")
+    db.execute("PRAGMA user_version = 12")
+`, join(playhouse.dataDirectory, 'Playhouse-v3.sqlite')], { encoding: 'utf8' })
+  expect(downgrade.status, `The isolated store should lose its artifact URL column: ${downgrade.stderr}`).toBe(0)
+
+  const first = await launchOnBoard(playhouse)
+  for (const title of titles) await expect(card(first.page, title), `The upgraded board keeps ${title}.`).toBeVisible({ timeout: 10_000 })
+  const preview = (page: Page, heading: string) => page.frameLocator('[data-testid="artifact-preview-html"] iframe').getByText(heading, { exact: true })
+  await openTask(first.page, titles[0], { promptCleared: false })
+  await expect(first.page.getByTestId(`artifact-tab-${legacyArtifact.toUpperCase()}`)).toBeVisible({ timeout: 10_000 })
+  await expect(preview(first.page, 'Legacy report')).toBeVisible({ timeout: 10_000 })
+  await expect(first.page.getByTestId('copy-artifact'), 'A legacy artifact has no URL.').toHaveAttribute('aria-label', 'Copy path')
+  await attachScreenshot(first.page, LEGACY_ARTIFACTS, 'legacy-artifact-after-the-store-upgrade')
+
+  const url = 'https://example.org/report?version=2'
+  const remoteTab = `artifact-tab-${begin(tasks[0], 'Remote', 'Remote report', url).toUpperCase()}`
+  await expect(first.page.getByTestId(remoteTab)).toBeVisible({ timeout: 10_000 })
+  await first.app.close()
+  playhouse.cli('daemon', 'shutdown')
+  const { app, page } = await launchOnBoard(playhouse)
+  await openTask(page, titles[0], { promptCleared: false })
+  await expect(page.getByTestId(remoteTab)).toBeVisible({ timeout: 10_000 })
+  await page.getByTestId(remoteTab).click()
+  await expect(preview(page, 'Remote report')).toBeVisible({ timeout: 10_000 })
+  const copy = page.getByTestId('copy-artifact')
+  await expect(copy).toHaveAttribute('aria-label', 'Copy URL')
+  await copy.click()
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(url)
+  expect(artifacts(tasks[0]).map(artifact => artifact.sourceURL)).toEqual([undefined, url])
+  await attachScreenshot(page, LEGACY_ARTIFACTS, 'saved-artifact-url-after-reopening-the-store')
+
+  await returnToBoard(page)
+  await card(page, titles[0]).click({ button: 'right' })
+  await page.getByTestId('delete-task-menu-item').click()
+  const confirm = page.getByTestId('confirm-delete-task-button')
+  await expect(confirm).toBeVisible({ timeout: 5_000 })
+  await confirm.click()
+  await expect.poll(() => playhouse.tasks().map(task => task.id), { timeout: 10_000, message: 'The task with a legacy artifact is deleted.' }).toEqual([tasks[1]])
+  await expect(alertNamed(page, "Couldn't delete task")).toHaveCount(0)
+  await expect(card(page, titles[0])).toHaveCount(0)
+  expect(artifacts(tasks[1])).toHaveLength(1)
+  await attachScreenshot(page, LEGACY_ARTIFACTS, 'board-after-deleting-the-legacy-task')
+  await openTask(page, titles[1], { promptCleared: false })
+  await expect(preview(page, 'Unrelated report'), 'The other task keeps its preview.').toBeVisible({ timeout: 10_000 })
 })

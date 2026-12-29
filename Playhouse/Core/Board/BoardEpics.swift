@@ -150,6 +150,8 @@ extension BoardTaskManager {
     }
 
     /// Ungroups surviving members. A task deletion failure leaves the epic available for retry.
+    /// A member that became a recurring schedule isn't on the board, so it is never deleted with
+    /// the Backlog tasks: it keeps running, with no epic.
     package func deleteEpic(
         _ id: UUID,
         deleteBacklogTasks: Bool
@@ -158,7 +160,7 @@ extension BoardTaskManager {
         let members = ModelFetch<BoardTask>(.equals("epicID", id), sortBy: [("createdAt", false)])
         var deletedTaskIDs: [UUID] = []
         if deleteBacklogTasks {
-            let candidates = try modelContext.fetch(members).filter { $0.status == .backlog }.map(\.id)
+            let candidates = try modelContext.fetch(members).filter { $0.status == .backlog && !$0.isRecurringScheduleTemplate }.map(\.id)
             for taskID in candidates {
                 if try await deleteBacklogMember(taskID, ofEpic: id) {
                     deletedTaskIDs.append(taskID)
@@ -180,6 +182,14 @@ extension BoardTaskManager {
         let epicIDs = Set(tasks.filter { $0.statusBeforeSave == TaskStatus.done.rawValue && $0.status != .done }.compactMap(\.epicID))
         guard !epicIDs.isEmpty, let epics = try? modelContext.fetch(ModelFetch<BoardEpic>(.isNotNull("completedAt"))) else { return }
         for epic in epics where epicIDs.contains(epic.id) { try? reopen(epic) }
+    }
+
+    /// A recurring schedule that becomes an ordinary task again (or a one-time one) rejoins its epic
+    /// as unfinished work, so an epic marked done without it returns to the Backlog too.
+    /// The caller saves.
+    func reopenEpic(ofReturningMember task: BoardTask) throws {
+        guard let epicID = task.epicID, let epic = try modelContext.fetch(ModelFetch<BoardEpic>(.equals("id", epicID), limit: 1)).first else { return }
+        try reopen(epic)
     }
 
     /// Returns the epic to the Backlog. A done epic's color is free for new epics, so if one took
@@ -207,13 +217,16 @@ extension BoardTaskManager {
 
     private func record(for epic: BoardEpic) throws -> BoardEpicRecord {
         let members = try modelContext.fetch(ModelFetch<BoardTask>(.equals("epicID", epic.id), sortBy: [("createdAt", false)]))
+            .filter { !$0.isRecurringScheduleTemplate }
         return BoardEpicRecord(epic: epic, members: members)
     }
 
-    /// Every epic's members, newest first, by epic. Recurring schedule templates never join one.
+    /// Every epic's members, newest first, by epic. A member that became a recurring schedule
+    /// keeps its epic, and is back in it once the schedule is removed, but stays off the board
+    /// meanwhile, so it isn't one of them.
     private func epicMembers() throws -> [UUID: [BoardTask]] {
         var members: [UUID: [BoardTask]] = [:]
-        for task in try modelContext.fetch(ModelFetch<BoardTask>(.isNotNull("epicID"), sortBy: [("createdAt", false)])) {
+        for task in try modelContext.fetch(ModelFetch<BoardTask>(.isNotNull("epicID"), sortBy: [("createdAt", false)])) where !task.isRecurringScheduleTemplate {
             if let epicID = task.epicID { members[epicID, default: []].append(task) }
         }
         return members

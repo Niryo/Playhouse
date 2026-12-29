@@ -141,16 +141,31 @@ class BridgeTestCases34:
         crowded = self.assert_success(self.call_cli("epic", "create", "--title", "Crowded")[0])
         self.assertEqual(crowded["colorIndex"], 2)
 
-    # case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
+    # case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. A member given a repeating schedule is off the board, so its epic neither lists nor counts it until the schedule is removed, and deleting the epic with its Backlog tasks keeps it scheduled, with no epic. An epic marked done without its repeating schedule returns to the Backlog, needing a new Mark Done, once that schedule becomes a task again. Deleting an unknown epic is rejected.
     def test_epic_delete_keeps_or_deletes_its_tasks(self):
         kept = [self.create_task(f"Kept task {index}")["id"] for index in range(1, 3)]
         members = [self.create_task(f"{status} member")["id"] for status in ("Backlog", "Review", "Done", "In Progress")]
         bystander = self.create_task("Bystander task")["id"]
+        scheduled = self.create_task("Scheduled member")["id"]
         keeping = self.assert_success(self.call_cli("epic", "create", "--title", "Keep my tasks", *sum((["--task", task] for task in kept), []))[0])
-        deleting = self.assert_success(self.call_cli("epic", "create", "--title", "Delete my tasks", *sum((["--task", task] for task in members), []))[0])
+        deleting = self.assert_success(self.call_cli("epic", "create", "--title", "Delete my tasks", *sum((["--task", task] for task in [*members, scheduled]), []))[0])
         self.seed_task_status("Review", members[1])
         self.seed_task_status("Done", members[2])
         self.seed_task_status("In Progress", members[3])
+
+        # A member that becomes a repeating schedule leaves the board, and its epic until it is one no more.
+        def schedule_member():
+            self.assert_success(self.call_cli("schedule", "set", scheduled, "--prompt", "Summarize the day.", "--repeat", "daily",
+                                              "--time", "09:00", "--title", "Scheduled member")[0])
+        schedule_member()
+        epic = self.epic(deleting["id"])
+        self.assertEqual({task["id"] for task in epic["tasks"]}, set(members), "An epic doesn't list a repeating schedule.")
+        self.assertEqual(epic["progress"], {"waiting": 1, "started": 2, "done": 1})
+        listed = {entry["id"]: entry for entry in self.assert_success(self.call_cli("epic", "list")[0])}
+        self.assertEqual(listed[deleting["id"]]["progress"], epic["progress"])
+        self.assert_success(self.call_cli("schedule", "clear", scheduled)[0])
+        self.assertEqual(self.epic(deleting["id"])["progress"]["waiting"], 2, "Removing the schedule returns the task to its epic.")
+        schedule_member()
 
         self.assert_failure(self.call_cli("epic", "delete", str(uuid.uuid4()), expected_status=3)[0], "not_found")
         result = self.assert_success(self.call_cli("epic", "delete", keeping["id"])[0])
@@ -164,7 +179,10 @@ class BridgeTestCases34:
 
         result = self.assert_success(self.call_cli("epic", "delete", deleting["id"], "--delete-tasks")[0])
         self.assertEqual(result["deletedTaskIDs"], [members[0]])
-        self.assertEqual(set(result["ungroupedTaskIDs"]), set(members[1:]))
+        self.assertEqual(set(result["ungroupedTaskIDs"]), {*members[1:], scheduled})
+        schedules = self.assert_success(self.call_cli("schedule", "list")[0])["tasks"]
+        self.assertEqual([(task["id"], task.get("epicID")) for task in schedules], [(scheduled, None)],
+                         "Deleting the Backlog tasks keeps the repeating schedule.")
         self.assert_failure(self.call_cli("epic", "get", deleting["id"], expected_status=3)[0], "not_found")
         self.assert_failure(self.call_cli("task", "get", members[0], expected_status=3)[0], "not_found")
         for task_id, status in zip(members[1:], ["Review", "Done", "In Progress"]):
@@ -174,6 +192,22 @@ class BridgeTestCases34:
         listed = {task["id"] for task in self.assert_success(self.call_cli("task", "list")[0])["tasks"]}
         self.assertTrue({bystander, *kept} <= listed, "Tasks outside the deleted epic stay on the board.")
         self.assertEqual(self.assert_success(self.call_cli("epic", "list", "--all")[0]), [])
+
+        # An epic can be marked done without its repeating schedule. The schedule becoming a task
+        # again, by its removal or by running only once, is work again: it needs a new Mark Done.
+        self.assert_success(self.call_cli("schedule", "clear", scheduled)[0])
+        finished = self.assert_success(self.call_cli("epic", "create", "--title", "Finish without it", "--task", kept[0], "--task", scheduled)[0])["id"]
+        self.seed_task_status("Done", kept[0])
+        tomorrow = self.schedule_iso(datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1))
+        for become_a_task in (["schedule", "clear", scheduled], ["schedule", "set", scheduled, "--prompt", "Summarize the day.", "--once", tomorrow]):
+            schedule_member()
+            self.assertIsNotNone(self.assert_success(self.call_cli("epic", "done", finished)[0])["completedAt"])
+            self.assert_success(self.call_cli(*become_a_task)[0])
+            self.assertEqual(self.epic(finished)["progress"], {"waiting": 1, "started": 0, "done": 1})
+            self.seed_task_status("Done", scheduled)
+            again = self.epic(finished)
+            self.assertEqual((again["progress"]["done"], again.get("completedAt")), (2, None), "Finishing the returned task doesn't mark its epic done by itself.")
+            self.seed_task_status("Backlog", scheduled)
 
     def label_ids(self, task_id):
         return self.assert_success(self.call_cli("task", "get", task_id)[0])["labelIDs"]
