@@ -1,5 +1,6 @@
 import argparse
 import base64
+import contextlib
 import datetime
 import errno
 import fcntl
