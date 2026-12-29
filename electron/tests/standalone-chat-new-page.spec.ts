@@ -51,7 +51,7 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   const submit = async (prompt: string) => {
     await composer.click()
     await page.keyboard.type(prompt)
-    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveText(prompt)
     const sendButton = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
     await expect(sendButton, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await sendButton.click()

@@ -41,7 +41,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
     // A blocked send gives its message back to the composer, so it is typed over.
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.type(text)
-    await expect(composer, 'The composer holds the typed message.').toHaveValue(text)
+    await expect(composer, 'The composer holds the typed message.').toHaveText(text)
     const button = chatSidebar(page).getByTestId('send-message-button')
     await expect(button, 'Standalone chat should remain sendable without a repository parent.').toBeEnabled({ timeout: 10_000 })
     await button.click()
@@ -142,7 +142,7 @@ test('test_standalone_chat_claude_fallback_classifier', async ({ playhouse }) =>
   await expect.poll(() => separatorShows(page, 'Mars'), { timeout: 10_000 }).toBe(true)
   await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
   await attachScreenshot(page, CASE, 'Recovered fallback titled the Mars page')
-  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveValue('Do not overtake Mars', { timeout: 10_000 })
+  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveText('Do not overtake Mars', { timeout: 10_000 })
   await send('Another thought about Mars')
   await expect.poll(() => {
     const status = chatStatus(playhouse)

@@ -43,7 +43,7 @@ export async function openTask(page: Page, title: string, { promptCleared = true
  */
 export async function settleFixturePrompt(page: Page) {
   // The task's editor, not the chat sidebar's text field.
-  const composer = page.locator('div[data-testid="message-composer"]')
+  const composer = page.getByTestId('task-conversation').getByTestId('message-composer')
   if (await composer.count()) await expect(composer, "The fixture's cleared prompt leaves the composer.")
     .not.toHaveAttribute('data-accessibility-value', fixtureTaskPrompt, { timeout: 15_000 })
 }

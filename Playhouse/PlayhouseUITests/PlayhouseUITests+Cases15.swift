@@ -12,6 +12,9 @@ extension PlayhouseUITests {
     // case-contract: test_conversation_persists_unsent_comments | Unsent conversation comments are saved with the task draft. Through CLI/XPC, a saved comment list reports its count on a fresh read, malformed input is rejected with invalid_argument and leaves the saved comments unchanged, a later draft save keeps them, appending a list adds only comments not already saved (how a send that ends without delivering its comments returns them without overwriting newer ones), and an empty list clears them, as the composer chip's Discard comments badge does. Saving comments after a sent prompt leaves hasUnsentDraft false, so the sent prompt never returns to the composer as a draft. In the app, comments added to a conversation through the selection pill's Comment popover are saved as they are added and survive switching to another task and back and quitting and relaunching: the composer shows the pending comment count and the highlights are restored. Sending them delivers their source ranges, clears the saved comments, and reopening the task shows no pending comment and no duplicate. Once sent, a comment can no longer be edited (task comments edit reports not_found), and clicking its text reopens it read-only in the comment popover, whose field can still add a new comment there. The comment chip's X badge (Discard comments) discards every unsent comment at once: the chip and their highlights go, the sent comment stays, and pendingCommentCount is 0 on a fresh read. In the app, a comment sent from the composer leaves the chip as soon as it is sent: while the turn carrying it still runs, the chip and its badge are gone and pendingCommentCount is 0, and the comment does not return to the chip when that turn ends.
     func test_conversation_persists_unsent_comments() throws {
         codexFixtureExecutable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-goal-success").path
+        let claude = WorkspaceFixture.root.appendingPathComponent("claude-fixture-reattach").path
+        claudeFixtureExecutable = claude
+        clearReattachMarkers(claude)
         let fixtureStateDirectory = dataDirectory.appendingPathComponent("unsent-comments-fixture-state", isDirectory: true)
         try FileManager.default.createDirectory(at: fixtureStateDirectory, withIntermediateDirectories: true)
         codexFixtureStateDirectory = fixtureStateDirectory
@@ -197,6 +200,10 @@ extension PlayhouseUITests {
         addCommentFromSelection("Sent while the reply runs")
         XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: chip).contains("1 comment") }, timeout: 10))
         XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: taskID)?["pendingCommentCount"] as? Int) == 1 }, timeout: 10))
+        let prefix = "Review the highlighted text."
+        app.textViews["message-composer"].click()
+        app.textViews["message-composer"].typeText(prefix)
+        let visiblePrompt = app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "user-message-", prefix)).firstMatch
         try Data("hold\n".utf8).write(to: holdMarker)
         element("send-message-button").click()
         XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: turnActive.path) }, timeout: 30),
@@ -209,20 +216,49 @@ extension PlayhouseUITests {
                        "A comment the running turn carries is not saved as unsent.")
         XCTAssertTrue(FileManager.default.fileExists(atPath: turnActive.path), "The reply should still be running.")
         XCTAssertEqual(try taskRecord(id: taskID)?["status"] as? String, "In Progress")
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 5))
         attachScreenshot(named: "Sent comment gone from the composer while its reply runs")
         try Data("release\n".utf8).write(to: turnRelease)
         XCTAssertTrue(waitUntil({
             (try? self.taskRecord(id: taskID)?["status"] as? String) == "Waiting Response"
         }, timeout: 60), "The held turn should finish once released.")
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 5))
+        XCTAssertTrue(scrollFullyIntoView(visiblePrompt, in: element("conversation-scroll-view")))
+        attachScreenshot(named: "Codex sent comment settled")
         XCTAssertFalse(chip.waitToExist(timeout: 2), "The sent comment should not return to the chip when its turn ends.")
 
         element("back-to-board-button").click()
         openTask(named: "Unsent comments")
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 10))
+        XCTAssertTrue(scrollFullyIntoView(visiblePrompt, in: element("conversation-scroll-view")))
+        attachScreenshot(named: "Codex sent comment reopened")
         XCTAssertTrue(sourceView.waitToExist(timeout: 10) || revealWholeTranscript())
         XCTAssertFalse(element("pending-comment-count").waitToExist(timeout: 3),
                        "Reopening after the send should show no stale pending comment.")
         XCTAssertEqual(try taskRecord(id: taskID)?["pendingCommentCount"] as? Int, 0)
         attachScreenshot(named: "Sent comment reopened without a pending duplicate")
+
+        element("back-to-board-button").click()
+        let stored = try XCTUnwrap(try runCLI(["conversation", "history", taskID])["result"] as? [String: Any])
+        let raw = try XCTUnwrap((stored["messages"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.first { $0.hasPrefix(prefix) })
+        XCTAssertTrue(raw.contains("<response-comments>"))
+        let created = try XCTUnwrap(try runCLI([
+            "task", "create", "--title", "Claude comment", "--prompt", raw, "--root", fixture.primary.path, "--provider", "claude"
+        ])["result"] as? [String: Any])
+        let claudeID = try XCTUnwrap(created["id"] as? String)
+        openTask(named: "Claude comment")
+        element("send-message-button").click()
+        XCTAssertTrue(waitUntil({ FileManager.default.fileExists(atPath: claude + ".reattach-ready") }, timeout: 20))
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 5))
+        attachScreenshot(named: "Claude sent comment running")
+        touch(claude + ".reattach-release")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: claudeID)?["status"] as? String) == "Waiting Response" }, timeout: 30))
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 5))
+        attachScreenshot(named: "Claude sent comment settled")
+        element("back-to-board-button").click()
+        openTask(named: "Claude comment")
+        XCTAssertTrue(visiblePrompt.waitToExist(timeout: 10))
+        attachScreenshot(named: "Claude sent comment reopened")
     }
     // case-contract: test_side_chat_and_comment_reopen_from_highlighted_text | Clicking commented or side-chatted conversation text, without selecting any, reopens what it holds: text with only a comment opens its comment popover, text with only a side chat opens its side chat bubble, and text with both shows the Comment and Side chat pill to choose between them. A side chat opened on a selection is saved on the task with its source range, selected text, provider conversation, model and every answered exchange; closing its bubble keeps it, its text renders purple while no comment covers it and orange once a comment does, and reopening it shows its history and continues the same forked conversation, so its next answer is saved after the earlier ones. A comment is added on side-chatted text by selecting it and choosing the pill's Comment. An unsent comment opens in the comment popover prefilled to edit, with a Save comment button that stays disabled until the text changes and a Discard comment button: saving changed text keeps the comment with the new text, Escape closes it unchanged, Discard deletes only that comment, leaving the side chat and its purple text, and saving it emptied deletes it. Through CLI/XPC, conversation side-chats lists the saved side chats, a side chat's source must name a message and a non-empty range, task comments edit changes an unsent comment's text, empty text deletes it (as Discard does) leaving the other comments, and an unknown comment is not_found. Edits and side chats survive a fresh read and relaunching the app.
     func test_side_chat_and_comment_reopen_from_highlighted_text() throws {

@@ -652,6 +652,8 @@ test('test_claude_large_image_message_reaches_idle_agent', async ({ playhouse })
   expect(imageTurn.images?.length).toBe(1)
   expect(imageTurn.images[0].base64Length, 'Claude Code should receive the whole image.').toBe(encoded.length)
   await expect(el(page, `chat-image-${messageID}-0`), 'The sent screenshot should show in the transcript.').toBeAttached({ timeout: 10_000 })
+  await expect.poll(async () => (await el(page, `chat-image-${messageID}-0`).boundingBox())?.width).toBe(220)
+  expect(await revealInConversation(page, el(page, `chat-image-${messageID}-0`))).toBe(true)
   await attachScreenshot(page, LARGE, 'Claude answered the large screenshot message')
 
   // Reopen while the screenshot turn is still the latest: a reopened conversation renders from
@@ -659,6 +661,7 @@ test('test_claude_large_image_message_reaches_idle_agent', async ({ playhouse })
   await returnToBoard(page)
   await openTask(page, 'Claude screenshot')
   await expect(el(page, `chat-image-${messageID}-0`), 'Reopening the conversation should still show the screenshot.').toBeAttached({ timeout: 10_000 })
+  expect(await revealInConversation(page, el(page, `chat-image-${messageID}-0`))).toBe(true)
   await attachScreenshot(page, LARGE, 'Reopened conversation keeps the screenshot')
 
   await typeInComposer(page, 'Thanks, that is all.')

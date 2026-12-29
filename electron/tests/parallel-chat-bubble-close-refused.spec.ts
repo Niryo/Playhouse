@@ -70,6 +70,9 @@ test('test_parallel_chat_bubble_close_refused_while_generating', async ({ playho
   await expect(page.getByRole('alertdialog', { name: 'Parallel page', exact: true }), 'The disabled close raises no refusal alert.').toHaveCount(0)
   expect(parallelBubbles(playhouse).map(bubble => bubble.id)).toEqual([bubbleID])
   expect(chatPages(playhouse), 'The chat lists no new page.').toEqual([])
+  const prompt = await chatElement(page, 'model-prompt').boundingBox()
+  const card = await placeholder(page, saladPrompt).boundingBox()
+  expect(card!.y + card!.height).toBeLessThan(prompt!.y)
   await attachScreenshot(page, CASE, 'parallel-bubble-close-disabled-while-answering')
   await attachElementScreenshot(bubbleCard(page, saladPrompt), CASE, 'parallel-bubble-close-disabled-close-up')
 

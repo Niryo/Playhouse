@@ -1,3 +1,4 @@
+import { revealInConversation } from './support/transcript-history'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -667,6 +668,16 @@ test('test_codex_follow_up_queued_during_background_wait_runs_next', async ({ pl
     expect(terminated(executable)).toEqual([])
     expect(historyTexts(playhouse, taskID).filter(text => text.includes(followUp)), 'The follow-up appears once in history.').toHaveLength(1)
     await expect.poll(() => transcriptContains(page, 'completed, exit code 0'), { timeout: 15_000, message: 'The delivered result must appear in the visible transcript.' }).toBe(true)
+    const resultBubble = page.locator('[data-testid^="playhouse-message-"]').filter({ hasText: 'completed, exit code 0' }).last()
+    await expect(resultBubble.getByRole('button', { name: 'Expand automatic message to show all text' })).toBeVisible()
+    const sender = await resultBubble.locator('[data-testid^="playhouse-message-label-"]').boundingBox()
+    const preview = await resultBubble.locator('[data-testid^="automatic-message-preview-"]').boundingBox()
+    expect(sender!.y + sender!.height).toBeLessThan(preview!.y)
+    expect(sender!.x + sender!.width).toBeGreaterThanOrEqual(preview!.x + preview!.width)
+    expect(await resultBubble.locator('.more').evaluate(button => {
+      const first = Array.from(button.childNodes).find(node => node.nodeType === Node.ELEMENT_NODE || node.textContent?.trim())
+      return first?.nodeType === Node.ELEMENT_NODE
+    })).toBe(true)
     await attachScreenshot(page, CASE, 'Command result delivered once after the follow-up')
     await expectTaskIn(page, 'Follow-up while waiting', 'Review')
     await attachScreenshot(page, CASE, 'Review card after the follow-up and the command result')
@@ -1266,6 +1277,14 @@ test('test_claude_nudged_turn_work_stays_in_conversation', async ({ playhouse })
   const imageID = messages.find(message => message.phase === 'agent_image')?.id
   expect(imageID, 'The nudged turn presented a screenshot.').toBeTruthy()
   expect(await scrollTranscriptUntilExists(page, el(page, `chat-image-${imageID}-0`)), 'The screenshot the nudged turn presented should render.').toBe(true)
+  const publishedImage = el(page, `chat-image-${imageID}-0`).locator('img')
+  await expect.poll(() => publishedImage.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  expect(await revealInConversation(page, publishedImage)).toBe(true)
+  // The fixture deliberately publishes one transparent pixel. Its preview still has
+  // the native fitted size and can be opened from its full hit target.
+  await expect(publishedImage).toHaveCSS('width', '420px')
+  await publishedImage.hover()
+  await attachScreenshot(page, CASE, 'Published screenshot in the nudged turn')
   const timeline = ((history.timelineActivities ?? []) as any[]).filter(entry => entry.id === 'toolu_nudged_check')
   expect(timeline[0]?.input, "The nudged turn's shell call should be a timeline row.").toBe('echo NUDGED CHECK PASSED')
   expect(await scrollUpUntilShown(recoveryMarker), 'The nudge Playhouse sent is shown in the transcript.').toBe(true)

@@ -22,7 +22,7 @@ async function sendFromChat(page: Page, text: string) {
   await expect(chatScroll(page), "The chat's history has loaded.").not.toHaveAttribute('data-accessibility-value', 'Loading conversation history', { timeout: 15_000 })
   await composer.click()
   await page.keyboard.type(text)
-  await expect(composer, 'The composer holds the typed message.').toHaveValue(text, { timeout: 5_000 })
+  await expect(composer, 'The composer holds the typed message.').toHaveText(text, { timeout: 5_000 })
   const send = chatEl(page, 'send-message-button')
   await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 5_000 })
   await send.click()

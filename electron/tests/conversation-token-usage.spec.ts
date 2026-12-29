@@ -470,7 +470,7 @@ test('test_standalone_chat_reply_shows_turn_token_usage', async ({ playhouse }) 
   const sendInChat = (prompt: string) => runTurn(playhouse, page, executable, prompt, async () => {
     await composer.click()
     await page.keyboard.type(prompt)
-    await expect(composer).toHaveValue(prompt, { timeout: 5_000 })
+    await expect(composer).toHaveText(prompt, { timeout: 5_000 })
     const send = el('send-message-button')
     await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await send.click()

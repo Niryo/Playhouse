@@ -48,6 +48,7 @@ test('test_assistant_reply_copy_message_copies_full_markdown', { annotation: { t
   await composer.hover()
   await expect(followUpCopy, 'A reply the pointer is not over hides its Copy message button.').toHaveCount(0, { timeout: 5_000 })
   await expect(followUpHeader, 'The follow-up reply stays on screen while its button is hidden.').toBeVisible()
+  await attachScreenshot(page, CASE, 'Settled reply without hover')
   await followUpHeader.hover()
   await expect(followUpCopy, 'Hovering a reply should reveal its Copy message button.').toBeVisible({ timeout: 5_000 })
   await composer.hover()

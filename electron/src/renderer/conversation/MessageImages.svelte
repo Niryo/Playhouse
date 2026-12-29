@@ -37,7 +37,10 @@
     {#each urls as url, index (index)}
       <button type="button" class="image" data-testid={`chat-image-${message.id}-${index}`} aria-label="Open attached image"
         title="Open image at full size" onclick={() => open(url)}>
-        <img src={url} alt="" style:max-width="{max.width}px" style:max-height="{max.height}px" />
+        <img src={url} alt="" onload={event => {
+          const image = event.currentTarget as HTMLImageElement
+          image.style.width = Math.min(max.width, max.height * image.naturalWidth / image.naturalHeight) + 'px'
+        }} />
       </button>
     {/each}
   </div>
@@ -46,9 +49,9 @@
 <style>
   .images { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
   .images.reply { justify-content: flex-start; }
-  .image { all: unset; display: block; border-radius: 12px; overflow: hidden; cursor: pointer; }
+  .image { all: unset; display: block; max-width: 100%; border-radius: 12px; overflow: hidden; cursor: pointer; }
   .image:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
-  img { display: block; object-fit: contain; }
+  img { display: block; max-width: 100%; height: auto; object-fit: contain; }
   .placeholder {
     display: flex; align-items: center; justify-content: center; gap: 8px; width: 220px; height: 96px; border-radius: 12px;
     background: var(--ph-color-panel); color: var(--ph-color-secondary); font-size: 12px;

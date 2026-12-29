@@ -174,7 +174,7 @@ export function questionForm(b: TreeBuilder, request: UserInputRequest, answers:
       }, [
         b.keyed(`option-row-${request.id}-${question.id}-${value}`, 'Stack', { axis: 'h', spacing: 9 }, [
           b.keyed(`option-icon-${request.id}-${question.id}-${value}`, 'Icon', { name: answer.choice === value ? 'largecircle.fill.circle' : 'circle', size: 15, color: answer.choice === value ? 'accent' : 'secondary' }),
-          b.keyed(`option-label-${request.id}-${question.id}-${value}`, 'Text', { text: label })
+          b.keyed(`option-label-${request.id}-${question.id}-${value}`, 'Text', { text: label, color: 'primary' })
         ])
       ], press(() => on.choose(question.id, value)), ['onPress'])
       for (const choice of question.options) {
@@ -195,7 +195,7 @@ export function questionForm(b: TreeBuilder, request: UserInputRequest, answers:
   // Keyed throughout: the box built before it changes, and counter IDs would remount the form under the pointer.
   return b.keyed(`question-form-${request.id}`, 'Stack', { maxWidth: 620, fillWidth: true, testID: 'conversation-user-input-request', group: true }, [
     b.keyed(`question-card-${request.id}`, 'Stack', { spacing: 16, align: 'leading', fill: 'panel', fillOpacity: 1, cornerRadius: 14, padding: 16, maxWidth: 720, fillWidth: true }, [
-      b.keyed(`question-title-${request.id}`, 'Text', { text: 'A few questions', size: 17, weight: 'semibold', testID: 'ai-question-form-title' }),
+      b.keyed(`question-title-${request.id}`, 'Text', { text: 'A few questions', color: 'primary', size: 17, weight: 'semibold', testID: 'ai-question-form-title' }),
       ...questions,
       b.keyed(`question-submit-${request.id}`, 'Button', { style: 'prominent', controlSize: 'large', disabled: !complete, testID: 'submit-ai-answers-button', help: 'Submit answers' }, [
         b.keyed(`question-submit-label-${request.id}`, 'Text', { text: 'Submit answers' })

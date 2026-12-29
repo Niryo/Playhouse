@@ -39,7 +39,7 @@ test('test_standalone_chat_recalls_loaded_pages', async ({ playhouse }) => {
     await expect(composer, 'The chat shows its composer.').toBeVisible({ timeout: 10_000 })
     await composer.click()
     await page.keyboard.type(prompt)
-    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveText(prompt)
     const button = page.getByTestId('chat-sidebar').getByTestId('send-message-button')
     await expect(button, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await button.click()

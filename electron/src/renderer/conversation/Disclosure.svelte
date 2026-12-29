@@ -6,6 +6,7 @@
   fold into one "N agents" row, like a run of tool calls), above a rule.
 -->
 <script lang="ts">
+  import AtomSpinner from '../atoms/AtomSpinner.svelte'
   import AtomMarkdown from '../atoms/AtomMarkdown.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import ActivityRow from './ActivityRow.svelte'
@@ -57,7 +58,7 @@
 </script>
 
 {#if thinkingOnly}
-  <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><span class="spinner"></span>Thinking…</span>
+  <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><AtomSpinner node={{ id: 0, type: 'Spinner', props: { size: 'mini' } }} />Thinking…</span>
 {:else}
 <div class="disclosure">
   <button type="button" class="header" data-testid="codex-activity-disclosure" aria-expanded={open}
@@ -65,8 +66,10 @@
     title="Shows progress messages and activity details." onclick={toggle}>
     {#if responding}
       <span class="working" data-testid="codex-working-duration">Working for {workDuration(seconds)}</span>
+    {:else if store.stopping || (seconds < 1 && !turn.some(row => row.phase === 'final_answer'))}
+      <span class="worked">Codex activity</span>
     {:else}
-      <span class="worked" data-testid="codex-worked-duration">Worked for {workDuration(seconds)}</span>
+      <span class="worked" data-testid="codex-worked-duration">Worked for{seconds >= 1 ? ' ' + workDuration(seconds) : ''}</span>
     {/if}
     <span data-testid="codex-activity-chevron"><PHIcon name={open ? 'chevron.down' : 'chevron.right'} size={9} /></span>
   </button>
@@ -144,8 +147,5 @@
   .more { all: unset; align-self: flex-start; font-size: 11px; color: var(--ph-color-accent); cursor: pointer; }
   .rule { height: 1px; background: color-mix(in srgb, var(--ph-color-separator) 32%, transparent); }
   .thinking { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--ph-color-secondary); }
-  .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ph-color-secondary) 35%, transparent);
-    border-top-color: var(--ph-color-secondary); animation: spin 0.9s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
 </style>

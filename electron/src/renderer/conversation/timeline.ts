@@ -55,6 +55,8 @@ export type TimelineInput = {
   goalAchievements?: GoalAchievement[]
   /** Older messages the store still has: the first page message may continue a turn. */
   earlierCount: number
+  stopping?: boolean
+  recoveredTurn?: string
   responding: boolean
   /** Steers the window showed before they were recorded: they continue the running turn. */
   continuingIDs?: ReadonlySet<string>
@@ -220,7 +222,7 @@ export type Timeline = {
 
 export function buildTimeline(input: TimelineInput): Timeline {
   const turnID = latestTurnID(input.messages)
-  const progressIDs = progressMessageIDs(input.messages, turnID, input.responding)
+  const progressIDs = input.recoveredTurn && input.recoveredTurn === turnID ? new Set<string>() : progressMessageIDs(input.messages, turnID, input.responding)
   const shown = progressIDs.size ? input.messages.filter(message => !progressIDs.has(message.id)) : input.messages
   const progress = progressIDs.size ? input.messages.filter(message => progressIDs.has(message.id)) : []
   const continuing = input.continuingIDs ?? new Set<string>()
@@ -288,7 +290,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
     if (key) add(callsByMessage, key, activity)
   }
   for (const activity of input.timelineActivities) if (activity.turnID !== turnID || !turnID) place(activity, false)
-  const running = input.responding ? activeProcess(input.activities) : undefined
+  const running = input.responding || input.stopping ? activeProcess(input.activities) : undefined
   if (running) seen.add(running.id)
   for (const activity of input.activities) place(activity, true)
   // The latest turn's timeline copies of the live calls, when the live list was not given them.
@@ -363,6 +365,11 @@ export function buildTimeline(input: TimelineInput): Timeline {
 
 /** ConversationHistory.compactionAnchor: the message a compaction followed, else by timeline order. */
 function compactionAnchor(activity: ConversationActivity, messages: ConversationMessage[]): string | undefined {
+  // An open compaction follows text already streamed before its start, even
+  // while the provider holds the last block without a durable timeline order.
+  const last = messages.at(-1)
+  if (isActive(activity) && last?.role === 'assistant' && last.id.startsWith('live-')) return last.id
+  if (activity.afterMessageID) return activity.afterMessageID
   // As transcriptCompactions does: by timeline order alone, under the last ordered message
   // before it (a reply still streaming has no order yet, so the row stays above it).
   if (activity.timelineOrder === undefined) return undefined

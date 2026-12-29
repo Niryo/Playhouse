@@ -52,6 +52,11 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
   expect(chatEvents(playhouse, chat, 'chat.page.reattached_turn.filed').map(event => event.signal),
     'No close-turn ran, so the filing marks a missed signal.').toEqual(['missed'])
   expect(chatEvents(playhouse, chat, 'chat.page.fallback.scheduled').length, 'The missed signal schedules the background classifier.').toBeGreaterThan(0)
+  await expect.poll(() => showsBelowPage(page, 'Before restart.', 'Restart fallback')).toBe(true)
+  const recoveredReplies = page.getByTestId('chat-sidebar').locator('[data-testid^="assistant-message-"]')
+  await expect.poll(async () => (await recoveredReplies.allTextContents()).slice(-2).map(text => text.trim())).toEqual(['Before restart.', 'After restart.'])
+  await expect(page.getByTestId('chat-sidebar').getByTestId('model-picker-menu')).toContainText('Sonnet')
+  await expect(page.getByTestId('chat-sidebar')).not.toContainText('Worked for 0s')
   await attachScreenshot(page, CASE, 'standalone-chat-restart-fallback-2-classified')
 
   // The next turn skips close-turn in a live daemon, which then dies during the nudge.

@@ -106,6 +106,8 @@ export class TranscriptStore {
    * The daemon runs a turn of this task (its runtime state), which the view shows as responding
    * even before, or without, a watch delivering it (a Goal's self-started turn), as natively.
    */
+  private recoveredTurn = $state<string>()
+  stopping = $state(false)
   turnActive = $state(false)
   private seenRevision?: number
   /** The daemon's revision of this conversation (conversationRevisions), which any caller's change raises. */
@@ -201,7 +203,7 @@ export class TranscriptStore {
   timeline: Timeline = $derived(buildTimeline({
     messages: this.messages, timelineActivities: this.timelineActivities, activities: this.laterCount > 0 ? [] : this.activities,
     toolCallCounts: this.toolCallCounts, providerBoundaries: this.boundaries, goalAchievements: this.goalAchievements, earlierCount: this.earlierCount,
-    responding: this.laterCount === 0 && (this.watching || this.turnActive), continuingIDs: this.liveSteerIDs
+    stopping: this.stopping, recoveredTurn: this.recoveredTurn, responding: !this.stopping && this.laterCount === 0 && (this.watching || this.turnActive), continuingIDs: this.liveSteerIDs
   }))
 
   /** Whether the newest turn has more messages than a conversation opens on, so it opens at its end (openingWindowStartID). */
@@ -396,6 +398,9 @@ export class TranscriptStore {
     // A state over a new daemon connection (the daemon restarted) may follow changes this view
     // never heard of, such as output a reattached turn backfilled: read the newest page again.
     const reconnected = !first && runtime.connection !== this.seenConnection
+    if (reconnected && this.historyOnly && this.laterCount === 0 && (this.turnActive || active || this.localSends > 0)) {
+      this.recoveredTurn = this.messages.at(-1)?.turnID ?? this.messages[lastIndex(this.messages, row => row.role === "user")]?.turnID
+    }
     this.seenConnection = runtime.connection
     const started = !first && active && !this.turnActive
     const ended = !active && this.turnActive
@@ -939,6 +944,7 @@ function liveMessage(id: string, role: 'user' | 'assistant', text: string, image
  * under its marker line, shows as its automatic message without that line, as it will once read.
  */
 function liveUserDisplay(text: string): ConversationMessage['display'] {
+  text = userDisplayText(text)
   const trimmed = text.trim()
   if (!trimmed.startsWith('Claude Code automatic notice:')) return { text }
   const newline = trimmed.indexOf('\n')
@@ -1009,4 +1015,20 @@ function mergeActivities(first: ConversationActivity[], second: ConversationActi
   })
   const seen = new Set(first.map(activity => activity.id))
   return [...merged, ...second.filter(activity => !seen.has(activity.id))]
+}
+
+// Mirror ConversationDisplayText.user until the daemon supplies the stored presentation.
+function userDisplayText(text: string): string {
+  const payload = /<response-(comments|annotations)>([\s\S]*?)<\/response-\1>/.exec(text)
+  if (!payload) return text
+  try {
+    const items = JSON.parse(payload[2])
+    if (!Array.isArray(items) || !items.length || !items.every(item =>
+      typeof item?.text === 'string' && (typeof item.comment === 'string' || typeof item.annotation === 'string') &&
+      typeof item.source?.messageId === 'string' && Number.isInteger(item.source.blockID) &&
+      Number.isInteger(item.source.startOffset) && Number.isInteger(item.source.endOffset))) return text
+  } catch { return text }
+  const envelope = /<playhouse-(comment|annotation)-context>[\s\S]*?<\/playhouse-\1-context>/.exec(text)
+  const start = envelope?.index ?? text.search(/# Response (?:comments|annotations):\nThe following JSON contains comments on selected conversation text, in array order\./)
+  return start < 0 ? text : text.slice(0, start).trim()
 }

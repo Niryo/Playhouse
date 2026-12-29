@@ -440,7 +440,11 @@ test('test_task_lifecycle_rollout_clears_records_and_clean_worktrees', async ({ 
   await expect(resetNotice).toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('task-lifecycle-reset-title')).toBeVisible()
   await expect(resetDetails).toContainText(dirtyPath)
-  await page.getByTestId('dismiss-task-lifecycle-reset-notice').click()
+  const retained = page.getByRole('alertdialog', { name: 'Some task worktrees were kept' })
+  await expect(retained).toContainText(dirtyPath)
+  await attachScreenshot(page, ROLLOUT_CASE, 'lifecycle-rollout-clears-tasks-and-reports-a-retained-dirty-worktree')
+  await retained.getByRole('button', { name: 'OK' }).click()
+  await expect(retained).toHaveCount(0)
   await expect(resetNotice).toHaveCount(0)
   expect(taskNamed(playhouse, 'Rollout clean')).toBeUndefined()
   expect(taskNamed(playhouse, 'Rollout dirty')).toBeUndefined()
@@ -448,7 +452,6 @@ test('test_task_lifecycle_rollout_clears_records_and_clean_worktrees', async ({ 
   expect(readFileSync(retainedFile, 'utf8')).toBe('Secondary baseline.\nKeep this worktree.\n')
   git(fixture.primary, 'show-ref', '--verify', '--quiet', `refs/heads/${cleanBranch}`)
   git(fixture.secondary, 'show-ref', '--verify', '--quiet', `refs/heads/${dirtyBranch}`)
-  await attachScreenshot(page, ROLLOUT_CASE, 'lifecycle-rollout-clears-tasks-and-reports-a-retained-dirty-worktree')
 })
 
 const DELETE_CASE = 'test_task_delete_reports_real_worktree_failure_and_allows_retry'

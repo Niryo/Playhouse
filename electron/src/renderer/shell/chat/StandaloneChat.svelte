@@ -23,8 +23,10 @@
   import DispatchScope from '../../atoms/DispatchScope.svelte'
   import { TreeBuilder } from '../board/model'
   import { notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
-  import { ComposerState, effortTitles } from '../composer/state.svelte'
-  import { modelPicker } from '../composer/model'
+  import { ComposerState, effortTitles, providerNames } from '../composer/state.svelte'
+  import ChatEditor from '../composer/ChatEditor.svelte'
+  import { setSlots } from '../../atoms/slots'
+  import { composerTree } from '../composer/model'
   import CommentLayer from '../../conversation/CommentLayer.svelte'
   import { CommentState, setComments } from '../../conversation/commentState.svelte'
   import { commentPrompt } from '../../conversation/comments'
@@ -173,19 +175,35 @@
     if (suggestion && !c.userInputRequest) nodes.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion(), () => c.editSuggestion()))
     return nodes.length ? { b, tree: b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true }, nodes) } : undefined
   })
-  /** The model button and its popover, as a task's composer shows them (ComposerModelPicker). */
-  const picker = $derived.by(() => {
-    const b = new TreeBuilder()
+  setSlots({ editor, plugins, parallel })
+  const box = $derived.by(() => {
     const model = c.pickerOpen ? c.pickerModel : c.modelID
-    const tree = modelPicker(b, {
+    const providers = c.installs.length ? c.installs.filter(item => item.isInstalled || item.provider === c.provider).map(item => item.provider) : Object.keys(providerNames)
+    const stop = primary.kind === 'stop'
+    return composerTree({
+      placeholder: 'Message...', enabled: true, parallel: true, plugins: true,
+      attach: { disabled: c.preparing, help: 'Attach images' },
+      plan: { on: c.mode === 'plan', help: 'Plan before making changes' },
+      goal: c.supportsGoals ? { on: c.enteringGoal, help: 'Set a goal to keep pursuing' } : undefined,
+      provider: {
+        title: c.providerName, value: c.provider, label: `Provider: ${c.providerName}`,
+        help: 'Choose which assistant runs this chat', enabled: c.canSwitchProvider(false),
+        items: providers.map(id => ({ id, title: providerNames[id], checked: id === c.provider, help: providerNames[id], testID: `conversation-provider-${id}` }))
+      },
+      primary: { ...primary, label: stop ? 'Stop response' : 'Send message', value: '', testID: stop ? 'pause-response-button' : 'send-message-button' },
+      model: {
       name: c.modelName, effort: effortTitles[c.effort], label: `Model: ${c.modelName}, effort: ${effortTitles[c.effort]}`, open: c.pickerOpen,
       models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === model, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
       effortChoices: c.offeredEfforts.map(value => ({ value, label: effortTitles[value] })), selectedEffort: c.pickerOpen ? c.pickerEffort : c.effort
+      }
     }, {
+      attach: () => void c.attach(), togglePlan: () => c.togglePlan(), toggleGoal: () => c.toggleGoal(),
+      provider: id => void c.switchProvider(id), primary: pressPrimary,
+      toggleOptimizedContext: () => void c.toggleOptimizedContext(), startImplementing: () => void c.send({ startsImplementation: true }),
+      showRepositoryPicker() {}, toggleSchedule() {}, dismissSchedule() {}, queue() {},
       toggleModelPicker: () => void c.togglePicker(), dismissModelPicker: () => void c.closePicker(),
       selectModel: id => c.selectModel(id), selectEffort: value => c.selectEffort(value)
     })
-    return { b, tree }
   })
   // A new question starts with no answers.
   const questionID = $derived(c.userInputRequest?.id)
@@ -228,41 +246,15 @@
     if (primary.kind === 'stop') void c.stop(undefined, c.interaction('pause-response-button', 'stop', 'mouse'))
     else if (!primary.disabled) c.pressSend(false)
   }
-  /** Return sends (or steers while a turn runs); Shift-Return adds a line. */
-  function composerKey(event: KeyboardEvent) {
-    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
-    event.preventDefault()
-    if (primary.kind === 'send' && !primary.disabled) c.submit(false, undefined, c.interaction('message-composer', 'send', 'return'))
-  }
-
   let anchorsShown = $state(false)
   let presented = $state<PluginRecord>()
   let focus = $state<SkillsFocus>(null)
-  let selection = $state({ location: 0, length: 0, text: '' })
-  function readSelection() {
-    if (!composer) return
-    const { selectionStart: start, selectionEnd: end, value } = composer
-    selection = { location: start, length: end - start, text: value.slice(start, end) }
-  }
-  const pluginProps = () => ({ composer: { draft: c.draft, selection } })
+  const pluginProps = () => ({ composer: c.pluginContext() })
   const actions: PluginUIActions = {
     alert: alertPlugin, confirm: confirmPlugin, openTask: id => void nav.openTask(id),
     openSkills: target => { focus = target; skillsShown = true },
-    composer(edit) {
-      if (!composer) return
-      composer.focus()
-      if (edit.kind === 'focus') return
-      if (edit.kind === 'setDraft') composer.value = edit.text
-      else {
-        const end = selection.location + selection.length
-        if (edit.kind === 'insertText') composer.setRangeText(edit.text, end, end, 'end')
-        else composer.setRangeText(edit.text, selection.location, end, 'select')
-      }
-      c.typed(composer.value, false)
-      readSelection()
-    }
+    composer: edit => c.pluginEdit(edit)
   }
-  let composer: HTMLTextAreaElement | undefined = $state()
   const responding = $derived(transcript.watching || transcript.turnActive)
   const browsingEarlier = $derived(transcript.laterCount > 0)
   const offersNewPage = $derived(!pages.startsNewPage && transcript.messages.length > 0 && !responding)
@@ -313,8 +305,16 @@
 
   async function focusComposer() {
     await tick()
-    composer?.focus()
+    c.focusRequest++
   }
+  const historyMenu = $derived.by(() => {
+    const b = new TreeBuilder()
+    const tree = b.node('Menu', {
+      text: 'History', style: 'automatic', label: 'History', testID: 'page-chat-history', indicator: true,
+      items: [[...pages.labels].reverse().map(item => ({ id: item.id, title: item.title, checked: !pages.startsNewPage && pages.currentPageID === item.id }))]
+    }, [], (_, id) => { if (id) { pages.startsNewPage = false; void pages.jump(id) } }, ['onMenu'])
+    return { b, tree }
+  })
   function startNewPage() {
     pages.startsNewPage = true
     void transcript.showLatest()
@@ -332,24 +332,12 @@
     const text = c.draft
     if (!text.trim()) return
     c.typed('', false)
-    composer?.focus()
+    c.focusRequest++
     void bubbles.send(text, restored => { if (!c.draft.trim()) c.typed(restored, false) })
   }
 </script>
 
-<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
-  {#if embedded}
-    <div class="page-tools">
-      <button type="button" data-testid="page-new-chat" onclick={startNewPage}>New chat</button>
-      <select aria-label="History" data-testid="page-chat-history" value={pages.startsNewPage ? '' : pages.currentPageID ?? ''}
-        onchange={event => { pages.startsNewPage = false; void pages.jump(event.currentTarget.value) }}>
-        <option value="" disabled>History</option>
-        {#each [...pages.labels].reverse() as item}
-          <option value={item.id}>{item.title}</option>
-        {/each}
-      </select>
-    </div>
-  {/if}
+<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width={embedded ? '100%' : nav.chatWidth + 'px'}>
   <div class="history" bind:this={history}>
     {#if history}<CommentLayer {comments} container={history} />{/if}
     <Transcript store={transcript} standalone empty={emptyChat} inset={anchorsShown ? anchorsPushWidth : 0} />
@@ -378,6 +366,20 @@
     <div class="divider"></div>
   {/if}
   <div class="composer-area">
+    {#if embedded}
+      <div class="page-tools">
+        <button type="button" data-testid="page-new-chat" onclick={startNewPage}>New chat</button>
+        <DispatchScope dispatch={(node, event, value) => historyMenu.b.dispatch(node, event, value)}>
+          <AtomNode node={historyMenu.tree} />
+        </DispatchScope>
+        <div class="drop" role="region" aria-label="Drop here to add to the draft" data-testid="page-chat-drop"
+          ondragover={event => event.preventDefault()} ondrop={event => {
+            event.preventDefault()
+            const text = event.dataTransfer?.getData('text/plain')
+            if (text) { c.typed(c.draft ? c.draft + ' ' + text : text, false); void focusComposer() }
+          }}>Drop here to add to the draft</div>
+      </div>
+    {/if}
     {#if pages.startsNewPage}
       <div class="new-page-separator" data-testid="new-chat-page-separator">
         <span class="rule"></span>
@@ -417,42 +419,9 @@
           </span>
         </div>
       {/if}
-      <textarea onkeydown={composerKey} onselect={readSelection} onkeyup={readSelection} onclick={readSelection} oninput={readSelection} onblur={readSelection} ondrop={event => {
-        if (!embedded) return
-        const text = event.dataTransfer?.getData('text/plain')
-        if (!text) return
-        event.preventDefault()
-        c.typed(c.draft ? c.draft + ' ' + text : text, false)
-        void focusComposer()
-      }} bind:this={composer} bind:value={() => c.draft, text => c.typed(text, false)} data-testid="message-composer" aria-label="Message" placeholder="Message..." rows="2"></textarea>
-      <div class="controls">
-        <div class="leading">
-        <button type="button" class="attach" data-testid="composer-attach-button" aria-label="Attach files" title="Attach images"
-          disabled={c.preparing} onclick={() => void c.attach()}><PHIcon name="paperclip" size={13} /></button>
-        <!-- The composer placement's plugins (and Add Plugin mode's placeholder), as the native chat's composer shows them. -->
-        {#if !embedded}
-          <button class="parallel" type="button" data-testid="open-skills-button" aria-label="Skills"
-            onclick={() => { focus = null; skillsShown = true }}><PHIcon name="sparkles" size={13} />Skills</button>
-        {/if}
-        <PluginSlot placement="composerActions" taskID={chatID} axis="h" add={placement => void startPluginAuthoring(placement, nav, () => {})}
-          props={pluginProps} {actions} open={plugin => { presented = plugin }} openPluginID={presented?.id} />
-        </div>
-        <div class="trailing">
-        <DispatchScope dispatch={(node, event, value) => picker.b.dispatch(node, event, value)}><AtomNode node={picker.tree} /></DispatchScope>
-        {#if primary.kind === 'stop'}
-          <button type="button" class="primary stop" data-testid="pause-response-button" aria-label="Stop response" title={primary.help}
-            onclick={pressPrimary}><PHIcon name="stop.fill" size={11} /></button>
-        {:else}
-          <button type="button" class="primary send" data-testid="send-message-button" aria-label="Send message" title={primary.help}
-            disabled={primary.disabled} onclick={pressPrimary}><PHIcon name="arrow.up" size={13} /></button>
-        {/if}
-        <!-- Send in parallel sits just after Send (ParallelChatSendButton). -->
-        <button type="button" class="parallel" data-testid="composer-send-in-parallel-button" aria-label="Send in parallel"
-          title="Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
-          disabled={!c.draft.trim()} onclick={sendInParallel}><span aria-hidden="true" data-asset="ParallelSendIcon" style:mask={`url("${assets.get('ParallelSendIcon')}") center / contain no-repeat`}
-            style="display:block;width:15px;height:15px;background:var(--ph-color-theme-accent)"></span></button>
-        </div>
-      </div>
+      <DispatchScope dispatch={(node, event, value) => box.builder.dispatch(node, event, value)}>
+        <AtomNode node={box.tree} />
+      </DispatchScope>
     </div>
   </div>
   <!-- The 1-point border with a 9-point grab strip that starts at it and reaches over the board,
@@ -512,33 +481,57 @@
   }} />
 {/if}
 
+ {#snippet editor()}
+  <ChatEditor text={c.draft} placeholder="Message..." focusRequest={c.focusRequest} edit={c.edit}
+    change={text => c.typed(text, false)} selected={(location, length) => { c.selection = { location, length } }}
+    submit={() => { if (primary.kind === 'send' && !primary.disabled) c.submit(false, undefined, c.interaction('message-composer', 'send', 'return')) }}
+    steer={() => void c.steer()} images={files => void c.paste(files)} />
+{/snippet}
+{#snippet plugins()}
+        <!-- The composer placement's plugins (and Add Plugin mode's placeholder), as the native chat's composer shows them. -->
+        {#if !embedded}
+          <button class="parallel" type="button" data-testid="open-skills-button" aria-label="Skills"
+            onclick={() => { focus = null; skillsShown = true }}><PHIcon name="sparkles" size={13} /></button>
+        {/if}
+        <PluginSlot placement="composerActions" taskID={chatID} axis="h" add={placement => void startPluginAuthoring(placement, nav, () => {})}
+          props={pluginProps} {actions} open={plugin => { presented = plugin }} openPluginID={presented?.id} />
+{/snippet}
+{#snippet parallel()}
+        <!-- Send in parallel sits just after Send (ParallelChatSendButton). -->
+        <button type="button" class="parallel" data-testid="composer-send-in-parallel-button" aria-label="Send in parallel"
+          title="Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
+          disabled={!c.draft.trim()} onclick={sendInParallel}><span aria-hidden="true" data-asset="ParallelSendIcon" style:mask={`url("${assets.get('ParallelSendIcon')}") center / contain no-repeat`}
+            style="display:block;width:15px;height:15px;background:var(--ph-color-theme-accent)"></span></button>
+{/snippet}
 {#snippet emptyChat()}
-  <div class="empty" data-testid="empty-conversation">
-    <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
-    <span>Chat</span>
-    <span class="model-prompt" data-testid="model-prompt" aria-label={`Send a message to ${c.assistantLabel}.`}>Send a message to {c.assistantLabel}.</span>
-  </div>
+  <div class="empty-stack">
   <!-- A parallel page asked before the chat's first message returns at its end. -->
   {#if pages.placeholders.end.length}
     <div class="empty-placeholders">
       {#each pages.placeholders.end as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
     </div>
   {/if}
+  <div class="empty" data-testid="empty-conversation">
+    <PHIcon name="bubble.left.and.bubble.right" size={29} color="var(--ph-color-accent)" />
+    <span class="model-prompt" data-testid="model-prompt" aria-label={`Send a message to ${c.assistantLabel}.`}>Send a message to {c.assistantLabel}.</span>
+  </div>
+  </div>
 {/snippet}
 
 <style>
   .chat-plugin { position: absolute; inset: 0; display: flex; z-index: 5; }
   .chat-skills { position: absolute; inset: 0 0 0 217px; z-index: 6; }
   .chat.embedded { left: 0; max-width: 100%; }
-  .page-tools { display: flex; gap: 8px; justify-content: flex-end; padding: 8px; }
-  .page-tools select { max-width: 60%; }
+  .page-tools { display: flex; gap: 12px; align-items: center; }
+  .page-tools button { all: unset; font-size: 13px; color: var(--ph-color-accent); }
+  .drop { text-align: center; font-size: 12px; color: var(--ph-color-secondary); margin-left: auto; padding: 8px; }
   .chat {
     position: absolute; top: 0; bottom: 0; left: 217px; z-index: 2; box-sizing: border-box; display: flex; flex-direction: column;
     background: var(--ph-color-window); box-shadow: 1px 0 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
   }
   .history { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-  .empty { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
-    color: var(--ph-color-secondary); font-size: 13px; }
+  .empty { flex: 0 0 356px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+    color: var(--ph-color-secondary); font-size: 14px; }
   .empty-placeholders { padding: 0 24px 16px; }
   .latest {
     all: unset; position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; display: inline-flex; align-items: center; gap: 4px;
@@ -553,7 +546,7 @@
     font-weight: 700; color: var(--ph-color-secondary); background: color-mix(in srgb, var(--ph-color-primary) 6%, transparent);
   }
   .new-page:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
-  .composer-area { display: flex; flex-direction: column; gap: 8px; padding: 16px 28px 18px; flex-shrink: 0; }
+  .composer-area { display: flex; flex-direction: column; gap: 8px; padding: 16px 28px 24px; flex-shrink: 0; }
   .new-page-separator { display: flex; align-items: center; gap: 8px; }
   .new-page-separator .rule { background: color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
   .new-page-title { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); }
@@ -564,25 +557,9 @@
   }
   .chip-remove { all: unset; display: inline-flex; color: var(--ph-color-tertiary); cursor: default; }
   .chip-remove:hover { color: var(--ph-color-secondary); }
-  .composer {
-    box-sizing: border-box; padding: 12px 14px; border-radius: 16px; background: var(--ph-color-panel);
-    box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
-  }
-  textarea {
-    box-sizing: border-box; width: 100%; min-height: 44px; max-height: 200px; resize: none; border: none; outline: none; padding: 0;
-    background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
-  }
-  textarea::placeholder { color: var(--ph-color-tertiary); }
-  /* The leading actions, then the model, Send in parallel and Send, which wrap onto their own row as one when they don't fit. */
-  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 4px; padding-top: 8px; }
-  .leading, .trailing { display: flex; align-items: center; gap: 4px; }
-  .trailing { margin-left: auto; gap: 8px; }
-  .attach {
-    all: unset; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 13px;
-    color: var(--ph-color-secondary); cursor: default;
-  }
-  .attach:disabled { opacity: 0.45; }
-  .model-prompt { font-size: 12px; color: var(--ph-color-tertiary); }
+  .empty-stack { min-height: 100%; display: flex; flex-direction: column; }
+  .chat:not(.embedded) { border-top: 1px solid color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
+  .model-prompt { font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
   .comment-chips { display: flex; gap: 8px; padding-bottom: 8px; }
   .comment-chip {
     position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 13px;
@@ -598,13 +575,6 @@
     color: var(--ph-color-accent); background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent);
   }
   .parallel:disabled { opacity: 0.45; }
-  /* The composer's primary button (ComposerView's 31-point Send or Stop circle). */
-  .primary {
-    all: unset; display: inline-flex; align-items: center; justify-content: center; width: 31px; height: 31px; border-radius: 15.5px;
-    margin-left: 4px; cursor: default; color: white; background: var(--ph-color-accent);
-  }
-  .primary.stop { border-radius: 9px; color: var(--ph-color-primary); background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
-  .primary:disabled { opacity: 0.45; }
   .resize { position: absolute; top: 0; bottom: 0; right: -8px; width: 9px; z-index: 3; cursor: col-resize; touch-action: none; }
   button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

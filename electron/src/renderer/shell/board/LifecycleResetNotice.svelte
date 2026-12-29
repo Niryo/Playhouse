@@ -6,6 +6,7 @@
   It lies over the top of the board's lane, where the native banner heads the columns.
 -->
 <script lang="ts">
+  import Alert from '../Alert.svelte'
   import AtomNode from '../../atoms/AtomNode.svelte'
   import { setDispatch, setParentAxis } from '../../atoms/common'
   import { TreeBuilder } from './model'
@@ -44,6 +45,10 @@
 
 {#if notice}
   <div class="notice"><AtomNode node={built.tree} /></div>
+  <Alert alert={{
+    title: 'Some task worktrees were kept', message: notice,
+    buttons: [{ title: 'OK', role: 'cancel', testID: 'dismiss-task-lifecycle-reset-alert' }]
+  }} close={() => { notice = undefined }} />
 {/if}
 
 <style>

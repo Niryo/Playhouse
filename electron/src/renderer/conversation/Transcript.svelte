@@ -40,7 +40,7 @@
     if (!model) return title
     if (name === 'codex') return `${title} · ${model.split(' ').pop()}`
     if (name === 'opencode') return model === 'Default' ? title : `${title} · ${model.split('/').pop()}`
-    return `${title} · ${model}`
+    return `${title} · ${model === 'sonnet' ? 'Sonnet' : model}`
   }
 
   /** The column's padding and the gap between rows. */

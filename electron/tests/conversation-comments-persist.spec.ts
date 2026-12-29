@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { addCommentFromSelection, clickHighlightedText, orangePixels, paintedRanges, selectText, waitForSelectionActionsPill } from './support/comments'
-import { expect, test } from './support/playhouse'
+import { expect, test, sizeWindow } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
 import { chatScroll } from './support/chat'
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
@@ -22,6 +22,8 @@ const CASE = 'test_conversation_persists_unsent_comments'
 // case-contract: test_conversation_persists_unsent_comments | Unsent conversation comments are saved with the task draft. Through CLI/XPC, a saved comment list reports its count on a fresh read, malformed input is rejected with invalid_argument and leaves the saved comments unchanged, a later draft save keeps them, appending a list adds only comments not already saved (how a send that ends without delivering its comments returns them without overwriting newer ones), and an empty list clears them, as the composer chip's Discard comments badge does. Saving comments after a sent prompt leaves hasUnsentDraft false, so the sent prompt never returns to the composer as a draft. In the app, comments added to a conversation through the selection pill's Comment popover are saved as they are added and survive switching to another task and back and quitting and relaunching: the composer shows the pending comment count and the highlights are restored. Sending them delivers their source ranges, clears the saved comments, and reopening the task shows no pending comment and no duplicate. Once sent, a comment can no longer be edited (task comments edit reports not_found), and clicking its text reopens it read-only in the comment popover, whose field can still add a new comment there. The comment chip's X badge (Discard comments) discards every unsent comment at once: the chip and their highlights go, the sent comment stays, and pendingCommentCount is 0 on a fresh read. In the app, a comment sent from the composer leaves the chip as soon as it is sent: while the turn carrying it still runs, the chip and its badge are gone and pendingCommentCount is 0, and the comment does not return to the chip when that turn ends.
 test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   test.setTimeout(360_000)
+  const claude = playhouse.claudeFixture('claude-fixture-reattach')
+  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = claude
   const executable = playhouse.codexFixture('goal-success')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
   const fixtureState = join(playhouse.dataDirectory, 'unsent-comments-fixture-state')
@@ -174,6 +176,7 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   await expect(page.getByTestId('comment-popover')).toHaveCount(0, { timeout: 5_000 })
 
   // A sent comment leaves the composer chip as soon as it is sent, while its reply still runs.
+  const reviewPrompt = page.locator('[data-testid^="user-message-"][aria-label="Review the highlighted text."]')
   const holdMarker = executable + '.hold-release', turnActive = executable + '.turn-active', turnRelease = executable + '.turn-release'
   for (const marker of [turnActive, turnRelease]) rmSync(marker, { force: true })
   try {
@@ -183,6 +186,10 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     await addCommentFromSelection(page, 'Sent while the reply runs')
     await expect(chip()).toContainText('1 comment', { timeout: 10_000 })
     await expect.poll(pendingCount, { timeout: 10_000 }).toBe(1)
+    const editor = page.getByTestId('message-composer')
+    await editor.click()
+    await page.keyboard.insertText('Review the highlighted text.')
+    await expect(editor).toHaveAttribute('data-accessibility-value', 'Review the highlighted text.')
     writeFileSync(holdMarker, 'hold\n')
     await page.getByTestId('send-message-button').click()
     await expect.poll(() => existsSync(turnActive), { timeout: 30_000, message: 'The turn carrying the comment should be running.' }).toBe(true)
@@ -193,14 +200,25 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     expect(pendingCount(), 'A comment the running turn carries is not saved as unsent.').toBe(0)
     expect(existsSync(turnActive), 'The reply should still be running.').toBe(true)
     expect(record().status).toBe('In Progress')
+    await expect(page.getByTestId('conversation-history')).not.toContainText(/playhouse-comment-context|response-comments|The following JSON contains comments/)
+    await expect(reviewPrompt).toBeVisible()
     await attachScreenshot(page, CASE, 'Sent comment gone from the composer while its reply runs')
     writeFileSync(turnRelease, 'release\n')
     await expect.poll(() => record().status, { timeout: 60_000, message: 'The held turn should finish once released.' }).toBe('Waiting Response')
+    await expect(page.getByTestId('conversation-history')).not.toContainText(/playhouse-comment-context|response-comments|The following JSON contains comments/)
+    await expect(reviewPrompt).toBeVisible()
+    expect(await revealInConversation(page, reviewPrompt)).toBe(true)
+    await attachScreenshot(page, CASE, 'Codex sent comment settled')
     await expectStaysAbsent(chip(), 2_000, 'The sent comment should not return to the chip when its turn ends.')
   } finally {
     for (const marker of [holdMarker, turnActive, turnRelease]) rmSync(marker, { force: true })
   }
 
+  await returnToBoard(page)
+  await openTask(page, 'Unsent comments')
+  await expect(reviewPrompt).toBeVisible()
+  expect(await revealInConversation(page, reviewPrompt)).toBe(true)
+  await attachScreenshot(page, CASE, 'Codex sent comment reopened')
   await returnToBoard(page)
   // The standalone chat stays open on the board under the task.
   await page.getByTestId('chat-sidebar-button').click()
@@ -210,8 +228,37 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   expect(await scrollTranscriptUntilExists(page, sourceView())).toBe(true)
   await expectStaysAbsent(chip(), 3_000, 'Reopening after the send should show no stale pending comment.')
   expect(pendingCount()).toBe(0)
+  await expect(page.getByTestId('conversation-history')).not.toContainText(/playhouse-comment-context|response-comments|The following JSON contains comments/)
   await attachScreenshot(page, CASE, 'Sent comment reopened without a pending duplicate')
   // Selecting the task's text opens its own pill, and none in the chat below it.
   await selectText(page, latestReplyView())
   await waitForSelectionActionsPill(page)
+
+  // Deliver the same envelope through Claude's file-backed stream. Keep its turn
+  // open until the window has shown the submitted prompt, then read stored history.
+  await page.keyboard.press('Escape')
+  await returnToBoard(page)
+  await page.getByTestId('chat-sidebar-button').click()
+  await expect(page.getByTestId('chat-sidebar')).toHaveCount(0)
+  await sizeWindow(app, page, [1280, 820])
+  const raw = playhouse.cli('conversation', 'history', taskID).messages.find((row: any) => row.text?.startsWith('Review the highlighted text.')).text
+  expect(raw).toContain('<response-comments>')
+  const claudeID = playhouse.cli('task', 'create', '--title', 'Claude comment', '--prompt', raw, '--root', primary, '--provider', 'claude').id
+  await openTask(page, 'Claude comment')
+  const sent = page.locator('[data-testid^="user-message-"][aria-label="Review the highlighted text."]')
+  await page.getByTestId('task-conversation').getByTestId('send-message-button').click()
+  try {
+    await expect.poll(() => existsSync(claude + '.reattach-ready'), { timeout: 20_000 }).toBe(true)
+    await expect(sent).toBeVisible()
+    await expect(sent).not.toContainText('response-comments')
+    await attachScreenshot(page, CASE, 'Claude sent comment running')
+  } finally { writeFileSync(claude + '.reattach-release', '') }
+  await expect.poll(() => playhouse.cli('task', 'get', claudeID).status, { timeout: 30_000 }).toBe('Waiting Response')
+  await expect(sent).toBeVisible()
+  await attachScreenshot(page, CASE, 'Claude sent comment settled')
+  await returnToBoard(page)
+  await openTask(page, 'Claude comment')
+  await expect(sent).toBeVisible()
+  await expect(sent).not.toContainText('response-comments')
+  await attachScreenshot(page, CASE, 'Claude sent comment reopened')
 })

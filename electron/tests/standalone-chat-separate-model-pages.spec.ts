@@ -351,7 +351,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
     // A blocked send gives its message back to the composer, so it is typed over.
     await page.keyboard.press('ControlOrMeta+A')
     await page.keyboard.type(text)
-    await expect(composer, 'The composer holds the typed message.').toHaveValue(text)
+    await expect(composer, 'The composer holds the typed message.').toHaveText(text)
     const send = chatSidebar(page).getByTestId('send-message-button')
     await expect(send, enabledMessage).toBeEnabled({ timeout: 10_000 })
     await send.click()
@@ -476,7 +476,7 @@ test('test_standalone_chat_separate_model_and_pages_round_trip', async ({ playho
   await expect.poll(() => separatorShows(page, 'Mars'), { timeout: 10_000 }).toBe(true)
   await expect(page.getByTestId('chat-active-page-title'), 'The resolved title should remain in the transcript, not the header.').toHaveCount(0)
   await expect(page.getByTestId('chat-missed-page-signal-notice')).toHaveCount(0)
-  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveValue('Do not overtake Mars', { timeout: 10_000 })
+  await expect(chatSidebar(page).getByTestId('message-composer'), 'The blocked message is back in the composer.').toHaveText('Do not overtake Mars', { timeout: 10_000 })
   await composerSend('Another thought about Mars')
   await expect.poll(() => {
     const status = chatStatus(playhouse)

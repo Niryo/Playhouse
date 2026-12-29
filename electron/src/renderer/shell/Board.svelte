@@ -437,7 +437,7 @@
 </div>
 
 <style>
-  .page-chat { position: relative; flex: 0 0 min(460px, 48vw); align-self: stretch; min-height: 0; min-width: 0; }
+  .page-chat { position: relative; flex: 0 0 min(640px, 50vw); align-self: stretch; min-height: 0; min-width: 0; }
   .plugin-layer { position: absolute; inset: 0; display: flex; pointer-events: none; z-index: 4; }
   .plugin-layer.presenting { pointer-events: auto; }
   .plugin-layer > :global(*) { flex: 1 1 auto; }

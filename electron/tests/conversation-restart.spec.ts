@@ -415,7 +415,7 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
   await waitForStatus(playhouse, taskID, 'Waiting Response')
 })
 
-// case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
+// case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. The early watcher receives the completed first block as progress before the next reply starts, and the window shows those replies separately. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
 test('test_turn_events_stream_to_a_watcher_that_did_not_send', async ({ playhouse }) => {
   const CASE = 'test_turn_events_stream_to_a_watcher_that_did_not_send'
   test.setTimeout(240_000)
@@ -452,6 +452,8 @@ test('test_turn_events_stream_to_a_watcher_that_did_not_send', async ({ playhous
   const liveRows = page.locator('[data-testid^="assistant-message-"][aria-label*="Live before release."]')
   await expect(liveRows, 'The growing reply stays one message.').toHaveCount(1)
   await attachScreenshot(page, CASE, 'watched-turn-running')
+  await expect(page.locator('[data-testid^="assistant-message-"][aria-label="Before restart."]')).toHaveCount(1)
+  await expect(liveRows).toHaveText('Live before release. Still streaming.')
   await attachElementScreenshot(grownReply, CASE, 'watched-live-reply')
   touch(executable + '.reattach-release')
   await expect(transcriptMessage(page, 'After restart.'), "The window streams the watched turn's text.").toBeAttached({ timeout: 20_000 })

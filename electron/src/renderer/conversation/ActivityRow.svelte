@@ -93,6 +93,8 @@
 <style>
   .activity { display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 9px; border-radius: 8px; background: var(--ph-color-panel); min-width: 0; }
   .activity.compact { flex-direction: row; align-items: center; gap: 7px; }
+  .compact .detail { flex-basis: 0; }
+  .compact .title { flex-grow: 0; }
   .line { display: flex; align-items: center; gap: 7px; min-width: 0; }
   .grow { flex: 1 1 auto; min-width: 0; }
   .title { flex: 1 1 auto; min-width: 0; font-size: 11px; font-weight: 500; color: var(--ph-color-primary); white-space: pre-wrap; overflow-wrap: anywhere;

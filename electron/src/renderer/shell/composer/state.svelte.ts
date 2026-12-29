@@ -148,7 +148,12 @@ export class ComposerState {
   responding = $state(false)
   /** A send that hasn't started its turn yet (isPreparingSubmittedMessage). */
   preparing = $state(false)
-  pausing = $state(false)
+  private stopping = $state(false)
+  get pausing() { return this.stopping }
+  set pausing(value: boolean) {
+    this.stopping = value
+    if (this.transcript) this.transcript.stopping = value
+  }
   /** A stop that found background work, waiting for Keep Running or Stop All. */
   stopConfirmation = $state<string | undefined>()
   goal = $state.raw<Goal | undefined>()
@@ -231,7 +236,10 @@ export class ComposerState {
     return this.providerName
   }
   get selectedModel(): ModelOption | undefined { return this.models.find(model => model.id === this.modelID) }
-  get modelName(): string { return this.selectedModel?.name ?? this.modelID ?? 'Default' }
+  get modelName(): string {
+    const name = this.selectedModel?.name ?? this.modelID ?? 'Default'
+    return this.provider === 'claude' && name === 'sonnet' ? 'Sonnet' : name
+  }
   get offeredEfforts(): Effort[] {
     const model = this.models.find(option => option.id === (this.pickerOpen ? this.pickerModel : this.modelID))
     return model?.supportedEfforts?.length ? model.supportedEfforts : allEfforts

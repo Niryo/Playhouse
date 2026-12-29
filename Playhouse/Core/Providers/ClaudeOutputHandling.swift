@@ -40,6 +40,12 @@ extension ClaudeSessionRunner {
                   let delta = event["delta"] as? [String: Any],
                   delta["type"] as? String == "text_delta",
                   let text = delta["text"] as? String else { return }
+            // A completed assistant block precedes this new stream. Publish it before
+            // the first delta so watchers can start a separate reply. An outcome tool
+            // may split one answer across blocks, which handleAssistant joins.
+            if !planWasPresented, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, pendingAssistantText != nil, !pendingTextSpansOutcomeReport {
+                closePendingAssistantText()
+            }
             deltaHandler?(text)
         case "assistant":
             handleAssistant(message)
