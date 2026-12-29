@@ -15,13 +15,15 @@ import { openRulesPage } from './support/rules'
 import { relaunch } from './support/transcript-resume'
 import { sendFromComposer } from './support/turns'
 import {
-  appMenus, bringToFront, captureScreen, changedBox, contentBounds, movePointer,
+  appMenus, bringToFront, captureScreen, changedBox, contentBounds, helpTagBox, movePointer,
   pageRegion, popupPixels, pressCommandKey, pressEscape, screenFrame, type Rect
 } from './support/screen'
 import { desktopThemePixels, desktopThemeProbe, titleInk } from './support/x11'
 
 const CASE = 'test_whole_screen_appearance'
 const linux = process.platform === 'linux'
+/** The Plugin Catalog window's size in the native capture, where AppKit doesn't open it at its default 1000 × 760. */
+const nativeCatalogSize = { width: 1114, height: 680 }
 
 /** Whether the display fits the 1680 × 900 reference canvas, as the native case's isReferenceDisplay. */
 async function isReferenceDisplay(app: ElectronApplication) {
@@ -35,10 +37,10 @@ async function applyTheme(app: ElectronApplication, playhouse: Playhouse, page: 
   await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme), {
     timeout: 10_000, message: 'The open window follows the saved appearance by itself.'
   }).toBe(theme)
-  await openSettings(app, page)
-  await expect(page.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
+  const settings = await openSettings(app, page)
+  await expect(settings.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
     .toHaveAttribute('data-accessibility-value', theme === 'dark' ? 'Dark' : 'Light', { timeout: 10_000 })
-  await closeSettings(page)
+  await closeSettings(app, settings)
 }
 
 async function assertCanvas(page: Page, theme: 'dark' | 'light') {
@@ -111,7 +113,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   }
   const capture = async (surface: string, theme: string) => {
     if (['settings', 'theme-menu', 'board', 'repository-popover'].includes(surface)) await expectNoDesktopTheme(surface, theme)
-    if (reference) await captureWindow(page, CASE, `screen-${surface}-${theme}`)
+    if (!reference) return
+    // macOS's Settings is a window over the board, so it is read from the screen with the board's.
+    if (!linux && ['settings', 'theme-menu'].includes(surface)) captureScreen(await contentBounds(app), join(captures, `screen-${surface}-${theme}.png`))
+    else await captureWindow(page, CASE, `screen-${surface}-${theme}`)
   }
   /** A capture of the window's content from the screen, for what the system draws over it (the folder chooser). */
   const captureScreenWindow = async (surface: string, theme: string) => {
@@ -435,7 +440,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect.poll(() => (hintBox = changedBox(beforeHint, captureScreen(hintArea), 16)) !== undefined,
     { timeout: 10_000, intervals: [300], message: "The Chat row's hover hint shows." }).toBe(true)
   await page.waitForTimeout(300)
-  hintBox = changedBox(beforeHint, captureScreen(hintArea), 16)!
+  hintBox = helpTagBox(beforeHint, captureScreen(hintArea))!
   const tooltip: Rect = { x: hintArea.x + hintBox.x, y: hintArea.y + hintBox.y, width: hintBox.width, height: hintBox.height }
   const hoverSpan = [rowFrame.x + rowFrame.width * 0.35, rowFrame.x + rowFrame.width * 0.65]
   expect(tooltip.x >= window.x && tooltip.y >= hover.y && tooltip.y <= hover.y + 32
@@ -540,7 +545,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const effort = page.getByTestId('model-effort-slider')
   await expect(effort).toBeVisible({ timeout: 5_000 })
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
-  await crop(page.getByTestId('model-picker-popover'), 'model-picker')
+  // The native crop is the popover's window, which leaves its arrow and shadow 13 points on every side.
+  const picker = await frame(page.getByTestId('model-picker-popover'))
+  const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
+  if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })
   await page.getByTestId('model-picker-menu').click()
   await expect(effort).toHaveCount(0, { timeout: 5_000 })
   await returnToBoard(page)
@@ -549,8 +557,17 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const catalog = await openCatalog(app)
   await expect(catalog.getByTestId('plugin-catalog-atom-Stack')).toBeVisible({ timeout: 10_000 })
   await settle(catalog)
-  if (reference) await catalog.screenshot({ path: join(captures, 'plugin-catalog-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide' })
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))?.focus())
+  // The whole window with its title bar, at the size of the native capture (macOS; X11 captures the page).
+  const catalogFrame = await app.evaluate(({ BrowserWindow }, size) => {
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))!
+    if (size) window.setSize(size.width, size.height)
+    window.focus()
+    return window.getBounds()
+  }, linux ? undefined : nativeCatalogSize)
+  if (!linux) expect(catalogFrame).toMatchObject(nativeCatalogSize)
+  await settle(catalog)
+  if (reference && linux) await catalog.screenshot({ path: join(captures, 'plugin-catalog-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide' })
+  else if (reference) captureScreen(catalogFrame, join(captures, 'plugin-catalog-dark.png'))
   await pressCommandKey(app, 'w')
   await expect.poll(() => app.windows().some(window => !window.isClosed() && window.url().endsWith('#catalog')), { timeout: 10_000 }).toBe(false)
 

@@ -74,6 +74,7 @@ enum MacAtomSnapshots {
         let size = CGSize(width: Int(fixture.width), height: Int(fixture.height))
         let frame = CGRect(origin: .zero, size: size)
         let window = KeySnapshotWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        if fixture.scaledArtwork == true { window.artworkScale = CGFloat(fixture.scale) }
         window.isReleasedWhenClosed = false
         let hosting = NSHostingView(rootView: content.environment(\.controlActiveState, .key))
         hosting.frame = frame
@@ -95,6 +96,9 @@ enum MacAtomSnapshots {
         // Let work the atoms start on appearing finish first: an Image's picture loads asynchronously.
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         hosting.layoutSubtreeIfNeeded()
+        // A stopped indicator rests on the first frame of its animation, so every capture holds the
+        // same phase, the one Electron's Spinner shows with its animation disabled.
+        for indicator in progressIndicators(in: hosting) { indicator.stopAnimation(nil) }
         window.displayIfNeeded()
         guard let bitmap = NSBitmapImageRep(
             bitmapDataPlanes: nil,
@@ -103,8 +107,42 @@ enum MacAtomSnapshots {
             bytesPerRow: 0, bitsPerPixel: 0
         ) else { return nil }
         bitmap.size = size
-        hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+        // Drawing a view into a bitmap offsets its layers' shadows in the bitmap's own direction,
+        // whichever way up the view is: upright, a card's shadow rises above it while its window
+        // casts it below. So a fixture with offset shadows is drawn upside down and turned over.
+        // The others stay upright, as AppKit's text views rasterize differently upside down.
+        guard fixture.offsetShadows == true else {
+            hosting.cacheDisplay(in: hosting.bounds, to: bitmap)
+            return bitmap.cgImage
+        }
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        context.cgContext.translateBy(x: 0, y: size.height)
+        context.cgContext.scaleBy(x: 1, y: -1)
+        hosting.displayIgnoringOpacity(hosting.bounds, in: context)
+        context.flushGraphics()
+        guard turnOver(bitmap) else { return nil }
         return bitmap.cgImage
+    }
+
+    @MainActor
+    private static func progressIndicators(in view: NSView) -> [NSProgressIndicator] {
+        if let indicator = view as? NSProgressIndicator { return [indicator] }
+        return view.subviews.flatMap(progressIndicators)
+    }
+
+    /// Reverses the order of a bitmap's rows.
+    private static func turnOver(_ bitmap: NSBitmapImageRep) -> Bool {
+        guard let pixels = bitmap.bitmapData else { return false }
+        let row = bitmap.bytesPerRow
+        for upper in 0..<(bitmap.pixelsHigh / 2) {
+            let lower = bitmap.pixelsHigh - 1 - upper
+            for byte in 0..<row {
+                let kept = pixels[upper * row + byte]
+                pixels[upper * row + byte] = pixels[lower * row + byte]
+                pixels[lower * row + byte] = kept
+            }
+        }
+        return true
     }
 
     @MainActor
@@ -128,6 +166,10 @@ private final class ActiveSnapshotApplication: NSApplication {
 /// (`tart exec`), where it can't become the active app, so the window reports itself key, main
 /// and active to the checks AppKit's and SwiftUI's controls make when they draw.
 private final class KeySnapshotWindow: NSWindow {
+    /// AppKit picks bitmap artwork (a progress indicator's frames) by its window's scale, and the VM's
+    /// display has one pixel per point whatever the fixture asks for. Nil keeps the display's scale.
+    var artworkScale: CGFloat?
+    override var backingScaleFactor: CGFloat { artworkScale ?? super.backingScaleFactor }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override var isKeyWindow: Bool { true }

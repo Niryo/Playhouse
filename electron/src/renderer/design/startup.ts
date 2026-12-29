@@ -5,7 +5,7 @@
  */
 import { applyPlatform, applyTheme } from './theme'
 import { configureIcons } from './icons'
-import { setTypographyPlatform } from './typography'
+import { loadFonts, setTypographyPlatform } from './typography'
 import { installSelection, selectAll } from './selection'
 import { atomState, setContainers } from '../atoms/state.svelte'
 
@@ -13,6 +13,8 @@ export function startDesign() {
   const bridge = window.playhouse
   const platform = applyPlatform(bridge.platform)
   setTypographyPlatform(platform)
+  // Ahead of the text that uses them, so none shows in a fallback first.
+  void loadFonts()
   configureIcons(platform, platform === 'darwin' ? name => bridge.symbol(name) : undefined)
   applyTheme('system')
   let containersRequested = false

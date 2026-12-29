@@ -73,7 +73,7 @@
   }
   .chevron :global(.icon) { filter: drop-shadow(0.45px 0 0 currentColor) drop-shadow(-0.2px 0.3px 0 currentColor); }
   .chevron.collapsed { transform: rotate(180deg); }
-  .title { font-size: 10px; font-weight: 600; line-height: var(--ph-line-height); white-space: nowrap; }
+  .title { font-size: 10px; font-weight: 600; line-height: 13px; white-space: nowrap; }
   /* As SwiftUI proposes the section's width to its content, so a full-width child spans it. */
   .content { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; }
 </style>

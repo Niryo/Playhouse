@@ -67,7 +67,7 @@
 <style>
   :global(.ph-atom.ph-menu) {
     display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; box-sizing: border-box; margin: 0;
-    padding: 0 3px; border: none; background: none; color: var(--ph-window-tint, var(--ph-color-primary)); font: inherit; font-size: 13px;
+    padding: 0 3px; border: none; background: none; color: var(--ph-window-tint, var(--ph-color-primary)); font: inherit; font-size: 13px; --ph-line-height: 16px;
     line-height: var(--ph-line-height); white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none;
   }
   :global(.ph-atom.ph-menu:disabled) { opacity: 0.45; cursor: default; }

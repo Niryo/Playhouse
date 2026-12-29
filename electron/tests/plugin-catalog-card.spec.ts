@@ -22,6 +22,9 @@ test('test_plugin_card_uses_default_content_padding', async ({ playhouse }) => {
   expect(Math.abs(paddedBox.width - zeroBox.width), 'Both Cards have the same width and one-line content.').toBeLessThanOrEqual(1)
   expect(Math.abs(paddedBox.height - zeroBox.height - 28), 'With identical one-line content, the default Card adds 14 points on each vertical edge.')
     .toBeLessThanOrEqual(2)
+  await expect(defaultCard, 'The card casts its faint shadow 2 points down.').toHaveCSS('box-shadow', /rgba\(0, 0, 0, 0\.035\) 0px 2px 9\.5px 0px/)
+  expect(Math.abs(zeroBox.height - 35), 'A 13-point line (16), 6 of spacing and a 10-point line (13) make the unpadded card.').toBeLessThanOrEqual(0.5)
+  await expect(catalog.getByTestId('card-meter').locator('.meter-fill'), "The meter mixes its colors in Oklab, as SwiftUI's gradient does.").toHaveCSS('background-image', /in oklab/)
   await attachElementScreenshot(defaultCard, CASE, 'Card atom: default 14-point content padding')
   await attachElementScreenshot(zeroCard, CASE, 'Card atom: explicit zero padding')
 

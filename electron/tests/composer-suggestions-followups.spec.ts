@@ -7,7 +7,7 @@ import { git } from './support/git'
 import { attachRegionScreenshot } from './support/chatPages'
 import { addCommentFromSelection, selectText } from './support/comments'
 import { conversationTurnLock, isLockHeld } from './support/locks'
-import { closeSettings, openSettings, settingsPage } from './support/settings'
+import { attachSettings, closeSettings, openSettings, settingsPage } from './support/settings'
 import { decodePNG, pixel } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { openTask, scrollValue } from './support/transcript'
@@ -495,16 +495,16 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   await attachScreenshot(page, DISABLED, 'Dismissed suggestion stays hidden after reopen')
 
   // Command-comma opens Workspace Settings over the conversation (the app menu's Settings item).
-  await openSettings(app, page)
-  const toggle = settingsPage(page).getByTestId('prompt-suggestions-toggle')
+  const settings = await openSettings(app, page)
+  const toggle = settingsPage(settings).getByTestId('prompt-suggestions-toggle')
   await expect(toggle, 'Settings should expose the prompt suggestions toggle.').toBeVisible({ timeout: 5_000 })
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await toggle.click()
   await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'The toggle turns suggestions off in the settings the CLI reads.' }).toBe(false)
   await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 5_000 })
-  await attachScreenshot(page, DISABLED, 'Workspace Settings with suggested next prompts turned off')
-  await attachElementScreenshot(toggle, DISABLED, 'Suggested next prompt toggle turned off')
-  await closeSettings(page)
+  await attachSettings(app, settings, DISABLED, 'Workspace Settings with suggested next prompts turned off')
+  await attachSettings(app, settings, DISABLED, 'Suggested next prompt toggle turned off', toggle)
+  await closeSettings(app, settings)
 
   await sendFromComposer(page, 'Another short story.')
   await expect.poll(() => historyTexts(playhouse, taskID).some(text => text.includes('Another short story.')), { timeout: 30_000 }).toBe(true)
@@ -522,15 +522,15 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   await attachScreenshot(page, DISABLED, 'No recovered suggestion while suggestions are off')
 
   // Back on through the same toggle: the next turn's suggestion shows again.
-  await openSettings(app, page)
-  const reopened = settingsPage(page).getByTestId('prompt-suggestions-toggle')
+  const reopenedSettings = await openSettings(app, page)
+  const reopened = settingsPage(reopenedSettings).getByTestId('prompt-suggestions-toggle')
   await expect(reopened).toBeVisible({ timeout: 5_000 })
   await expect(reopened, 'The toggle reopens showing suggestions off.').toHaveAttribute('aria-checked', 'false')
   await reopened.click()
   await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'The toggle turns suggestions back on in the settings the CLI reads.' }).toBe(true)
   await expect(reopened).toHaveAttribute('aria-checked', 'true', { timeout: 5_000 })
-  await attachElementScreenshot(reopened, DISABLED, 'Suggested next prompt toggle turned back on')
-  await closeSettings(page)
+  await attachSettings(app, reopenedSettings, DISABLED, 'Suggested next prompt toggle turned back on', reopened)
+  await closeSettings(app, reopenedSettings)
   await back(page)
   await openTask(page, 'Dismissed suggestion')
   const recovered = await waitForSuggestionChip(page, generatedPromptSuggestion)

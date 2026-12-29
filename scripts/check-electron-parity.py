@@ -408,6 +408,11 @@ def check_visual_policy(name, entry, fixture, problems):
             problems.append(f"Visual fixture {name}: maxChannelDelta must be an integer from 0 to 254.")
         if type(fraction) not in (int, float) or not math.isfinite(fraction) or not 0 <= fraction < 1:
             problems.append(f"Visual fixture {name}: maxChangedFraction must be from 0 up to 1.")
+        size = entry.get("maxSizeDelta", 0)
+        if type(size) is not int or not 0 <= size <= 64:
+            problems.append(f"Visual fixture {name}: maxSizeDelta must be an integer from 0 to 64.")
+    if "linuxAdvisory" in entry and (mode == "advisory" or not str(entry["linuxAdvisory"] or "").strip()):
+        problems.append(f"Visual fixture {name}: linuxAdvisory says why a tolerance or exact gate only measures on Linux.")
 
 
 def check(data):
@@ -712,6 +717,18 @@ def visual_strength(entry):
     return rank, 0, 0
 
 
+def visual_loosened(old, new):
+    """The mode or a limit weakened. A crop's size limit counts alone: a tighter pixel limit doesn't pay for it."""
+    if visual_strength(new) < visual_strength(old):
+        return True
+    return old.get("electron") == new.get("electron") == "tolerance" and new.get("maxSizeDelta", 0) > old.get("maxSizeDelta", 0)
+
+
+def linux_gated(entry):
+    """Whether the fixture's gate also holds on Linux, rather than only measuring there."""
+    return entry.get("electron") in ("tolerance", "exact") and not entry.get("linuxAdvisory")
+
+
 def compare_base(base, head):
     """Coverage lost between base and head that the head matrix has not accepted."""
     problems = []
@@ -750,7 +767,7 @@ def compare_base(base, head):
         new = (matrix.get("visual") or {}).get(name)
         if new is None:
             continue
-        if visual_strength(new) < visual_strength(entry) and not accepted(
+        if (visual_loosened(entry, new) or linux_gated(entry) and not linux_gated(new)) and not accepted(
                 matrix, "visual", name, "electron", visual_policy(entry), visual_policy(new)):
             problems.append(f"Visual fixture {name}: the Electron gate loosened from {visual_policy(entry)} to {visual_policy(new)}.")
     for name, fixture in base["visual"].items():
@@ -833,7 +850,9 @@ def reconcile(head):
 
 def visual_policy(entry):
     mode = entry.get("electron", "pending")
-    return f"tolerance:{entry.get('maxChannelDelta')}:{entry.get('maxChangedFraction')}" if mode == "tolerance" else mode
+    size = f":{entry['maxSizeDelta']}" if entry.get("maxSizeDelta") else ""
+    policy = f"tolerance:{entry.get('maxChannelDelta')}:{entry.get('maxChangedFraction')}{size}" if mode == "tolerance" else mode
+    return f"{policy}:linux-advisory" if entry.get("linuxAdvisory") else policy
 
 
 def native_policy(fixture):
