@@ -86,7 +86,7 @@
   onMount(() => {
     comments.shownChat = key
     void loadModels()
-    input?.focus()
+    input?.focus({ preventScroll: true })
     return () => { if (comments.shownChat === key) comments.closeBubble() }
   })
 
@@ -114,6 +114,7 @@
 
 <div class="bubble" data-testid="side-chat-bubble" role="dialog" aria-label="Side chat" style:width="{messages.length ? 660 : 480}px">
   <div class="header">
+    <PHIcon name="bubble.left.and.text.bubble.right" size={13} />
     <span class="title">Side chat</span>
     <button type="button" class="icon" data-testid="side-chat-copy-selection" aria-label="Copy selected text" title="Copy selected text"
       onclick={copy}><PHIcon name={copied ? 'checkmark' : 'doc.on.doc'} size={11} /></button>
@@ -156,11 +157,12 @@
   .bubble {
     box-sizing: border-box; padding: 14px; display: flex; flex-direction: column; gap: 10px; border-radius: 16px;
     background: var(--ph-color-window); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 12%, transparent), 0 8px 24px rgb(0 0 0 / 0.28);
+    max-width: calc(100vw - 16px); max-height: calc(100vh - 16px);
     transition: width 0.18s ease-out; font-size: 14px;
   }
   @media (prefers-reduced-motion: reduce) { .bubble { transition: none; } }
   .header { display: flex; align-items: center; gap: 6px; }
-  .title { font-size: 13px; font-weight: 600; color: var(--ph-color-secondary); }
+  .title { margin-right: auto; font-size: 13px; font-weight: 600; color: var(--ph-color-secondary); }
   .quote { display: flex; gap: 8px; align-items: stretch; }
   .bar { flex-shrink: 0; width: 3px; border-radius: 1.5px; background: color-mix(in srgb, var(--ph-color-orange) 80%, transparent); }
   .selected { font-size: 13px; color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 3; line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

@@ -776,6 +776,8 @@ Playhouse.render(h(DMs));
         self.assertTrue(codex["isInstalled"])
         self.assertEqual(installs.read_text(encoding="utf-8").splitlines(), ["codex"])
         self.assertTrue(os.access(directory / "codex", os.X_OK), "The installer fixture wrote the Codex executable.")
+        catalog = self.assert_success(self.call_cli("conversation", "models", task_id, extra_environment=environment)[0])
+        self.assertIn(("gpt-6-luna", "GPT-6 Luna"), [(m["id"], m["name"]) for m in catalog["models"]])
         after_codex = statuses()
         self.assertTrue(after_codex["codex"]["isInstalled"])
         self.assertFalse(after_codex["claude"]["isInstalled"])

@@ -629,6 +629,25 @@ extension PlayhouseUITests {
                              "Reopening should restore the cross-paragraph highlight on its last paragraph.")
         attachScreenshot(named: "Restored comment spanning two reply paragraphs")
     }
+    private func captureNarrowSideChat(_ reply: XCUIElement) {
+        let window = app.windows.firstMatch
+        let original = window.frame
+        func resize(to target: CGSize) {
+            let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1)).withOffset(CGVector(dx: -2, dy: -2))
+            edge.press(forDuration: 0.15, thenDragTo: edge.withOffset(CGVector(
+                dx: target.width - window.frame.width, dy: target.height - window.frame.height)))
+            XCTAssertTrue(waitUntil({ abs(window.frame.width - target.width) <= 1 && abs(window.frame.height - target.height) <= 1 }, timeout: 5))
+            // Dragging the native window edge dismisses the popover. Reopen the saved exchange.
+            XCTAssertTrue(waitForStableFrame(reply))
+            if !element("side-chat-bubble").exists { clickHighlightedText(reply) }
+            XCTAssertTrue(element("side-chat-user-message-0").waitToExist(timeout: 8))
+        }
+        resize(to: CGSize(width: 980, height: 720))
+        XCTAssertTrue(waitForStableFrame(element("side-chat-bubble")))
+        attachAppWindowScreenshot(named: "Side chat at minimum width")
+        resize(to: original.size)
+    }
+
     // case-contract: test_side_chat_forks_claude_conversation_read_only | Selecting text in a Claude task's reply shows a divided Comment and Side chat pill centered above the selection, and no bubble opens until its Side chat is clicked; clicking it hides the pill and opens a side chat bubble above the selection that starts compact and grows to wrap its conversation, wider once it has messages and taller with each exchange, until the chat reaches its maximum height and scrolls, keeping its text clear of the scroller. The bubble shows its messages in 14-point text, the selected text and a compact chat with no subtitle, whose composer has the conversation's model picker and a send button but no Comment button, Skills button or Plan and Goal buttons. Choosing another model and effort in the bubble applies to the side chat's next messages only: the task keeps its own model. The first side chat message forks the task's Claude session with --resume and --fork-session under a new session ID, read-only (Edit, MultiEdit, Write and NotebookEdit disallowed), with side chat instructions that list the Playhouse CLI and forbid reporting the task's progress or outcome, and the selected text quoted in the prompt; its answer streams and shows the source session's context in the bubble. A follow-up resumes the forked session without forking again, with the model and effort chosen for it. Asking it to create a task lets only the Playhouse CLI's board commands run, checked by a PreToolUse hook Playhouse passes in the launch settings (ahead of the user's own allow rules) and by its permission handler: a Write, an ordinary shell command, the CLI chained with & to another command and the CLI's task prompt with the options that would start a task are denied, while the CLI's task create, whose quoted description contains shell punctuation, really creates the task, and no file is written. The task's own conversation, Claude session, status and history are unchanged by the side chat. A side chat needs a conversation to fork, a selection, a non-empty message and a valid model and effort; an unknown side chat rejects follow-ups, and closing the bubble with Escape ends its live session without adding a comment, while the saved side chat's next follow-up continues the same forked session. An answer written in Markdown renders formatted in the bubble (a heading and list items without their marks, the heading larger than the items) while the CLI reply keeps the raw Markdown.
     func test_side_chat_forks_claude_conversation_read_only() throws {
         _ = try installClaudeFixture(named: "claude-fixture-side-chat")
@@ -687,6 +706,7 @@ extension PlayhouseUITests {
         let question = element("side-chat-user-message-0")
         XCTAssertGreaterThan(question.frame.height, 12 + (lineHeight(12.5) + lineHeight(14)) / 2,
                              "The side chat's messages should use 14-point text (question row \(question.frame)).")
+        captureNarrowSideChat(opened.reply)
         attachScreenshot(named: "Side chat answer with the task's context")
         // The bubble's own model picker: another model for the side chat, not for the task.
         let taskModelBefore = String(describing: try runCLI(["conversation", "model", opened.taskID])["result"] ?? "nil")
@@ -824,6 +844,7 @@ extension PlayhouseUITests {
         let answer = sendSideChatMessage("What does this mean?", answerIndex: 1, containing: "forked from \(sourceThread): What does this mean?")
         XCTAssertTrue(answer.label.hasPrefix("Side chat about \""), "The answer should quote the selected text.")
         XCTAssertGreaterThan(answer.frame.minY, element("side-chat-selected-text").frame.maxY, "The answer should appear below the selected text.")
+        captureNarrowSideChat(opened.reply)
         attachScreenshot(named: "Codex side chat answer below the selected text")
         _ = sendSideChatMessage("And the second point?", answerIndex: 3, containing: "Side chat follow-up 2 on fork-")
         let created = sendSideChatMessage("Please create a task for this.", answerIndex: 5, containing: "Created task ")
@@ -847,5 +868,12 @@ extension PlayhouseUITests {
         let historyAfter = try XCTUnwrap((try runCLI(["conversation", "history", opened.taskID])["result"] as? [String: Any])?["messages"] as? [[String: Any]])
         XCTAssertEqual(historyAfter.compactMap { $0["text"] as? String }, historyBefore.compactMap { $0["text"] as? String },
                        "The side chat's messages must not reach the task's conversation.")
+        relaunchApp()
+        openTask(named: "Codex side chat")
+        XCTAssertTrue(opened.reply.waitToExist(timeout: 10))
+        XCTAssertTrue(waitForStableFrame(opened.reply))
+        clickHighlightedText(opened.reply)
+        XCTAssertTrue(element("side-chat-user-message-0").waitToExist(timeout: 8))
+        attachAppWindowScreenshot(named: "Codex side chat reopened after relaunch")
     }
 }

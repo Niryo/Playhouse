@@ -124,7 +124,9 @@
 
 <Popover.Root {open} onOpenChange={openChange}>
   <Popover.Portal>
-    <Popover.Content bind:ref={contentElement} customAnchor={anchorElement} {side} sideOffset={hover ? 4 : 1} collisionPadding={8}
+    <!-- Floating shadows can reach beyond the viewport. Keep their overflow local to the overlay. -->
+    <div class="viewport">
+    <Popover.Content bind:ref={contentElement} customAnchor={anchorElement} {side} sideOffset={hover ? 4 : 1} collisionPadding={typeof prop.collisionPadding === 'number' ? prop.collisionPadding : 8}
       arrowPadding={arrowPadding}
       trapFocus={!hover} onInteractOutside={outside} interactOutsideBehavior={hover ? 'ignore' : 'close'}
       escapeKeydownBehavior={hover ? 'ignore' : 'close'} onOpenAutoFocus={event => { if (hover) event.preventDefault() }}
@@ -162,12 +164,15 @@
         {#snippet child({ props })}<span {...props} bind:this={arrowElement} class="ph-popover-arrow"></span>{/snippet}
       </Popover.Arrow>
     </Popover.Content>
+    </div>
   </Popover.Portal>
 </Popover.Root>
 
 <style>
   .popover-anchor { display: flex; flex-direction: column; align-items: flex-start; }
+  .viewport { position: fixed; inset: 0; overflow: clip; pointer-events: none; z-index: 1000; }
   :global(.ph-popover) {
+    pointer-events: auto;
     position: relative; z-index: 1000; color: var(--ph-color-primary); outline: none;
     transform-origin: var(--bits-popover-content-transform-origin);
     animation: ph-popover-in var(--ph-duration-fast) var(--ph-ease-out);

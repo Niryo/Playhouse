@@ -14,13 +14,15 @@ export type DocumentTab = 'edit' | 'preview'
 const present = (nodes: (PluginNode | null | undefined | false)[]) => nodes.filter((node): node is PluginNode => !!node)
 
 export function panel(b: TreeBuilder, identifier: string, header: PluginNode, content: PluginNode, footer: PluginNode): PluginNode {
+  // Leave room for long filesystem paths beside the Edit and Preview controls.
+  const document = identifier === 'rule-editor-panel' || identifier === 'skill-editor-panel'
   return b.node('Stack', {
     axis: 'v', spacing: 0, align: 'leading', fill: 'window', cornerRadius: 14, clip: true, shadow: 18, shadowOpacity: 0.25, shadowY: -2,
     topCorners: true, fillWidth: true, fillHeight: true, testID: identifier, group: true
   }, [
-    b.node('Stack', { fill: 'panel', fillWidth: true, frameAlign: 'leading', padding: 20 }, [header]),
+    b.node('Stack', { fill: 'panel', fillWidth: true, frameAlign: 'leading', paddingX: document ? 12 : 20, paddingY: document ? 10 : 14 }, [header]),
     b.node('Divider'),
-    b.node('Stack', { paddingX: 20, paddingY: 14, fillWidth: true, fillHeight: true }, [content]),
+    b.node('Stack', { paddingX: 20, paddingY: document ? 10 : 14, frameAlign: 'topLeading', fillWidth: true, fillHeight: true }, [content]),
     b.node('Divider'),
     b.node('Stack', { paddingX: 20, paddingY: 12, fillWidth: true }, [footer])
   ])
@@ -43,7 +45,7 @@ export function markdownPreview(b: TreeBuilder, markdown: string, identifier: st
 
 /** The document's text area or its preview. */
 export const documentBody = (b: TreeBuilder, tab: DocumentTab, markdown: string, previewID: string) =>
-  tab === 'edit' ? b.slot('editor', true) : markdownPreview(b, markdown, previewID)
+  tab === 'edit' ? b.node('Stack', { fillWidth: true, fillHeight: true, fill: 'panel', stroke: 'secondary', strokeOpacity: 0.35, cornerRadius: 6 }, [b.slot('editor', true)]) : markdownPreview(b, markdown, previewID)
 
 /** A footer's buttons, an error or note leading them. */
 export function footer(b: TreeBuilder, message: { text: string; color: string; testID?: string } | undefined, buttons: PluginNode[]): PluginNode {
@@ -61,12 +63,11 @@ export function button(b: TreeBuilder, title: string, props: Record<string, unkn
 /** A panel's title: its icon, name and where the file lives, the view tabs at the end. */
 export function documentHeader(b: TreeBuilder, icon: string, name: string, nameID: string, location: string | undefined, locationID: string, tabs: PluginNode): PluginNode {
   return b.node('Stack', { axis: 'h', spacing: 10, align: 'center', fillWidth: true }, [
-    b.node('Icon', { name: icon, color: 'accent', textStyle: 'title2' }),
-    b.node('Stack', { axis: 'v', spacing: 2, align: 'leading' }, present([
+    b.node('Icon', { name: icon, width: 20, color: 'accent', textStyle: 'title2' }),
+    b.node('Stack', { axis: 'v', spacing: 2, fillWidth: true, align: 'leading' }, present([
       text(b, name, { weight: 'semibold', textStyle: 'title2', testID: nameID }),
-      location != null && text(b, location, { color: 'secondary', lineLimit: 1, truncation: 'middle', selectable: true, textStyle: 'caption', testID: locationID })
+      location != null && text(b, location, { color: 'secondary', wrap: true, fillWidth: true, selectable: true, textStyle: 'caption', testID: locationID })
     ])),
-    b.node('Spacer'),
     tabs
   ])
 }

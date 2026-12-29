@@ -58,6 +58,7 @@ test('test_mcp_catalog_lists_repo_global_and_managed_servers', async ({ playhous
   }
   await expect(page.getByTestId('mcp-empty-mcp-empty-repo'), 'A repository without servers shows an empty state.').toBeVisible()
   await expect(page.getByTestId('mcp-file-problem'), 'An unreadable config file is reported.').toBeVisible()
+  expect(await page.getByTestId('mcp-file-problem').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
   await expect(page.getByTestId('mcp-file-problem')).toContainText('.codex/config.toml')
   const docs = 'mcp-catalog-repo:repo-docs'
   await expect(page.getByTestId(`mcp-row-${docs}`)).toBeVisible()

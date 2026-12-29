@@ -151,6 +151,13 @@ extension PlayhouseUITests {
         assertPreviewColor((0.65, 0.88, 0.82))
         attachScreenshot(named: "Artifact video preview", within: app.windows.firstMatch)
 
+        pane.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        attachAppWindowScreenshot(named: "Artifact video hover")
+        let play = pane.checkBoxes["play/pause"].firstMatch
+        XCTAssertTrue(play.waitForExistence(timeout: 5))
+        play.click()
+        XCTAssertTrue(waitUntil({ String(describing: play.value ?? "") == "1" }, timeout: 2))
+        attachAppWindowScreenshot(named: "Artifact video playback")
         tabs[0].click()
         let overview = app.webViews.staticTexts["Updated artifact overview"]
         XCTAssertTrue(overview.waitToExist(timeout: 10))

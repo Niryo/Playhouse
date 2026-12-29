@@ -188,6 +188,8 @@ Playhouse.service.on("agent.finished", async function (e) {
     def test_opencode_answers_questions_and_side_chat_stays_read_only(self):
         executable, environment = self.opencode_fixture("opencode-fixture-questions")
         task = self.create_task("OpenCode questions", roots=[self.primary], provider="opencode")
+        catalog = self.assert_success(self.call_cli("conversation", "models", task["id"], extra_environment=environment)[0])
+        self.assertEqual([model["name"] for model in catalog["models"] if model["isDefault"]], ["Fixture Fast"])
         # A question OpenCode's question tool asks takes the user's answer through its form.
         asked_response, asked_events = self.call_cli(
             "conversation", "send", task["id"], "--message", "[[question]] Pick a color.",
@@ -514,6 +516,8 @@ Playhouse.service.on("agent.finished", async function (e) {
         executable, _ = self.opencode_fixture("opencode-fixture-reattach")
         environment = self.restart_service_environment("opencode", executable, PLAYHOUSE_E2E_OPENCODE_SERVER_IDLE_SECONDS="3")
         task = self.create_task("OpenCode restart", roots=[self.primary], provider="opencode")
+        catalog = self.assert_success(self.call_cli("conversation", "models", task["id"], extra_environment=environment)[0])
+        self.assertEqual([model["name"] for model in catalog["models"] if model["isDefault"]], ["Fixture Fast"])
         ready = Path(f"{executable}.hold-ready")
         sender = self.start_cli(
             "conversation", "send", task["id"], "--message", "[[hold]] [[step]] Survive a restart.",
@@ -567,6 +571,8 @@ Playhouse.service.on("agent.finished", async function (e) {
         executable, _ = self.opencode_fixture("opencode-fixture-reattach")
         environment = self.restart_service_environment("opencode", executable)
         task = self.create_task("OpenCode turn held elsewhere", roots=[self.primary], provider="opencode")
+        catalog = self.assert_success(self.call_cli("conversation", "models", task["id"], extra_environment=environment)[0])
+        self.assertEqual([model["name"] for model in catalog["models"] if model["isDefault"]], ["Fixture Fast"])
         sender = self.start_cli(
             "conversation", "send", task["id"], "--message", "[[hold]] [[step]] Keep working while another process holds the turn.",
             extra_environment=environment)

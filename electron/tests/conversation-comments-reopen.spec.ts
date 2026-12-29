@@ -1,3 +1,4 @@
+import { expectChatControls } from './support/sideChats'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
@@ -81,6 +82,7 @@ test('test_side_chat_and_comment_reopen_from_highlighted_text', async ({ playhou
   await expect(page.getByTestId('side-chat-user-message-0'), 'The reopened bubble should show the saved question.').toHaveText('What does this mean?')
   await expect(page.getByTestId('side-chat-assistant-message-1'), 'The reopened bubble should show the saved answer.').toContainText('Side chat about')
   await expect(bubble().getByTestId('add-comment-button'), 'The side chat bubble has no comment UI.').toHaveCount(0)
+  await expectChatControls(page)
   await attachScreenshot(page, CASE, 'Side chat reopened from its purple text')
   await sendSideChatMessage(page, 'And then?', 3, 'Side chat follow-up 2 on')
   await page.keyboard.press('Escape')
@@ -162,6 +164,7 @@ test('test_side_chat_and_comment_reopen_from_highlighted_text', async ({ playhou
   await clickBothAndChoose('Side chat', 'after relaunching')
   await expect(bubble()).toBeVisible({ timeout: 8_000 })
   await expect(page.getByTestId('side-chat-assistant-message-3'), 'The side chat history should survive relaunching.').toBeVisible({ timeout: 5_000 })
+  await expectChatControls(page)
   await attachScreenshot(page, CASE, 'Side chat reopened from the pill after relaunching')
   await page.keyboard.press('Escape')
   await expect(bubble()).toHaveCount(0, { timeout: 5_000 })

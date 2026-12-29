@@ -537,13 +537,13 @@
   .new-task:disabled { opacity: 0.6; }
   .body { position: relative; display: flex; flex: 1 1 auto; min-height: 0; }
   .sidebar {
-    box-sizing: border-box; width: 216px; flex-shrink: 0; padding: 12px; display: flex; flex-direction: column; gap: 12px;
+    box-sizing: border-box; width: 216px; flex-shrink: 0; padding: 13px 12px 12px; display: flex; flex-direction: column; gap: 12px;
     background: color-mix(in srgb, var(--ph-color-panel) 62%, transparent);
     box-shadow: 1px 0 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07)); margin-right: 1px;
   }
   .entries { display: flex; flex-direction: column; gap: 6px; }
   .entry {
-    display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: none; border-radius: 8px; background: transparent;
+    display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 9px 12px; border: none; border-radius: 8px; background: transparent;
     color: var(--ph-color-primary); font: 500 13px var(--ph-font-system); text-align: left; cursor: default;
   }
   .entry:hover { background: var(--ph-hover-fill); }

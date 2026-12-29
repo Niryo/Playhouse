@@ -673,15 +673,18 @@ export class TranscriptStore {
         if (local >= 0) {
           // A steer's echo leaves it where it was shown (it follows what streamed before it,
           // though the provider may take it later); a queued follow-up starts its turn here.
-          if (update.type === 'steered_message') break
-          const echoed = messages[local]
+          const echoed = update.message && update.message !== text ? { ...messages[local], text: update.message } : messages[local]
+          if (update.type === 'steered_message') {
+            if (echoed !== messages[local]) this.messages = [...messages.slice(0, local), echoed, ...messages.slice(local + 1)]
+            break
+          }
           this.messages = [...messages.slice(0, local), ...messages.slice(local + 1), echoed]
           break
         }
         const id = `live-${crypto.randomUUID()}`
         this.streamed.add(id)
         if (update.type === 'steered_message') this.liveSteerIDs = new Set([...this.liveSteerIDs, id])
-        this.messages = [...messages, liveMessage(id, 'user', text, update.imageDataURLs)]
+        this.messages = [...messages, liveMessage(id, 'user', update.message ?? text, update.imageDataURLs)]
         break
       }
       case 'activity': {
@@ -944,7 +947,7 @@ function liveMessage(id: string, role: 'user' | 'assistant', text: string, image
  * under its marker line, shows as its automatic message without that line, as it will once read.
  */
 function liveUserDisplay(text: string): ConversationMessage['display'] {
-  text = userDisplayText(text)
+  text = userDisplayText(mentionDisplayText(text))
   const trimmed = text.trim()
   if (!trimmed.startsWith('Claude Code automatic notice:')) return { text }
   const newline = trimmed.indexOf('\n')

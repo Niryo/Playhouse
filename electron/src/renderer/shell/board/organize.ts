@@ -129,7 +129,7 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
 function tag(b: TreeBuilder, icon: string, iconSize: number, name: string, color: string, testID: string, label: string): PluginNode {
   return b.node('Stack', {
     axis: 'h', spacing: 5, align: 'center', fill: color, fillOpacity: 0.16, capsule: true, stroke: color, strokeOpacity: 0.35, summary: true,
-    testID, label, value: color, paddingX: 8, paddingY: 3, passThrough: true
+    minWidth: 36, testID, label, value: color, paddingX: 8, paddingY: 3, passThrough: true
   }, [
     b.node('Icon', { name: icon, size: iconSize, weight: 'semibold', color }),
     b.node('Text', { text: name, size: 10, weight: 'semibold', color, lineLimit: 1 })
@@ -142,7 +142,7 @@ export type CardTags = { epic?: { title: string; color: string }; labels: { name
 /** TaskItemView.tagRow: the epic's tag, then each label's, in one row above the title. */
 export function tagRow(b: TreeBuilder, id: string, tags: CardTags): PluginNode | undefined {
   if (!tags.epic && tags.labels.length === 0) return undefined
-  return b.node('Stack', { axis: 'h', spacing: 5, align: 'center', passThrough: true }, [
+  return b.node('Stack', { axis: 'h', spacing: 5, align: 'center', fillWidth: true, frameAlign: 'leading', passThrough: true }, [
     ...(tags.epic ? [tag(b, 'square.stack.3d.up.fill', 9, tags.epic.title, tags.epic.color, `task-epic-tag-${id}`, `Epic: ${tags.epic.title}`)] : []),
     ...tags.labels.map((label, index) => tag(b, 'tag.fill', 8, label.name, label.color, `task-label-tag-${id}-${index}`, `Label: ${label.name}`))
   ])

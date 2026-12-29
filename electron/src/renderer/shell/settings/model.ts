@@ -184,7 +184,7 @@ export function promptsForm(b: TreeBuilder, prompts: SystemPrompt[], actions: Pr
       return section(b, prompt.title, [
         note(b, prompt.usage),
         b.keyed(`system-prompt-editor-${prompt.id}`, 'TextField', {
-          text: draft, multiline: true, minimumLines: lines, lineLimit: lines, testID: `system-prompt-editor-${prompt.id}`,
+          text: draft, design: 'monospaced', size: 12, multiline: true, minimumLines: lines, lineLimit: lines, testID: `system-prompt-editor-${prompt.id}`,
           label: prompt.title, fillWidth: true
         }, [], (event, text) => { if (event === 'onChange') actions.edit(prompt, text ?? '') }, ['onChange']),
         b.node('Stack', { axis: 'h', spacing: 10 }, [

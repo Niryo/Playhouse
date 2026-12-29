@@ -73,6 +73,7 @@ test('test_skills_private_create_list_convert_and_delete', async ({ playhouse })
     await expect(privateSwitch, 'A repository skill offers the Private switch.').toBeVisible({ timeout: 5_000 })
     // The narrow modal fits the switch on its own row below Save to, inside the panel.
     const scope = (await page.getByTestId('new-skill-scope').boundingBox())!
+    expect((await privateSwitch.locator('.text').boundingBox())!.x).toBeLessThan((await privateSwitch.locator('.track').boundingBox())!.x)
     const toggle = (await privateSwitch.boundingBox())!
     const panel = (await page.getByTestId('new-skill-panel').boundingBox())!
     expect(toggle.y, 'The Private switch sits below Save to.').toBeGreaterThanOrEqual(scope.y + scope.height - 1)

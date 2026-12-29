@@ -141,6 +141,12 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     }
     await tabs[1].click()
     await showsColor([0.19, 0.35, 0.46])
+    expect(await pane.locator('canvas').first().evaluate(canvas => getComputedStyle(canvas.parentElement!).backgroundColor)).not.toBe('rgb(58, 58, 58)')
+    const pdfPage = pane.locator('canvas').first()
+    expect(await pdfPage.evaluate(canvas => {
+      const page = canvas.getBoundingClientRect(), frame = canvas.parentElement!.getBoundingClientRect()
+      return Math.abs(page.top - frame.top - (frame.bottom - page.bottom))
+    })).toBeLessThanOrEqual(1)
     await attachScreenshot(page, CASE, 'Artifact PDF preview')
     await page.getByTestId(`artifact-tab-${video.id.toUpperCase()}`).click()
     // The video draws once its first frame decodes, which a loaded VM can take a while to do.
@@ -151,7 +157,15 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
       timeout: 30_000, message: 'The video preview should decode its first frame.',
     }).toBe(true).catch(async error => { throw new Error(`${error.message}\nVideo: ${await playerState()}`) })
     await showsColor([0.65, 0.88, 0.82])
+    await expect(player).toHaveJSProperty('controls', false)
     await attachScreenshot(page, CASE, 'Artifact video preview')
+    await player.hover()
+    await expect(player).toHaveJSProperty('controls', true)
+    await attachScreenshot(page, CASE, 'Artifact video hover')
+    await player.focus()
+    await page.keyboard.press('Space')
+    await expect.poll(() => player.evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0)
+    await attachScreenshot(page, CASE, 'Artifact video playback')
 
     await tabs[0].click()
     const overview = preview('Updated artifact overview')

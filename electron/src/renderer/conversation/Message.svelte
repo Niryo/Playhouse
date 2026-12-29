@@ -15,6 +15,7 @@
     the header and bubble, before the same spacer (asyncQuestionBubble).
 -->
 <script lang="ts">
+  import { mentionParts, sentHandles } from './mentions'
   import type { ConversationMessage } from '../../api'
   import AtomMarkdown from '../atoms/AtomMarkdown.svelte'
   import AsyncQuestionCard from './AsyncQuestionCard.svelte'
@@ -172,7 +173,7 @@
       {:else if text}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="bubble" data-selectable-region bind:this={textElement} data-comment-message={message.id} data-comment-role="user"
-          data-md-block="0" data-comment-ranges={commentRanges} data-side-chat-ranges={chatRanges} onclick={clicked}>{text}</div>
+          data-md-block="0" data-comment-ranges={commentRanges} data-side-chat-ranges={chatRanges} onclick={clicked}>{#each mentionParts(text, sentHandles(message.text)) as part, i}{#if i % 2}<span class="mention" style="color:var(--ph-color-accent)">{part}</span>{:else}{part}{/if}{/each}</div>
       {/if}
       {#if time}<span class="time" data-testid={`message-time-${message.id}`}>{time}</span>{/if}
     </div>

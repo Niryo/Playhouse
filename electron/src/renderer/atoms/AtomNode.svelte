@@ -12,7 +12,7 @@
   const slots = getSlots()
 </script>
 
-{#if node.type === '#text'}{node.text ?? ''}{:else if node.type === '#slot'}{@render slots[node.text ?? '']?.()}{:else if View}<View {node} />{:else}<span class="error" data-testid="plugin-node-error">Unknown atom &lt;{node.type}&gt;</span>{/if}
+{#if node.type === '#text'}{node.text ?? ''}{:else if node.type === '#slot'}{@render slots[node.text ?? '']?.()}{:else if View}{#key node.props?.axis}<View {node} />{/key}{:else}<span class="error" data-testid="plugin-node-error">Unknown atom &lt;{node.type}&gt;</span>{/if}
 
 <style>
   .error { color: var(--ph-color-red); font-size: 11px; }

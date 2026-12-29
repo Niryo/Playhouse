@@ -38,18 +38,28 @@
       loadError = undefined
     }
     const current = ++sequence
-    void window.playhouse.changes(id).then(result => {
-      // A newer revision or another task restarted the load; its result wins.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    function failed(message: string, retry: boolean) {
       if (current !== sequence) return
-      if (result.ok) {
-        inventory = result.value
-        loadError = undefined
-      } else {
-        loadError = result.message
-      }
-    }).catch(error => {
-      if (current === sequence) loadError = error instanceof Error ? error.message : String(error)
-    })
+      if (retry && message.includes('Bridge closed')) timer = setTimeout(() => read(false), 500)
+      else loadError = message
+    }
+    function read(retry: boolean) {
+      void window.playhouse.changes(id).then(result => {
+        // A newer revision or another task restarted the load; its result wins.
+        if (current !== sequence) return
+        if (result.ok) {
+          inventory = result.value
+          loadError = undefined
+        } else {
+          failed(result.message, retry)
+        }
+      }).catch(error => {
+        failed(error instanceof Error ? error.message : String(error), retry)
+      })
+    }
+    read(true)
+    return () => { sequence++; clearTimeout(timer) }
   })
 
   function toggleCollapsed() {

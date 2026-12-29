@@ -390,6 +390,9 @@ test('test_task_creation_rejects_worktree_assigned_to_active_task', async ({ pla
   await expect(branchField, 'The user should be able to choose another branch after the conflict.').toBeVisible()
   expect(repositoryRecord(playhouse, ownerID, fixture.primary)?.branch).toBe(branch)
   expect(repositoryRecord(playhouse, newTaskID, fixture.primary)?.branch).toBe('auto')
+  await expect(branchField).toBeInViewport({ ratio: 1 })
+  await expect(error).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => scrollX)).toBe(0)
   await attachScreenshot(page, ASSIGNED, 'an-assigned-worktree-conflict-preserves-the-new-conversation-repository-settings')
 })
 

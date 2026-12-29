@@ -52,6 +52,8 @@ test('test_skills_create_update_move_and_delete_on_disk', async ({ playhouse }) 
   expect(existsSync(globalFolder), 'A rejected skill writes nothing.').toBe(false)
   await attachScreenshot(page, CASE, 'New Skill sheet rejects an invalid name')
   await replaceText(page, name, 'release-notes')
+  await expect(page.getByTestId('new-skill-body')).toHaveCSS('resize', 'none')
+  expect((await page.getByTestId('new-skill-body').boundingBox())!.width).toBeGreaterThan((await page.getByTestId('new-skill-panel').boundingBox())!.width * 0.75)
   await replaceText(page, element('new-skill-body'), 'Summarize merged changes.')
   await element('new-skill-create').click()
   await expect(element('new-skill-name'), 'Creating closes the sheet.').toHaveCount(0, { timeout: 10_000 })
@@ -72,6 +74,12 @@ test('test_skills_create_update_move_and_delete_on_disk', async ({ playhouse }) 
   await expect(element('skill-editor-panel'), 'Clicking a skill opens its editor modal.').toBeVisible({ timeout: 5_000 })
   await expect(element('skill-editor-name'), "The editor is titled with the skill's name.").toHaveText('release-notes')
   await expect(editor, 'The editor opens the whole SKILL.md, frontmatter included.').toHaveValue(created)
+  const documentBox = (await page.getByTestId('skill-editor').boundingBox())!
+  const editorPanel = (await page.getByTestId('skill-editor-panel').boundingBox())!
+  expect(documentBox.width).toBeGreaterThan(editorPanel.width * 0.75)
+  expect(documentBox.height).toBeGreaterThan(editorPanel.height * 0.45)
+  expect(documentBox.y - editorPanel.y).toBeLessThan(editorPanel.height * 0.35)
+  expect(await page.getByTestId('skill-editor').evaluate(area => getComputedStyle(area.parentElement!).boxShadow)).toContain('inset')
   for (const structured of ['skill-editor-description', 'skill-editor-field-license', 'skill-editor-field-compatibility', 'skill-editor-field-allowed-tools']) {
     await expect(element(structured), `The editor has no structured header field ${structured}.`).toHaveCount(0)
   }

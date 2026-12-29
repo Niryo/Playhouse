@@ -1,3 +1,4 @@
+import { expectChatControls } from './support/sideChats'
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
@@ -68,6 +69,7 @@ test('test_side_chat_keeps_answering_after_bubble_closes', async ({ playhouse })
     await expect(page.getByTestId('side-chat-user-message-0'), 'The reopened bubble should show the question.').toHaveText(question)
     await expect(page.getByTestId('side-chat-responding'), 'The reopened bubble should still show Thinking.').toBeVisible({ timeout: 5_000 })
     await expect(page.getByTestId('side-chat-assistant-message-1'), 'The held answer has not arrived yet.').toHaveCount(0)
+    await expectChatControls(page)
     await attachScreenshot(page, CASE, 'Reopened side chat still thinking in the background')
 
     // Released while the reopened bubble shows it, the answer replaces Thinking there.
@@ -103,6 +105,7 @@ test('test_side_chat_keeps_answering_after_bubble_closes', async ({ playhouse })
     await expect(followUpAnswer, 'The reopened bubble should show the answer that arrived in the background.')
       .toContainText('Side chat follow-up 2 on', { timeout: 10_000 })
     await expect(page.getByTestId('side-chat-responding'), 'The side chat is no longer answering.').toHaveCount(0)
+    await expectChatControls(page)
     await attachScreenshot(page, CASE, 'Reopened side chat shows the answer that arrived in the background')
     await sendSideChatMessage(page, 'And after that?', 5, 'Side chat follow-up 3 on')
     await page.keyboard.press('Escape')

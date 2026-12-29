@@ -13,14 +13,15 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
   import { EditorState, Prec, Compartment } from '@codemirror/state'
-  import { EditorView, keymap } from '@codemirror/view'
+  import { mentionParts } from '../../conversation/mentions'
+  import { Decoration, EditorView, keymap } from '@codemirror/view'
   import { defaultKeymap, history, historyKeymap, insertNewline } from '@codemirror/commands'
 
   import AtomOutline from '../../atoms/AtomOutline.svelte'
   import type { EditorEdit, EditorKey } from './model'
 
-  let { text, placeholder, enabled = true, focusRequest = 0, edit, help, change, submit, steer, focusChanged, caret, selected, key, images }: {
-    text: string; placeholder: string; enabled?: boolean; focusRequest?: number; edit?: EditorEdit; help?: string
+  let { text, handles, placeholder, enabled = true, focusRequest = 0, edit, help, change, submit, steer, focusChanged, caret, selected, key, images }: {
+    text: string; handles?: string[]; placeholder: string; enabled?: boolean; focusRequest?: number; edit?: EditorEdit; help?: string
     change: (text: string) => void; submit: () => void; steer: () => void
     focusChanged?: (focused: boolean) => void
     /** The caret's offset after each edit or move, or undefined while text is selected. */
@@ -32,6 +33,22 @@
   } = $props()
 
   let host: HTMLDivElement | undefined = $state()
+  const mentions = new Compartment()
+  const accent = Decoration.mark({ class: 'mention', attributes: { style: 'color:var(--ph-color-accent)' } })
+  function highlighting(known: Set<string>) {
+    return EditorView.decorations.compute(['doc'], state => {
+      if (!known.size) return Decoration.none
+      let offset = 0
+      return Decoration.set(mentionParts(state.doc.toString(), known).flatMap((part, index) => {
+        offset += part.length
+        return index % 2 ? [accent.range(offset - part.length, offset)] : []
+      }))
+    })
+  }
+  $effect(() => {
+    const known = new Set(handles)
+    untrack(() => view?.dispatch({ effects: mentions.reconfigure(highlighting(known)) }))
+  })
   let view: EditorView | undefined
   let empty = $state(untrack(() => text) === '')
   const editable = new Compartment()
@@ -69,6 +86,7 @@
           history(),
           editable.of([EditorView.editable.of(enabled), EditorState.readOnly.of(!enabled)]),
           EditorView.lineWrapping,
+          mentions.of(highlighting(new Set(handles))),
           EditorView.contentAttributes.of({
             'data-testid': 'message-composer', 'aria-label': 'Message', 'aria-multiline': 'true', role: 'textbox',
             spellcheck: 'false', autocorrect: 'off', autocapitalize: 'off', ...(help ? { 'aria-description': help } : {})

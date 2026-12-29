@@ -359,6 +359,10 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   const saveError = settings.getByRole('alertdialog')
   await expect(saveError, 'A blank prompt should be refused with an alert.').toBeVisible({ timeout: 5_000 })
   await expect(saveError).toContainText("Couldn't save system prompt")
+  expect(await fieldInput(settings, 'system-prompt-editor-task-title').evaluate(field =>
+    getComputedStyle(field.closest('[data-atom="TextField"]')!).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
+  await expect(saveError).toContainText('A system prompt must contain 1 to 8,000 characters. Reset it to go back to the default.')
+  await expect(fieldInput(settings, 'system-prompt-editor-task-title')).toHaveCSS('font-family', /Mono/i)
   await attachSettings(app, settings, PROMPTS, 'a-blank-system-prompt-is-refused', saveError)
   await saveError.getByRole('button', { name: 'OK' }).click()
   await expect(saveError).toHaveCount(0)

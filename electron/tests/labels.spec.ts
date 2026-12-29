@@ -157,6 +157,14 @@ test('test_task_labels_tag_cards_beside_their_epic', async ({ playhouse }) => {
   expect(labels.tests.color).not.toBe(labels.frontend.color)
   expect(colorDistance(await ink(firstLabel), await ink(otherLabel)), 'One label has one color on every card.').toBeLessThanOrEqual(0.08)
   expect(colorDistance(await ink(firstLabel), await ink(secondLabel)), 'Different labels have different colors.').toBeGreaterThan(0.15)
+  expect(await card.evaluate(card => card.parentElement!.scrollWidth - card.parentElement!.clientWidth), 'All card content fits horizontally').toBeLessThanOrEqual(0)
+  const shortName = firstLabel.locator('[data-atom="Text"]')
+  expect(await shortName.evaluate(node => node.scrollWidth <= node.clientWidth), 'Short label stays whole beside longer names').toBe(true)
+  for (const tag of [epicTag, firstLabel, secondLabel]) {
+    const bounds = (await tag.boundingBox())!, parent = (await card.boundingBox())!
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(parent.x + parent.width - 12)
+    expect(bounds.width).toBeGreaterThan(35)
+  }
   await attachElementScreenshot(card, TAGS, 'card-with-its-epic-tag-and-two-labels')
   await attachElementScreenshot(otherCard, TAGS, 'other-card-with-the-tests-label-in-its-color')
   // Renaming the epic renames the tag on the card the board keeps, its labels still to its right.

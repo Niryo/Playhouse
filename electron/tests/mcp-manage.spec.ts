@@ -42,6 +42,12 @@ test('test_mcp_create_update_and_delete_in_both_configs', async ({ playhouse }) 
   await openPanel(page, 'mcp-editor-panel', page.getByTestId('new-mcp-server-button'))
   const [panelBox, cardBox] = [await page.getByTestId('mcp-editor-panel').boundingBox(), await page.getByTestId('skills-page').boundingBox()]
   expect(panelBox!.width, 'The New Server panel fits the narrow modal.').toBeLessThanOrEqual(cardBox!.width + 1)
+  await expect(page.getByTestId('mcp-editor-args')).toHaveCSS('resize', 'none')
+  expect((await page.getByTestId('mcp-editor-args').boundingBox())!.width).toBeGreaterThan((await page.getByTestId('mcp-editor-panel').boundingBox())!.width * 0.75)
+  const commandRect = (await page.getByTestId('mcp-editor-command').boundingBox())!
+  expect(commandRect.width).toBeGreaterThan(panelBox!.width * 0.75)
+  expect(commandRect.y - panelBox!.y).toBeLessThan(panelBox!.height / 2)
+  expect((await page.getByTestId('mcp-editor-args').boundingBox())!.height).toBeGreaterThanOrEqual(80)
   await page.getByTestId('mcp-editor-name').fill('bad name')
   await page.getByTestId('mcp-editor-command').fill('npx')
   await page.getByTestId('mcp-editor-save').click()

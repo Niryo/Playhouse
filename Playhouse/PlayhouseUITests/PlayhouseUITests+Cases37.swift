@@ -1702,6 +1702,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(cardLink.waitToExist(timeout: 10))
         XCTAssertEqual(cardLink.label, "#751")
         revealOnBoard(element("task-pr-mode-\(taskID)"))
+        element("task-create-pr-\(taskID)").hover()
         attachScreenshot(named: "Review card with an unpublishable worktree and a URL-linked PR")
         attachElementScreenshot(element("task-card-\(taskID)"), named: "URL-linked PR and mode picker before Merge")
         try selectPullRequestMode("merge", taskID: taskID)

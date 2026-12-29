@@ -49,6 +49,7 @@ const commands = [
 const CASE = 'test_headless_plugin_exposes_slash_commands'
 // case-contract: test_headless_plugin_exposes_slash_commands | An installed plugin whose presentation is headless and whose placement is composerActions has no button or surface, only the / commands its manifest's commands declare and its script registers with Playhouse.commands.register. They are listed after the built-in commands with the plugin's id, its icon for a command without one, and the composer and slash-commands run them alike with the composer's context: a command without a list runs at once and the text it returns replaces the typed command; a command with a list shows the items its list handler builds from bridge commands, narrowed by the typed filter, which also matches an item's keywords, choosing an item inserts the text its choose handler returns, and an item's button calls the press handler, whose host calls are reported; a command whose available handler says it can't run is listed disabled with its reason and can't be run. A command whose handler throws fails with its message, which the window shows under the composer after removing the typed command, and a plugin whose available handler fails lists its commands disabled with the error as the reason. A disabled plugin's commands aren't offered. A headless plugin without commands or at another placement, a command named like a built-in one, and a declared command its script never registers each make the plugin invalid, and an invalid plugin offers no commands.
 test('test_headless_plugin_exposes_slash_commands', async ({ playhouse }) => {
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   writeInstalledPlugin(playhouse, 'note-commands', source, { presentation: 'headless', commands, extra: { icon: 'star.fill' } })
   const app = await playhouse.launch()
   const page = await app.firstWindow()
@@ -73,6 +74,7 @@ test('test_headless_plugin_exposes_slash_commands', async ({ playhouse }) => {
   const later = el('slash-command-later')
   await expect(later, 'The available handler disables /later.').toBeDisabled()
   await expect(later, 'The row shows the reason.').toHaveAttribute('data-accessibility-value', 'Not yet')
+  await expect(page.getByTestId('conversation-provider-menu')).toHaveAttribute('aria-label', 'Provider: Codex')
   await attachScreenshot(page, CASE, "A headless plugin's commands follow the built-in ones")
   await attachElementScreenshot(menu, CASE, 'The command menu with /greet, /notes and a disabled /later')
   await clickRow(page, 'slash-command-later')

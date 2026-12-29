@@ -214,6 +214,7 @@ extension PlayhouseUITests {
         let saveError = app.sheets.firstMatch
         XCTAssertTrue(saveError.waitToExist(timeout: 5), "A blank prompt should be refused with an alert.")
         XCTAssertTrue(saveError.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "Couldn't save system prompt")).firstMatch.exists)
+        XCTAssertTrue(saveError.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "A system prompt must contain 1 to 8,000 characters.")).firstMatch.exists)
         attachElementScreenshot(saveError, named: "A blank system prompt is refused")
         saveError.buttons["OK"].click()
         XCTAssertEqual(try prompt("task-title")["text"] as? String, customTitle, "A refused prompt leaves the saved one alone.")

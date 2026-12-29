@@ -330,7 +330,7 @@ function content(b: TreeBuilder, state: McpListState, on: McpActions): PluginNod
   const managed = filtered(state, catalog.managed)
   return [
     ...catalog.problems.map(problem => b.node('Label', {
-      text: `${problem.path}: ${problem.message}`, icon: 'exclamationmark.triangle', size: 12, color: 'orange', testID: 'mcp-file-problem'
+      text: `${problem.path}: ${problem.message}`, icon: 'exclamationmark.triangle', size: 12, color: 'orange', fillWidth: true, testID: 'mcp-file-problem'
     })),
     group(b, 'repo', 'Repo', counts.repo, "Servers in the task's repositories: .mcp.json, which Claude reads, and .codex/config.toml, which Codex reads. Playhouse passes each one to the agent that would not start it on its own.", repo),
     group(b, 'global', 'Global', counts.global, "Your servers for every repository, from Claude Code's ~/.claude.json and Codex's config.toml. New global servers are written into both, so both CLIs start them.", [
@@ -429,7 +429,7 @@ export function picker(b: TreeBuilder, title: string, options: { value: string; 
 }
 
 /** A titled field of a form: its title over its control, a text area the page supplies in a stable slot. */
-const field = (b: TreeBuilder, title: string, slot: string) => b.node('Stack', { axis: 'v', spacing: 4, align: 'leading', fillWidth: true }, [
+const field = (b: TreeBuilder, title: string, slot: string) => b.node('Stack', { axis: 'v', spacing: 4, align: 'leading', fillWidth: true, fillOpacity: 0 }, [
   text(b, title, { size: 11, weight: 'semibold' }), b.slot(slot, true)
 ])
 

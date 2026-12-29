@@ -521,6 +521,14 @@ test('test_pull_request_mode_preset_in_backlog_merges_after_start', async ({ pla
     await expect(option(page, taskID, mode), `The Backlog card's open pill offers ${mode}.`).toBeVisible({ timeout: 5_000 })
   }
   const merge = await settledOption(page, taskID, 'merge')
+  expect(await taskCard.evaluate(card => card.parentElement!.scrollWidth - card.parentElement!.clientWidth), 'All card content fits horizontally').toBeLessThanOrEqual(0)
+  await expect(page.getByTestId(`task-created-time-${taskID}`)).toBeHidden()
+  const arrowBox = (await page.getByTestId(`task-start-button-${taskID}`).boundingBox())!
+  const cardBounds = (await taskCard.boundingBox())!
+  expect(arrowBox.x + arrowBox.width).toBeLessThanOrEqual(cardBounds.x + cardBounds.width)
+  expect(arrowBox.x).toBeGreaterThan(cardBounds.x + cardBounds.width - 45)
+  const mergeBox = (await merge.boundingBox())!
+  expect(mergeBox.x + mergeBox.width).toBeLessThanOrEqual(arrowBox.x + 8)
   await attachElementScreenshot(taskCard, PRESET, 'backlog-cards-open-pill-offers-manual-pr-green-and-merge')
   // A capture can drop the page's hover (and with it the Backlog card's plugins), so the card is hovered again.
   await expect(async () => {
@@ -690,7 +698,16 @@ test('test_task_pr_merge_mode_merges_green_pull_request', async ({ playhouse }) 
   await expect(modePill).toBeVisible({ timeout: 5_000 })
   await modePill.click()
   const mergeOption = await settledOption(page, taskID, 'merge')
+  const optionBounds = (await mergeOption.boundingBox())!
+  expect(optionBounds.x + optionBounds.width).toBeLessThanOrEqual((await prLink.boundingBox())!.x)
   await attachScreenshot(page, MERGE, 'the-open-mode-pill-offers-merge-beside-the-linked-pr')
+  expect(await el(`task-card-${taskID}`).evaluate(card => card.parentElement!.scrollWidth - card.parentElement!.clientWidth), 'All card content fits horizontally').toBeLessThanOrEqual(0)
+  const mergeLabel = el(`merge-count-${taskID}`)
+  await expect(mergeLabel).toBeVisible()
+  const labelRect = (await mergeLabel.boundingBox())!, parentRect = (await el(`task-card-${taskID}`).boundingBox())!
+  expect(labelRect.x + labelRect.width).toBeLessThanOrEqual(parentRect.x + parentRect.width - 12)
+  expect(labelRect.width).toBeGreaterThan(0)
+  expect(labelRect.y + labelRect.height).toBeLessThanOrEqual(parentRect.y + parentRect.height - 12)
   await attachElementScreenshot(el(`task-card-${taskID}`), MERGE, 'the-open-pill-beside-the-linked-pr-card')
   await mergeOption.click()
   await expect.poll(() => pillValue(page, taskID), { timeout: 5_000, message: 'Choosing Merge should fold the pill onto Merge.' }).toBe('merge')
@@ -1028,6 +1045,20 @@ test('test_pull_request_mode_follows_url_linked_pull_request_when_creation_fails
   await expect(cardLink).toBeVisible({ timeout: 10_000 })
   await expect(cardLink).toHaveAttribute('aria-label', '#751')
   await pill(page, taskID).scrollIntoViewIfNeeded()
+  const createButton = el(`task-create-pr-${taskID}`)
+  await createButton.hover()
+  await expect.poll(() => createButton.locator('.emphasis').evaluate(node => {
+    const rect = node.getBoundingClientRect()
+    return [...node.closest('[data-atom="Card"]')!
+      .querySelectorAll('[data-testid^="task-pr-link-"], [data-testid^="task-token-usage-counter-"]')].every(other => {
+        const r = other.getBoundingClientRect()
+        return rect.right <= r.left || r.right <= rect.left || rect.bottom <= r.top || r.bottom <= rect.top
+      })
+  })).toBe(true)
+  expect(await cardLink.evaluate(link => {
+    const bounds = link.getBoundingClientRect(), hover = link.querySelector('.content')!.getBoundingClientRect()
+    return hover.width <= bounds.width && hover.height <= bounds.height
+  })).toBe(true)
   await attachScreenshot(page, LINKED, 'review-card-with-an-unpublishable-worktree-and-a-url-linked-pr')
   await attachElementScreenshot(el(`task-card-${taskID}`), LINKED, 'url-linked-pr-and-mode-picker-before-merge')
   await selectMode(page, taskID, 'merge')

@@ -79,6 +79,14 @@ async function replaceText(page: Page, testID: string, text: string) {
 }
 
 /** The open repository settings popover (app.popovers.firstMatch). */
+async function expectInlineBounds(page: Page, field: ReturnType<Page['getByTestId']>) {
+  const popover = (await settingsPopover(page).boundingBox())!
+  const box = (await field.boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(popover.x)
+  expect(box.x + box.width).toBeLessThanOrEqual(popover.x + popover.width)
+  expect(await page.evaluate(() => [scrollX, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0])
+}
+
 const settingsPopover = (page: Page) => page.locator('.ph-popover').filter({ has: page.getByTestId('conversation-repository-settings-title') })
 
 const sleep = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds))
@@ -279,6 +287,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await expect(branchValue, 'The chip opens the newest worktree\'s settings.').toContainText('second-line', { timeout: 5_000 })
   await expect(worktreeMenu, 'Several worktrees bring the branch menu.').toBeVisible({ timeout: 5_000 })
   await expect(el('conversation-repository-remove-worktree-button')).toBeVisible()
+  await expect(branchValue).toHaveAttribute('data-shown-text', 'second-line')
   await attachScreenshot(page, SEVERAL, 'the-repository-settings-with-its-branch-menu')
   await attachElementScreenshot(settingsPopover(page), SEVERAL, 'settings-of-the-active-worktree-with-the-branch-menu')
   await worktreeMenu.click()
@@ -290,6 +299,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await firstChoice.click()
   await expect(branchValue, 'Choosing the first branch shows its settings.').toContainText(firstBranch, { timeout: 5_000 })
   await expect(el('conversation-repository-settings-locked'), 'A started worktree\'s settings stay read-only.').toBeVisible()
+  await expect(branchValue).toHaveAttribute('data-shown-text', await branchValue.getAttribute('aria-label') ?? '')
   await attachElementScreenshot(settingsPopover(page), SEVERAL, 'the-first-worktree-settings-chosen-from-the-branch-menu')
 
   // The same branch again is rejected in the window and leaves the task unchanged.
@@ -709,6 +719,7 @@ test('test_task_repository_branch_from_fetches_remote_branch', async ({ playhous
   const branchFromField = el('conversation-repository-branch-from')
   const branchFromSave = el('conversation-repository-branch-from-save')
   await expect(branchFromField).toBeVisible({ timeout: 5_000 })
+  await expectInlineBounds(page, branchFromField)
   await replaceText(page, 'conversation-repository-branch-from', remoteBranch)
   await attachScreenshot(page, REMOTE_BRANCH, 'branch-from-names-a-branch-that-exists-only-on-the-remote')
   await branchFromSave.click()
@@ -731,6 +742,7 @@ test('test_task_repository_branch_from_fetches_remote_branch', async ({ playhous
   await expect(error).toContainText('missing-everywhere/branch')
   await attachScreenshot(page, REMOTE_BRANCH, 'branch-from-missing-locally-and-on-the-remote-is-rejected')
   expect(repositoryRecord(playhouse, taskID, primary)?.branchFrom, 'Rejecting a missing branch-from must preserve the saved value.').toBe(`origin/${remoteBranch}`)
+  await expectInlineBounds(page, branchFromField)
   await expect(branchFromField, 'A rejected value should stay open for correction.').toBeVisible()
 
   git(primary, 'remote', 'set-url', 'origin', join(playhouse.root, 'fixtures', 'unreachable-origin.git'))
@@ -743,6 +755,7 @@ test('test_task_repository_branch_from_fetches_remote_branch', async ({ playhous
   expect(repositoryRecord(playhouse, taskID, primary)?.branchFrom, 'A failed fetch must preserve the saved value.').toBe(`origin/${remoteBranch}`)
   // Escape first cancels the open field edit (#173), then a second Escape closes the editor.
   await page.keyboard.press('Escape')
+  expect(await page.evaluate(() => scrollX)).toBe(0)
   await expect(branchFromField, 'Escape should first cancel the open field edit.').toHaveCount(0, { timeout: 5_000 })
   await expect(branchFromValue, 'Cancelling the field edit should leave the editor open.').toBeVisible()
   await page.keyboard.press('Escape')
@@ -1059,12 +1072,15 @@ test('test_task_repository_settings_validate_persist_and_lock_after_start', asyn
   const branchField = el('conversation-repository-branch')
   const branchSave = el('conversation-repository-branch-save')
   await expect(branchField).toBeVisible({ timeout: 5_000 })
+  await expectInlineBounds(page, branchField)
   await expect(branchSave, 'Editing a value should show a confirmation checkmark.').toBeVisible()
   const fieldBox = (await branchField.boundingBox())!, saveBox = (await branchSave.boundingBox())!
   expect(saveBox.x, "The checkmark should sit inside the field's trailing edge.").toBeGreaterThan(fieldBox.x)
   expect(Math.abs(saveBox.y + saveBox.height / 2 - (fieldBox.y + fieldBox.height / 2)), 'The checkmark should be inside the field.').toBeLessThan(6)
   await expect(el('conversation-repository-branch-from-save'), 'Only the field being edited shows a checkmark.').toHaveCount(0)
   await replaceText(page, 'conversation-repository-branch', 'invalid branch')
+  await expectInlineBounds(page, branchField)
+  await expectInlineBounds(page, branchSave)
   await attachScreenshot(page, SETTINGS, 'inline-branch-edit-with-its-confirmation-checkmark')
   await attachElementScreenshot(branchField, SETTINGS, 'inline-branch-field-and-confirmation-control')
   await branchSave.click()

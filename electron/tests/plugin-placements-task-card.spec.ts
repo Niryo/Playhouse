@@ -88,6 +88,15 @@ test('test_plugin_task_card_placement_events_and_throttle', { annotation: { type
   await expect(modePill, 'The started card shows the built-in mode pill.').toBeVisible({ timeout: 10_000 })
   expect(overlaps(await box(surface), await box(modePill)), 'The plugin sits in the same row as the built-in pull request controls.').toBe(true)
   expect(contains(await box(card), await box(modePill)) && contains(await box(card), await box(surface)), 'Both are inside the card.').toBe(true)
+  expect(await card.evaluate(card => card.parentElement!.scrollWidth - card.parentElement!.clientWidth), 'All card content fits horizontally').toBeLessThanOrEqual(0)
+  expect((await box(status)).height).toBeGreaterThan(14)
+  expect(contains(await box(card), await box(status))).toBe(true)
+  expect((await box(card)).height).toBeGreaterThan((await box(status)).height + (await box(titleRow)).height)
+  for (const id of ['card-status', 'card-probes', 'card-focus']) {
+    const child = await box(cardRow.getByTestId(id))
+    expect(child.x + child.width).toBeLessThanOrEqual((await box(card)).x + (await box(card)).width - 12)
+    expect(child.width).toBeGreaterThan(0)
+  }
   await attachElementScreenshot(card, CASE, "Task card plugin in a Waiting Response card's bottom row")
 
   // A task card plugin with a button opens with its card's task.

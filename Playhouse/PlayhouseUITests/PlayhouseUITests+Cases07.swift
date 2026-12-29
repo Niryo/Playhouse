@@ -563,6 +563,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("conversation-repository-badge-primary").exists, "Return on Add keeps the other selected repositories.")
         XCTAssertTrue(waitUntil({ Set((try? attachedPaths()) ?? []) == Set([self.fixture.primary.path, self.fixture.changes.path]) }, timeout: 10),
                       "Return on Add should attach changes alongside primary: \(String(describing: try? attachedPaths()))")
+        let records = try XCTUnwrap(try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])
+        let checkout = try XCTUnwrap(records.first { $0["repositoryPath"] as? String == fixture.changes.path }?["worktreePath"] as? String)
+        let files = (0..<7).map { URL(fileURLWithPath: checkout).appendingPathComponent("picker-\($0).txt") }
+        for file in files { try Data("Changed in picker fixture".utf8).write(to: file, options: .withoutOverwriting) }
         // The row itself adds alongside.
         search("secondary")
         let secondaryRow = element("conversation-repository-suggestion-secondary")
@@ -600,7 +604,11 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("conversation-repository-badge-secondary").waitToExist(timeout: 10))
         XCTAssertTrue(element("conversation-repository-badge-primary").exists, "Adding keeps the other selected repositories.")
         XCTAssertEqual(Set(try attachedPaths()), Set([fixture.primary.path, fixture.changes.path, fixture.secondary.path]))
+        for file in files {
+            XCTAssertTrue(element("workspace-change-unviewed-\(file.lastPathComponent)").waitToExist(timeout: 10))
+        }
         attachScreenshot(named: "Clicking the row added secondary alongside primary")
+        for file in files { try FileManager.default.removeItem(at: file) }
         // Adding an attached repository again gives it another worktree, which shares the repository's one chip.
         let again = try XCTUnwrap((try runCLI(["task", "repository", "add", taskID, "--repo", fixture.secondary.path])["result"] as? [String: Any])?["repositoryWorktrees"] as? [[String: Any]])
         XCTAssertEqual(again.compactMap { $0["repositoryPath"] as? String }.filter { $0 == fixture.secondary.path }.count, 2)

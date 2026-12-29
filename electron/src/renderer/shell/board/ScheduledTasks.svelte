@@ -150,7 +150,7 @@
       ]))
     }
     if (tasks && list.length === 0) {
-      content.push(b.node('Stack', { spacing: 6, group: true, testID: 'scheduled-tasks-empty', fillWidth: true, fillHeight: true, frameAlign: 'center' }, [
+      content.push(b.node('Stack', { spacing: 6, group: true, testID: 'scheduled-tasks-empty', paddingBottom: 40, fillWidth: true, fillHeight: true, frameAlign: 'center' }, [
         b.node('Stack', { spacing: 6, combine: true }, [
           b.node('Text', { text: 'No scheduled tasks', size: 13, weight: 'semibold' }),
           b.node('Text', { text: 'Write a task, then use the clock beside Send to schedule it.', size: 12, color: 'secondary' })
@@ -175,7 +175,7 @@
         b.node('Label', { text: 'Scheduled Tasks', icon: 'clock', size: 12, weight: 'medium' })
       ])
     ], event => { if (event === 'onPress') toggle(!shown) }, ['onPress'])
-    const surface = b.node('Stack', { spacing: 0, align: 'leading', group: true, testID: 'plugin-surface-scheduled-tasks', width: 400, height: 460, frameAlign: 'topLeading' }, content)
+    const surface = b.node('Stack', { spacing: 0, align: 'leading', group: true, testID: 'plugin-surface-scheduled-tasks', width: 400, height: tasks && !list.length ? 420 : 460, frameAlign: 'topLeading' }, content)
     // A click outside or Escape closes it, except while its delete question is open.
     const tree = b.node('Popover', { isPresented: shown, arrowEdge: 'trailing', width: 400, inset: 0, spacing: 0, fillWidth: true }, [entry, surface],
       event => { if (event === 'onDismiss' && !confirm) toggle(false) }, ['onDismiss'])

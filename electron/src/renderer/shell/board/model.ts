@@ -277,11 +277,11 @@ export function cardTree(task: Task, state: {
       [arrow()], event => { if (event === 'onPress') actions.start() }, ['onPress'])
     : b.node('Button', { emphasis: 8, overhang: true, disabled: true, opacity: 0, passThrough: true, decorative: true }, [arrow()])
   const inline = state.pluginsInline && state.plugins
-  rows.push(b.node('Stack', { axis: 'h', spacing: 6 }, [
+  rows.push(b.node('Stack', { axis: 'h', spacing: 6, fillWidth: true, frameAlign: 'leading' }, [
     b.node('Icon', { name: 'clock', size: 10, color: 'tertiary', passThrough: true }),
     working
       ? b.node('Text', { text: workingDuration(task, state.now), size: 10, color: 'tertiary', testID: `task-working-duration-${id}`, passThrough: true })
-      : b.node('Text', { text: idleTimeText(task), size: 10, color: 'tertiary', testID: `task-created-time-${id}`, passThrough: true }),
+      : b.node('Text', { text: idleTimeText(task), lineLimit: 1, size: 10, color: 'tertiary', testID: `task-created-time-${id}`, passThrough: true }),
     // TokenCounterButton: the hover capsule pads the 10-point count well past its text and overhangs the row.
     ...(state.usage?.tokens ? [b.node('Button', {
       emphasis: 6, overhang: true, testID: `task-token-usage-counter-${id}`, label: state.usage.tokens.description,
@@ -289,11 +289,11 @@ export function cardTree(task: Task, state: {
     }, [b.node('Text', { text: state.usage.tokens.compact, size: 10, weight: 'medium', design: 'monospaced', color: state.usage.tokens.color, numeric: true })],
     event => { if (event === 'onPress') actions.showTokenStats?.() }, ['onPress'])] : []),
     ...(canStart ? [
-      b.node('Spacer', { minLength: 8 }),
+      b.node('Spacer', { minLength: 0 }),
       // The Send arrow shows while the pointer is over the card; a hidden copy keeps its place.
       // The plugins keep 12 points from the arrow, clear of its hover capsule, and show with it.
       inline
-        ? b.node('Stack', { axis: 'h', spacing: 12 }, [
+        ? b.node('Stack', { axis: 'h', spacing: 10 }, [
           b.node('Stack', { axis: 'h', opacity: state.hovering ? 1 : 0, passThrough: !state.hovering, decorative: !state.hovering }, [inline(b)]),
           send()
         ])

@@ -313,7 +313,7 @@
       testID: `conversation-provider-install-${id}`
     }))
     const installingTitle = c.installing ? `Installing ${providerNames[c.installing]}…` : undefined
-    const pickerModel = c.pickerOpen ? c.pickerModel : c.modelID
+    const pickerModel = c.pickerOpen && c.pickerModel !== c.modelID ? c.pickerModel : c.selectedModel?.id ?? c.modelID
     const pickerEffort = c.pickerOpen ? c.pickerEffort : c.effort
     const plan = c.mode === 'plan'
     const hasRepositories = task.workspaceRoots.length > 0
@@ -466,7 +466,7 @@
 {/snippet}
 
 {#snippet editor()}
-  <ChatEditor text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
+  <ChatEditor handles={c.mentions?.items.map(item => item.handle)} text={c.draft} placeholder={model.placeholder} enabled={model.enabled} focusRequest={c.focusRequest} edit={c.edit}
     help={editorHelp} change={text => c.typed(text, readOnly)}
     submit={() => c.submit(readOnly, armed ? () => void sendSchedule() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
     steer={() => void c.steer()} caret={offset => c.caretMoved(offset)} selected={(location, length) => { c.selection = { location, length } }}
