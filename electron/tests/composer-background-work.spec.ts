@@ -2,6 +2,7 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './support/board'
+import { expectConversationFillsPanel } from './support/conversationLayout'
 import { expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
 import { clickStop, openTask, revealWholeTranscript, scrollView, transcriptRow, wheel } from './support/transcript'
@@ -283,6 +284,7 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     expect(unfinished.code).toBe('invalid_argument')
     expect(unfinished.message).toContain('3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.')
     expect(unfinished.message).toContain('Complete each one that is done, cancel each one that no longer applies')
+    await expectConversationFillsPanel(page, 'The conversation beside its open todos', 'messages beside todos')
     await attachScreenshot(page, CASE, 'Open todos beside the conversation hold back a completed outcome')
     await attachElementScreenshot(todoList, CASE, 'Three open todos')
     const legacy = playhouse.cli('task', 'outcome', taskID, 'in-progress')

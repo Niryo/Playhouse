@@ -17,7 +17,7 @@
   --ph-color-panel: light-dark(#ffffff, #252526);
   --ph-color-control: light-dark(#ffffff, #252526);
   --ph-color-input: light-dark(#ffffff, #3c3c3c);
-  --ph-color-text: light-dark(#1a1a1a, #c5c5c5);
+  --ph-color-text: light-dark(rgb(0 0 0 / 0.847), #c5c5c5);
   --ph-color-theme-accent: #007acc;
 
   /* AppKit's label colors: hierarchical foregrounds that blend over any surface. */
@@ -80,9 +80,10 @@
   --ph-modal-backdrop: rgb(0 0 0 / 0.35);
   --ph-hover-fill: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
 
-  /* Typography: SF Pro and SF Mono on macOS; Linux swaps in Inter and JetBrains Mono (fonts.css). */
+  /* Typography: SF Pro and SF Mono on macOS; Linux swaps in Inter and JetBrains Mono (fonts.css).
+     Chromium knows no ui-monospace, so SF Mono is the face fonts.css loads from the system. */
   --ph-font-system: -apple-system, system-ui, 'Inter Variable', sans-serif;
-  --ph-font-monospaced: ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+  --ph-font-monospaced: 'System SF Mono', 'JetBrains Mono', monospace;
   --ph-font-rounded: ui-rounded, -apple-system, system-ui, sans-serif;
   /* NSFont.systemFontSize. Text styles and weights live in typography.ts (AtomFont), the one source atoms read. */
   --ph-text-size: 13px;
@@ -147,8 +148,19 @@
   font-size: var(--ph-text-size);
   line-height: 1.193;
   color: var(--ph-color-primary);
-  -webkit-font-smoothing: antialiased;
+  /* AppKit's stem weight; `antialiased` draws text thinner than native windows do. */
+  -webkit-font-smoothing: auto;
   text-rendering: optimizeLegibility;
+}
+
+/* How far a Text's glyphs start before its frame. Skia rounds a glyph's position to the nearest
+   quarter of a device pixel and Core Graphics rounds it down, so an eighth of a device pixel makes
+   both pick the same one. */
+:root { --ph-glyph-nudge: 0px; --ph-device-pixel: 1px; }
+:root[data-platform='darwin'] { --ph-glyph-nudge: -0.125px; }
+@media (min-resolution: 2dppx) {
+  :root { --ph-device-pixel: 0.5px; }
+  :root[data-platform='darwin'] { --ph-glyph-nudge: -0.0625px; }
 }
 
 /* Keyboard focus shows AppKit's ring; pointer focus shows nothing. */

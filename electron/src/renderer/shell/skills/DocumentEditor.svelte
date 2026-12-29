@@ -12,6 +12,6 @@
 <style>
   .editor {
     box-sizing: border-box; flex: 1 1 auto; width: 100%; min-height: 160px; height: 100%; resize: none; margin: 0; padding: 6px 4px;
-    border: none; outline: none; background: transparent; color: var(--ph-color-primary); font: 12px ui-monospace, Menlo, monospace;
+    border: none; outline: none; background: transparent; color: var(--ph-color-primary); font: 12px var(--ph-font-monospaced);
   }
 </style>

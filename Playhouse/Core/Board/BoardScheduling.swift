@@ -70,8 +70,10 @@ extension BoardTaskManager {
                 throw BridgeCommandError(code: "invalid_argument", message: "A scheduled task needs a prompt.")
             }
             if !title.isEmpty { task.title = title }
+            let wasTemplate = task.isRecurringScheduleTemplate
             task.scheduleKind = request.kind
             task.scheduledAt = nextRun
+            if wasTemplate && !task.isRecurringScheduleTemplate { try reopenEpic(ofReturningMember: task) }
             task.scheduleRecurrence = request.kind == .recurring ? request.recurrence : nil
             task.scheduledPrompt = prompt.isEmpty ? nil : request.prompt
             task.scheduledImageDataURLs = request.imageDataURLs
@@ -113,7 +115,9 @@ extension BoardTaskManager {
                 task.draftImageDataURLs = task.scheduledImageDataURLs
                 task.hasUnsentDraft = true
             }
+            let wasTemplate = task.isRecurringScheduleTemplate
             Self.resetSchedule(task)
+            if wasTemplate { try reopenEpic(ofReturningMember: task) }
             try await saveTaskContext(taskID: id)
             PlayhouseDiagnostics.record("task.schedule.cleared", fields: ["taskID": id.uuidString])
             return BoardTaskRecord(task: task)

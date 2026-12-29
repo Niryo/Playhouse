@@ -243,7 +243,7 @@
   /* Nothing here paints a background: the window's own material shows through. */
   .windowed {
     --ph-focus-ring-color: light-dark(rgb(1 103 245 / 0.5), rgb(26 169 255 / 0.5)); --ph-focus-ring-width: 3.5px; --ph-focus-ring-offset: -0.5px;
-    position: absolute; inset: 0; display: flex; flex-direction: column; -webkit-font-smoothing: auto;
+    position: absolute; inset: 0; display: flex; flex-direction: column;
   }
   .toolbar {
     display: flex; flex-direction: column; align-items: center; box-sizing: border-box; height: 88px; padding: 0; gap: 0; flex-shrink: 0;

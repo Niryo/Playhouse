@@ -17,10 +17,11 @@ package struct EpicListTarget: Equatable {
 /// The Backlog's epics: the board's side of `BoardTaskManager`'s epic operations.
 extension KanbanBoardView {
     /// Every epic member, done ones included, by epic, newest first. A member whose epic was
-    /// just cleared can still be in the query's cached results, so it is skipped here.
+    /// just cleared can still be in the query's cached results, so it is skipped here, as is one
+    /// that became a recurring schedule, which stays off the board (`BoardTaskManager.epics`).
     package var epicMembers: [UUID: [BoardTask]] {
         var members: [UUID: [BoardTask]] = [:]
-        for task in epicMembersQuery.results(in: modelContext) where !deletingTaskIDs.contains(task.id) {
+        for task in epicMembersQuery.results(in: modelContext) where !task.isRecurringScheduleTemplate && !deletingTaskIDs.contains(task.id) {
             if let epicID = task.epicID { members[epicID, default: []].append(task) }
         }
         return members

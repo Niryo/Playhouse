@@ -143,6 +143,12 @@ context_compaction_tests="${test_output_dir}/context-compaction-policy-tests"
 compile_unit "${context_compaction_tests}" -O \
   "${repository_root}/Playhouse/Core/Conversation/ContextCompaction.swift" \
   "${repository_root}/scripts/unit/context-compaction-policy-tests.swift"
+# Pure-logic unit checks of how a schedule's run time is worded in a 12-hour locale.
+schedule_formatting_tests="${test_output_dir}/schedule-formatting-tests"
+compile_unit "${schedule_formatting_tests}" -O \
+  "${repository_root}/Playhouse/Core/Board/ScheduleFormatting.swift" \
+  "${repository_root}/Playhouse/Core/Platform/DisplayLocale.swift" \
+  "${repository_root}/scripts/unit/schedule-formatting-tests.swift"
 # Pure-logic unit checks of where provider dividers and goal achievements sit in the transcript.
 transcript_row_anchor_tests="${test_output_dir}/transcript-row-anchors-tests"
 compile_unit "${transcript_row_anchor_tests}" -O \
@@ -194,6 +200,7 @@ fi
 "${agent_run_host_tests}"
 "${bounded_waits_tests}"
 "${context_compaction_tests}"
+"${schedule_formatting_tests}"
 "${transcript_row_anchor_tests}"
 "${markdown_document_tests}"
 "${plugin_node_props_tests}"
