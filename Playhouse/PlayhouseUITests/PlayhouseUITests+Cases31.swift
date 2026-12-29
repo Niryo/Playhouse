@@ -2000,6 +2000,11 @@ extension PlayhouseUITests {
         let popoverHeaderHeight = popoverTitle.frame.height
         attachScreenshot(named: "A composer plugin's popover showing the draft and the selected text")
         attachElementScreenshot(popover, named: "A popover plugin's compact header over its padded atoms")
+        popover.descendants(matching: .any)["plugin-question"].click()
+        XCTAssertTrue(element("plugin-confirm-button").waitToExist(timeout: 5))
+        attachScreenshot(named: "Composer popover confirmation")
+        element("plugin-confirm-cancel").click()
+        XCTAssertTrue(element("plugin-confirm-button").waitForNonExistence(timeout: 5))
         popover.descendants(matching: .any)["plugin-upper"].click()
         XCTAssertTrue(waitUntil({ (composer.value as? String) == "make this LOUD" }, timeout: 10), "replaceSelection replaces the selected text in the composer.")
         attachScreenshot(named: "The composer after the plugin replaced the selection")

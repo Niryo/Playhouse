@@ -356,13 +356,18 @@ test('test_epic_delete_keeps_or_deletes_its_tasks', async ({ playhouse }) => {
   await expect(el('confirm-delete-epic-keep-tasks-button'), 'Deleting an epic asks what to do with its tasks.').toBeVisible({ timeout: 5_000 })
   await expect(el('confirm-delete-epic-and-tasks-button')).toBeVisible()
   await expect(alertNamed(page, 'Delete this epic?')).toBeVisible()
+  await expect(el('cancel-delete-epic-button')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(alertNamed(page, 'Delete this epic?')).toHaveCount(0)
+  await openDelete(keeping)
   await el('cancel-delete-epic-button').click()
   await expect(el(`epic-${keeping}`)).toBeVisible()
   expect(epic(playhouse, keeping).id).toBe(keeping)
 
   // Keep Tasks: the epic goes and its tasks are ordinary Backlog cards.
   await openDelete(keeping)
-  await el('confirm-delete-epic-keep-tasks-button').click()
+  await expect(el('cancel-delete-epic-button')).toBeFocused()
+  await page.keyboard.press('Enter')
   await expect(el(`epic-${keeping}`), 'The deleted epic leaves the Backlog.').toHaveCount(0, { timeout: 10_000 })
   for (const [index, id] of kept.entries()) {
     await expectTaskIn(page, keptTitles[index], 'Backlog')

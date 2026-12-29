@@ -775,6 +775,7 @@ extension PlayhouseUITests {
         let pickerCount = app.datePickers.count
         // A fixed offset from the left edge lands in the first field however wide the picker is.
         picker.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 8, dy: 0)).click()
+        attachScreenshot(named: "Schedule date calendar")
         picker.typeKey(XCUIKeyboardKey.upArrow.rawValue, modifierFlags: [])
         XCTAssertTrue(waitUntil({ self.accessibleLabelOrValue(of: summary) != original }, timeout: 5), "Stepping the date picker changes the hint's time.")
         let stepped = accessibleLabelOrValue(of: summary)

@@ -143,6 +143,12 @@ test('test_plugin_image_atom_loads_caches_and_falls_back', async ({ playhouse })
     expect(await drawsSymbol(broken) && await drawsSymbol(refused), 'The failed Images draw their placeholder symbol.').toBe(true)
     await expect(page.getByTestId('plugin-error'), 'A failed load is not a plugin error.').toHaveCount(0)
     await expect(page.getByTestId('plugin-node-error'), 'A failed load is not a node error.').toHaveCount(0)
+    await expect(page.getByTestId('kanban-header')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => {
+      const title = document.querySelector('[data-testid="window-title-bar"]')!
+      const sheet = document.querySelector('.board [data-atom="Page"] .clip.presented')!
+      return sheet.getBoundingClientRect().top - title.getBoundingClientRect().bottom
+    })).toBe(0)
     await attachScreenshot(page, CASE, 'Image atoms: an http avatar clipped to a circle, a file picture and two placeholders')
     await attachElementScreenshot(surface.getByTestId('image-plugin'), CASE, 'Image atoms close up: avatar, file picture and placeholders')
 

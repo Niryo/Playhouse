@@ -86,6 +86,9 @@ export const pluginContextSource = `function Context() {
       Playhouse.bridge("task.rename", { taskID: task.id, title: "Renamed by plugin" })
         .then(function (result) { state[1]("renamed: " + result.title); });
     } }, h(Text, null, "Rename")),
+    composer ? h(Button, { testID: "plugin-question", onPress: function () {
+      report(Playhouse.ui.confirm({ title: "Replace selection?", message: "Confirm in this popover.", confirm: "Replace" }), "asked");
+    } }, h(Text, null, "Ask")) : null,
     h(Button, { testID: "plugin-upper", onPress: function () {
       Playhouse.ui.composer.replaceSelection(composer.selection.text.toUpperCase());
     } }, h(Text, null, "Uppercase")),
