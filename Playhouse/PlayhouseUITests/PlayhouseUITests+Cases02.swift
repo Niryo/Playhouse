@@ -212,6 +212,83 @@ extension PlayhouseUITests {
             $0.hasPrefix(".store-migration-") || $0.hasPrefix(".swiftdata-")
         })
     }
+    // case-contract: test_legacy_artifact_store_gains_source_urls | A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview.
+    func test_legacy_artifact_store_gains_source_urls() throws {
+        let titles = ["Legacy artifact", "Unrelated task"]
+        func begin(_ task: String, _ title: String, heading: String, url: String? = nil) throws -> String {
+            let declared = try XCTUnwrap(try runCLI([
+                "conversation", "artifact", "begin", task, "--title", title, "--format", "html",
+            ] + (url.map { ["--url", $0] } ?? []))["result"] as? [String: Any])
+            let id = try XCTUnwrap(declared["id"] as? String)
+            try Data("<h1>\(heading)</h1>".utf8).write(to: URL(fileURLWithPath: try XCTUnwrap(declared["stagingPath"] as? String)))
+            _ = try runCLI(["conversation", "artifact", "publish", task, id])
+            return id
+        }
+        func artifacts(_ task: String) throws -> [[String: Any]] {
+            try XCTUnwrap(try runCLI(["conversation", "artifact", "list", task])["result"] as? [[String: Any]])
+        }
+        var tasks: [String] = []
+        for title in titles {
+            let created = try runCLI(["task", "create", "--title", title, "--prompt", "Keep this report."])
+            tasks.append(try XCTUnwrap((created["result"] as? [String: Any])?["id"] as? String))
+        }
+        let legacyArtifact = try begin(tasks[0], "Report", heading: "Legacy report")
+        _ = try begin(tasks[1], "Report", heading: "Unrelated report")
+        // Leave the store as version 12 wrote it before artifacts had URLs, with nothing holding it open.
+        _ = try runCLI(["daemon", "shutdown"])
+        let downgrade = Process()
+        downgrade.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        downgrade.arguments = [
+            "-cmd", ".timeout 30000", dataDirectory.appendingPathComponent("Playhouse-v3.sqlite").path,
+            "ALTER TABLE conversation_artifacts DROP COLUMN sourceURL; PRAGMA user_version = 12;",
+        ]
+        let downgradeOutput = Pipe()
+        downgrade.standardOutput = downgradeOutput
+        downgrade.standardError = downgradeOutput
+        try downgrade.run()
+        let downgradeDetails = String(decoding: downgradeOutput.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        downgrade.waitUntilExit()
+        XCTAssertEqual(downgrade.terminationStatus, 0, "The isolated store should lose its artifact URL column: \(downgradeDetails)")
+
+        launchApp(defaultParent: fixture.parent.path)
+        for title in titles { XCTAssertTrue(app.buttons[title].waitToExist(timeout: 10), "The upgraded board keeps \(title).") }
+        openTask(named: titles[0])
+        let copy = element("copy-artifact")
+        XCTAssertTrue(element("artifact-tab-\(legacyArtifact.uppercased())").waitToExist(timeout: 10))
+        XCTAssertTrue(app.webViews.staticTexts["Legacy report"].waitToExist(timeout: 10))
+        XCTAssertEqual(copy.label, "Copy path", "A legacy artifact has no URL.")
+        attachAppWindowScreenshot(named: "Legacy artifact after the store upgrade")
+
+        let url = "https://example.org/report?version=2"
+        let remoteTab = element("artifact-tab-\(try begin(tasks[0], "Remote", heading: "Remote report", url: url).uppercased())")
+        XCTAssertTrue(remoteTab.waitToExist(timeout: 10))
+        _ = try runCLI(["daemon", "shutdown"])
+        relaunchApp()
+        openTask(named: titles[0])
+        XCTAssertTrue(remoteTab.waitToExist(timeout: 10))
+        remoteTab.click()
+        XCTAssertTrue(app.webViews.staticTexts["Remote report"].waitToExist(timeout: 10))
+        XCTAssertEqual(copy.label, "Copy URL")
+        copy.click()
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), url)
+        XCTAssertEqual(try artifacts(tasks[0]).map { $0["sourceURL"] as? String }, [nil, url])
+        attachAppWindowScreenshot(named: "Saved artifact URL after reopening the store")
+
+        element("back-to-board-button").click()
+        deleteTaskFromContextMenu(titles[0])
+        let confirm = element("confirm-delete-task-button")
+        XCTAssertTrue(confirm.waitToExist(timeout: 5))
+        confirm.click()
+        XCTAssertTrue(waitUntil({
+            ((try? self.runCLI(["task", "get", tasks[0]], expectedStatus: nil))?["error"] as? [String: Any])?["code"] as? String == "not_found"
+        }, timeout: 10), "The task with a legacy artifact is deleted.")
+        XCTAssertFalse(element("dismiss-delete-error-button").exists)
+        XCTAssertTrue(app.buttons[titles[0]].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try artifacts(tasks[1]).count, 1)
+        attachAppWindowScreenshot(named: "Board after deleting the legacy task")
+        openTask(named: titles[1])
+        XCTAssertTrue(app.webViews.staticTexts["Unrelated report"].waitToExist(timeout: 10), "The other task keeps its preview.")
+    }
     // case-contract: test_test_bundle_rejects_unisolated_data_directory | A test-built Playhouse service rejects a data directory outside the temporary test area and a linked store inside it before creating or opening either store; the visible app remains on its isolated board and can still read its tasks.
     func test_test_bundle_rejects_unisolated_data_directory() throws {
         launchApp(defaultParent: fixture.parent.path)

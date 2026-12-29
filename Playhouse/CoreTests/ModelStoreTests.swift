@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import XCTest
 @testable import PlayhouseCore
 
@@ -21,12 +22,13 @@ final class ModelStoreTests: XCTestCase {
     func testFetchFiltersSortsAndPages() async throws { try await checkFetchFiltersSortsAndPages() }
     func testAStoreMissingAColumnFailsToRead() async throws { try await checkAStoreMissingAColumnFailsToRead() }
     func testAnOlderStoreGainsTheNewColumns() async throws { try await checkAnOlderStoreGainsTheNewColumns() }
+    func testAStoreFromBeforeArtifactURLsGainsTheirColumn() async throws { try await checkAStoreFromBeforeArtifactURLsGainsTheirColumn() }
 
     /// A store already at `ModelStoreSchema.version` never gains a column, so adding a
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String]) = (12, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String], artifacts: [String]) = (13, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
             "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
@@ -56,13 +58,16 @@ final class ModelStoreTests: XCTestCase {
             "id", "title", "createdAt", "isExpanded", "completedAt", "colorIndex",
         ], [
             "id", "name", "createdAt", "colorIndex",
+        ], [
+            "id", "taskID", "title", "format", "createdAt", "revisionID", "sourceURL", "turnGeneration",
         ])
         let current = (
             ModelStoreSchema.version,
             BoardTask.persistedProperties.map(\.name),
             StandaloneChat.persistedProperties.map(\.name),
             BoardEpic.persistedProperties.map(\.name),
-            BoardLabel.persistedProperties.map(\.name)
+            BoardLabel.persistedProperties.map(\.name),
+            StoredConversationArtifact.persistedProperties.map(\.name)
         )
         let message = "The persisted columns changed: bump ModelStoreSchema.version and record the new columns here."
         XCTAssertEqual(current.0, recorded.version, message)
@@ -70,6 +75,11 @@ final class ModelStoreTests: XCTestCase {
         XCTAssertEqual(Set(current.2), Set(recorded.standaloneChats), message)
         XCTAssertEqual(Set(current.3), Set(recorded.boardEpics), message)
         XCTAssertEqual(Set(current.4), Set(recorded.boardLabels), message)
+        XCTAssertEqual(Set(current.5), Set(recorded.artifacts), message)
+        XCTAssertEqual(ModelStoreSchema.tables, [
+            BoardTask.tableName, StandaloneChat.tableName, BoardEpic.tableName, BoardLabel.tableName,
+            StoredConversationArtifact.tableName,
+        ], "Record the columns of every model table here.")
     }
 
     #if os(Linux)
@@ -386,5 +396,54 @@ final class ModelStoreTests: XCTestCase {
         XCTAssertEqual(upgraded.confirmedPullRequestMergesData, older.confirmedPullRequestMergesData)
         let subscriptionColumns = try container.pool.read { try $0.columns(in: "monitor_event_subscriptions").map(\.name) }
         XCTAssertEqual(subscriptionColumns, ["monitorID", "eventName"])
+    }
+
+    /// Version 12 stores were written both without and, by builds from before the version bump or
+    /// a manual repair, with `sourceURL`. Both upgrade, and a failed upgrade changes nothing.
+    @MainActor private func checkAStoreFromBeforeArtifactURLsGainsTheirColumn() throws {
+        let legacy = StoredConversationArtifact(storedID: UUID())
+        let url = "https://example.org/report.pdf"
+        func artifact(in container: PlayhouseModelContainer) throws -> StoredConversationArtifact? {
+            try PlayhouseModelContext(container: container).fetch(ModelFetch<StoredConversationArtifact>()).first
+        }
+        do {
+            let container = try PlayhouseModelContainer(storeURL: storeURL)
+            let context = PlayhouseModelContext(container: container)
+            legacy.title = "Legacy report"
+            legacy.format = "pdf"
+            context.insert(legacy)
+            try context.save()
+            try container.pool.write { db in
+                try db.execute(sql: """
+                    ALTER TABLE conversation_artifacts DROP COLUMN sourceURL;
+                    DROP INDEX standalone_chats_by_parallel;
+                    CREATE TABLE standalone_chats_by_parallel (blocker);
+                    PRAGMA user_version = 12;
+                    """)
+            }
+        }
+        // The blocking table fails the migration after it has added the column.
+        XCTAssertThrowsError(try PlayhouseModelContainer(storeURL: storeURL))
+        let queue = try DatabaseQueue(path: storeURL.path)
+        try queue.write { db in
+            XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 12)
+            XCTAssertFalse(try db.columns(in: "conversation_artifacts").contains { $0.name == "sourceURL" })
+            XCTAssertEqual(try String.fetchAll(db, sql: "SELECT title FROM conversation_artifacts"), ["Legacy report"])
+            try db.execute(sql: "DROP TABLE standalone_chats_by_parallel")
+        }
+
+        let upgraded = try PlayhouseModelContainer(storeURL: storeURL)
+        XCTAssertEqual(try artifact(in: upgraded)?.id, legacy.id)
+        XCTAssertNil(try artifact(in: upgraded)?.sourceURL)
+        // A repaired store already has the column, with URLs, at the old version.
+        try upgraded.pool.write { db in
+            try db.execute(sql: "UPDATE conversation_artifacts SET sourceURL = ?", arguments: [url])
+            try db.execute(sql: "PRAGMA user_version = 12")
+        }
+        for _ in 0..<2 {
+            let reopened = try PlayhouseModelContainer(storeURL: storeURL)
+            XCTAssertEqual(try artifact(in: reopened)?.sourceURL, url)
+            XCTAssertEqual(try reopened.pool.read { try Int.fetchOne($0, sql: "PRAGMA user_version") }, ModelStoreSchema.version)
+        }
     }
 }

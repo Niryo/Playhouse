@@ -32,13 +32,20 @@ export function profile(directory, packaged, appData, overrides = process.env, {
   const root = realpathSync(directory)
   const id = packaged ? 'com.playhouse.app.worktree.we1ec700000000001' : overrides.PLAYHOUSE_ELECTRON_ID
   if (!id) throw Error('Launch development through pnpm start')
+  // run.sh uses the native bundle directly. Isolated development always has an .e2e. ID.
+  const shared = !packaged && !testBuild && process.platform === 'darwin' &&
+    /^com\.playhouse\.app(?:\.worktree\.w[0-9a-f]{16})?$/.test(id)
+  if (shared && (id !== overrides.PLAYHOUSE_PROFILE_BUNDLE_ID || !overrides.PLAYHOUSE_DATA_DIRECTORY ||
+    overrides.PLAYHOUSE_DATA_DIRECTORY !== overrides.PLAYHOUSE_PROFILE_DATA_DIRECTORY)) {
+    throw Error('Native profile mismatch. Launch through scripts/run.sh')
+  }
   const service = (testBuild && overrides.PLAYHOUSE_BRIDGE_SERVICE_NAME) || id + '.bridge'
-  const socket = (testBuild && overrides.PLAYHOUSE_BRIDGE_SOCKET_PATH) ||
+  const socket = ((testBuild || shared) && overrides.PLAYHOUSE_BRIDGE_SOCKET_PATH) ||
     bridgeSocket(service, process.platform, { ...process.env, ...overrides }, process.getuid())
-  const dataDirectory = !packaged ? join(root, 'data') : process.platform === 'darwin'
+  const dataDirectory = shared ? overrides.PLAYHOUSE_DATA_DIRECTORY : !packaged ? join(root, 'data') : process.platform === 'darwin'
     ? join(appData, 'Playhouse', 'Worktrees', 'we1ec700000000001')
     : join(root, 'playhouse')
-  const request = packaged ? { dataDirectory } : {
+  const request = packaged || shared ? { dataDirectory } : {
     dataDirectory, defaultsSuite: join(root, 'preferences'), worktreeDirectory: join(dataDirectory, 'task-worktrees')
   }
   const env = {
@@ -50,7 +57,7 @@ export function profile(directory, packaged, appData, overrides = process.env, {
   if (process.platform === 'linux') env.XDG_DATA_HOME = root
   delete env.PLAYHOUSE_E2E_DEFAULTS_SUITE
   delete env.PLAYHOUSE_E2E_WORKTREE_DIRECTORY
-  if (!packaged) {
+  if (!packaged && !shared) {
     // Swift accepts a development identity's data directory only under the temporary directory,
     // and on macOS it tells /private/var from /var only once the folder exists, so create it
     // before the daemon or the CLI first opens the store.
