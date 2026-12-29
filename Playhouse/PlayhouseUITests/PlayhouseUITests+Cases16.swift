@@ -696,7 +696,8 @@ extension PlayhouseUITests {
             let image = pendingFullSizeImage.frame
             return abs(image.minX - viewportFrame.minX) <= 2 && abs(image.minY - viewportFrame.minY) <= 2
         }
-        for _ in 0..<2 where !waitUntil(isAtTopLeft, timeout: 1) {
+        for _ in 0..<2 {
+            guard !waitUntil(isAtTopLeft, timeout: 1) else { break }
             zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
                 .press(forDuration: 0.2, thenDragTo: zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)))
         }
