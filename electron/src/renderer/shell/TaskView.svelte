@@ -52,11 +52,9 @@
   import { pluginActive, pluginRegistry } from '../plugins/registry.svelte'
   import { startPluginAuthoring } from '../plugins/authoring'
 
-  let { nav, task, isNew, active, refresh, scheduleHint, embedded = false, expand }: {
+  let { nav, task, isNew, active, refresh, scheduleHint, embedded = false }: {
     nav: Navigation; task: Task | undefined; isNew: boolean; active: boolean; refresh: () => void; scheduleHint?: 'recurring'
     embedded?: boolean
-    /** Opens the full task from the pane, its draft saved. */
-    expand?: () => void
   } = $props()
 
   const providers: Record<string, string> = { codex: 'Codex', claude: 'Claude', opencode: 'OpenCode' }
@@ -72,10 +70,8 @@
   // A repository, folder or pull request change that failed (TaskConversationView.errorMessage).
   let workspaceError = $state('')
   let pickerRequest = $state(0)
-  /** The repository picker opens from the header, which only the full task has. */
   function showRepositoryPicker() {
-    if (embedded) expand?.()
-    else pickerRequest += 1
+    pickerRequest += 1
   }
   // A drag that starts in the pane, such as selected draft text, keeps its own drop.
   let draggingOwnText = false
@@ -354,7 +350,15 @@
   <div class="main">
     <!-- An open agent conversation covers this one, which then leaves the keyboard's and accessibility's reach (accessibilityHidden). -->
     <div class="covered" inert={!!transcript?.subagent}>
-    {#if !embedded}
+    {#if embedded && task}
+      <div class="pane-tools">
+        {#if !task.worktrees.length && task.status !== 'Done'}
+          <RepositoryChips {task} {isNew} deferPicker readOnly={false} {pickerRequest}
+            fail={message => { workspaceError = message }} changed={refresh} restoring={paths => { restoringPaths = paths }} />
+        {/if}
+        {@render skillsButton()}
+      </div>
+    {:else if !embedded}
     <header class="conversation-header" data-testid="conversation-header">
       <button type="button" class="back" data-testid="back-to-board-button" aria-label="Back to Kanban board"
         title={hint('Back to Kanban', AppShortcut.back)} disabled={leaving} onclick={() => void back()}>
@@ -502,6 +506,7 @@
 {/snippet}
 
 <style>
+  .pane-tools { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 4px 12px; }
   .task { position: absolute; inset: 0; display: flex; background: var(--ph-color-window); }
   .sidebar, .rail {
     box-sizing: border-box; flex-shrink: 0; display: flex; flex-direction: column;
