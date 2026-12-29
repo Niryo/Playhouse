@@ -2,6 +2,15 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases03:
+    @staticmethod
+    def file_lock_is_held(path):
+        """Whether another process holds a POSIX record lock on the file; it doesn't take the lock."""
+        layout = "qqihh" if sys.platform == "darwin" else "hhqqi4x"
+        request = (0, 0, 0, fcntl.F_WRLCK, os.SEEK_SET) if sys.platform == "darwin" else (fcntl.F_WRLCK, os.SEEK_SET, 0, 0, 0)
+        with path.open("rb") as file:
+            answer = struct.unpack(layout, fcntl.fcntl(file, fcntl.F_GETLK, struct.pack(layout, *request)))
+        return answer[3 if sys.platform == "darwin" else 0] != fcntl.F_UNLCK
+
     # case-contract: test_standalone_chat_claude_fallback_classifier | When a standalone chat uses Claude, a missed page signal invokes the Haiku helper at low effort; a malformed result is rejected and retried, an unrelated later question and its assistant reply move to a new titled page, the UI keeps page evaluation visually quiet without blocking the primary answer, updates the transcript separator when classification completes, and holds a following send until the decision resolves, and appends the related follow-up in chronological order. The Claude-specific model and effort arguments are verified through the real CLI/XPC path. An explicit page start during a pending fallback cancels its stale result, keeps the missed turn on its original page, and clears the warning. If all helper results are invalid, the pending decision remains durable, blocks the next provider send, and retries after the helper recovers; the UI keeps the unresolved state visually quiet and sends successfully once recovery completes.
     def test_standalone_chat_claude_fallback_classifier(self):
         self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
@@ -42,6 +51,11 @@ class BridgeTestCases03:
         while time.monotonic() < deadline and not classifier_active.exists():
             time.sleep(0.02)
         self.assertTrue(classifier_active.exists(), "Claude send should return while Haiku classification is held in the background.")
+        # A status that finds the turn lock taken answers at once, so the queued send starts only after the status holds it.
+        turn_lock = self.data_directory / "conversation-turn-locks" / f"{chat_id.upper()}.lock"
+        while time.monotonic() < deadline and not self.file_lock_is_held(turn_lock):
+            time.sleep(0.02)
+        self.assertTrue(self.file_lock_is_held(turn_lock), "Chat status should hold the turn lock while it waits for the classifier.")
         queued_turn = ("conversation", "send", chat_id, "--message", "Tell me about Saturn's rings")
         queued_process = self.start_cli(*queued_turn, extra_environment=environment)
         try:
@@ -56,11 +70,8 @@ class BridgeTestCases03:
             classifier_release.write_text("Release classifier.\n", encoding="utf-8")
         classifier_response, _ = self.finish_cli(classifier_process, classifier_command)
         classifier_status = self.assert_success(classifier_response)
-        # The queued turn runs as soon as the decision is saved, so the status can already report its missed signal.
-        self.assertIn(
-            classifier_status["activePage"]["title"], ("Volcanoes", "Saturn Rings"),
-            "A status that waits for the classifier must include its page decision.",
-        )
+        self.assertFalse(classifier_status["missedPreviousPageSignal"], classifier_status)
+        self.assertEqual(classifier_status["activePage"]["title"], "Volcanoes", "A status that waits for the classifier must include its page decision.")
         queued_result, _ = self.finish_cli(queued_process, queued_turn)
         self.assert_success(queued_result)
         second_status = wait_for_page("Saturn Rings")
