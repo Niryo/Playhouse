@@ -3,7 +3,8 @@ import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { openTask, returnToBoard, scrollView } from './support/transcript'
-import { fixtureTurnCount, frame, noTurnIsRunning, revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
+import { fixtureTurnCount, frame, revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
+import { noTurnIsRunning } from './support/transcript-live'
 
 /**
  * assertAutomaticMessageBubble: the newest history message containing `text` renders as an
@@ -68,7 +69,7 @@ test('test_codex_message_timestamps', async ({ playhouse }) => {
   await sendFromComposer(page, 'Check message time.')
   const storedReply = () => (playhouse.cli('conversation', 'history', taskID).messages as any[]).filter(message => message.role === 'assistant').at(-1)
   // The composer's send reaches the daemon asynchronously: the turn has run once its reply is stored.
-  await expect.poll(() => !!storedReply() && noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The turn should settle before its stored time is read.' }).toBe(true)
+  await expect.poll(async () => !!storedReply() && await noTurnIsRunning(playhouse, page), { timeout: 20_000, message: 'The turn should settle before its stored time is read.' }).toBe(true)
   const reply = storedReply()
   expect(reply, 'The turn stored a reply.').toBeTruthy()
   const recordedAt = Date.parse(reply.createdAt)
@@ -118,7 +119,7 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
   /** sendTurn: sends from the composer and waits for the fixture's turn to finish. */
   async function sendTurn(prompt: string, count: number) {
     await sendFromComposer(page, prompt)
-    await expect.poll(async () => fixtureTurnCount(executable, prompt) === count && noTurnIsRunning(playhouse) &&
+    await expect.poll(async () => fixtureTurnCount(executable, prompt) === count && await noTurnIsRunning(playhouse, page) &&
       await page.getByTestId('pause-response-button').count() === 0, {
       timeout: 30_000, message: `The turn ${prompt} should finish.`
     }).toBe(true)
@@ -165,7 +166,7 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
 
     // Releasing the turn ends it; the reload gives the notice its history id and keeps it expanded.
     writeFileSync(`${hold}-release`, '')
-    await expect.poll(() => fixtureTurnCount(executable, longPrompt) === 1 && noTurnIsRunning(playhouse), {
+    await expect.poll(async () => fixtureTurnCount(executable, longPrompt) === 1 && await noTurnIsRunning(playhouse, page), {
       timeout: 30_000, message: 'The long notice turn should finish.'
     }).toBe(true)
     for (const suffix of ['-pause', '-ready', '-release']) rmSync(hold + suffix, { force: true })

@@ -2,7 +2,8 @@
   Menu (AtomMenu): AppKit's borderless pull-down (Bits UI DropdownMenu). Its label is an SF Symbol
   (`icon`, at `size` and `weight` in `color`, secondary by default), a `badgeIcon` and `text`
   (`textSize`, `textWeight`), 5 points apart; with `indicator` a small chevron follows the text,
-  and the title and chevron take the label color as AppKit draws them. Like AppKit, a borderless
+  and the title and chevron take the window's tint, or the label color in a window without one, as
+  AppKit draws them. Like AppKit, a borderless
   pull-down draws at its label's own size, 3 points of padding each side, whatever its frame.
   The title is in AppKit's 13-point menu font whatever `textSize` says, as the native pull-down draws it.
   `style` "bordered" or "automatic" is a pop-up button (the gray bezel, its title leading and
@@ -66,7 +67,7 @@
 <style>
   :global(.ph-atom.ph-menu) {
     display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; box-sizing: border-box; margin: 0;
-    padding: 0 3px; border: none; background: none; color: var(--ph-color-primary); font: inherit; font-size: 13px;
+    padding: 0 3px; border: none; background: none; color: var(--ph-window-tint, var(--ph-color-primary)); font: inherit; font-size: 13px; --ph-line-height: 16px;
     line-height: var(--ph-line-height); white-space: nowrap; cursor: pointer; user-select: none; -webkit-user-select: none;
   }
   :global(.ph-atom.ph-menu:disabled) { opacity: 0.45; cursor: default; }

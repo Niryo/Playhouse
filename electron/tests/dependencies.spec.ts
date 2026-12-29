@@ -50,6 +50,7 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   const dependencies = el('task-header-dependencies')
   await expect(dependencies).toBeVisible({ timeout: 10_000 })
   await expect(link(first)).toHaveCount(0)
+  await expect(dependencies).toHaveText('Dependencies (0)')
   await dependencies.click()
   await expect(el('task-dependencies-empty')).toBeVisible({ timeout: 5_000 })
   await attachScreenshot(page, STARTS, 'empty-dependencies-popover')
@@ -88,6 +89,7 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   const statusBox = (await status.boundingBox())!, dependenciesBox = (await dependencies.boundingBox())!
   expect(Math.abs((dependenciesBox.y + dependenciesBox.height / 2) - (statusBox.y + statusBox.height / 2)), "The dependencies sit on the status's row.").toBeLessThan(10)
   expect(dependenciesBox.x, 'The dependencies follow the status.').toBeGreaterThan(statusBox.x + statusBox.width)
+  await expect(dependencies).toHaveText('Dependencies (2)')
   await dependencies.click()
   const firstLink = link(first), secondLink = link(second)
   await expect(firstLink, 'Each dependency has its link.').toBeVisible({ timeout: 5_000 })
@@ -134,6 +136,7 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
 
   await openTask(page, 'Waiting step')
   await expect(dependencies).toBeVisible({ timeout: 10_000 })
+  await expect(dependencies).toHaveText('Dependencies (2)')
   await dependencies.click()
   await expect(firstLink, 'Both links show Done.').toHaveAttribute('data-accessibility-value', 'Done', { timeout: 10_000 })
   await expect(secondLink).toHaveAttribute('data-accessibility-value', 'Done', { timeout: 10_000 })
@@ -164,6 +167,7 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   await expect(firstChoice).toBeVisible({ timeout: 5_000 })
   await el('task-dependencies-search').click()
   await page.keyboard.type('First')
+  await expect(el('task-dependencies-search').locator('input'), 'The field keeps the keyboard while its choices change.').toHaveValue('First')
   await expect(secondChoice).toHaveCount(0, { timeout: 5_000 })
   await firstChoice.click()
   await save.click()

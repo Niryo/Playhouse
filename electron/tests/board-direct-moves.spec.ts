@@ -1,10 +1,24 @@
 import { existsSync } from 'node:fs'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragCard, dragToDone, expectDoneDrawerResting, expectTaskIn, statusSounds } from './support/board'
+import type { Locator } from '@playwright/test'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { openTask, returnToBoard } from './support/transcript'
 import { answerFixtureQuestions, sendPlanModeQuestion } from './support/turns'
 
 const CASE = 'test_waiting_and_blocked_tasks_move_directly_to_review_and_done'
+
+/** waitForStableFrame: the card keeps one frame across consecutive animation frames before a drag. */
+async function expectStableFrame(card: Locator, message: string) {
+  let previous = ''
+  let stableSamples = 0
+  await expect.poll(async () => {
+    const frame = JSON.stringify(await card.boundingBox())
+    stableSamples = frame === previous && frame !== 'null' ? stableSamples + 1 : 0
+    previous = frame
+    return stableSamples >= 3
+  }, { timeout: 5_000, intervals: [80], message }).toBe(true)
+  expect(await card.boundingBox(), message).not.toBeNull()
+}
 
 // case-contract: test_waiting_and_blocked_tasks_move_directly_to_review_and_done | A task in Waiting Response moves straight to Done, and a Blocked task moves to Review or straight to Done, through the CLI and on the board: Waiting Response and Blocked cards offer Move to Done in their context menu, Blocked cards also offer Move to Review, a Blocked card dragged onto the Review column lands in Review, and a Blocked card dragged onto the Done drawer lands in Done; a Backlog card offers neither and a Backlog task is still rejected for both moves and keeps its status. Moving a Waiting Response task to Done while its blocking question's turn still runs is rejected as still running, shown on the board in a Couldn't move task to Done alert, and keeps the task in Waiting Response with its worktree in place; once the turn finishes, Move to Done reaches Done and removes the task's clean Playhouse worktree as a move from Review does. Moving a Blocked task to Review clears its blocked reason and plays Glass; moving one to Done clears it too. Each move persists across a fresh CLI/XPC read, and a task already in Done is returned unchanged.
 test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({ playhouse }) => {
@@ -85,7 +99,7 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   expect(playhouse.cli('task', 'get', waitingTaskID).statusMessage ?? null).toBeNull()
   await expect.poll(() => existsSync(worktree), { timeout: 10_000, message: 'Done removes the task\'s clean Playhouse worktree as it does from Review.' }).toBe(false)
   await expect(waitingCard, 'The Done task leaves the board.').toHaveCount(0, { timeout: 10_000 })
-  await expect(doneRejection).toHaveCount(0)
+  await expect(page.getByRole('alertdialog'), 'The move asks and reports nothing.').toHaveCount(0)
 
   // Blocked -> Review clears the blocked reason and plays the Review sound.
   const reviewTaskID = blockedTask('Direct blocked review')
@@ -106,6 +120,8 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   // Blocked -> Review by dragging the card onto the Review column.
   const dragReviewTaskID = blockedTask('Direct blocked review drag')
   await expectTaskIn(page, 'Direct blocked review drag', 'Blocked')
+  await expect(page.getByTestId('column-review')).toBeVisible({ timeout: 5_000 })
+  await expectStableFrame(page.getByTestId(`task-card-${dragReviewTaskID}`), 'The card should settle in Blocked before the drag.')
   await dragCard(page, page.getByTestId(`task-card-${dragReviewTaskID}`), () => page.getByTestId('column-review'))
   await expect.poll(() => playhouse.cli('task', 'get', dragReviewTaskID).status, { timeout: 15_000, message: 'Dropping a Blocked card on Review should persist the Review status.' })
     .toBe('Review')
@@ -116,6 +132,7 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   // Blocked -> Done by dragging the card onto the Done drawer.
   const doneTaskID = blockedTask('Direct blocked done')
   await expectTaskIn(page, 'Direct blocked done', 'Blocked')
+  await expectStableFrame(page.getByTestId(`task-card-${doneTaskID}`), 'The card should settle in Blocked before the drag.')
   await dragToDone(page, page.getByTestId(`task-card-${doneTaskID}`))
   await expect.poll(() => playhouse.cli('task', 'get', doneTaskID).status, { timeout: 15_000, message: 'Dropping the Blocked task on the Done target should persist its Done status.' })
     .toBe('Done')

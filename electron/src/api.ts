@@ -21,6 +21,8 @@ export type Task = {
   /** The Codex thread the task's conversation runs on, which a Goal the daemon observes names. */
   codexThreadID?: string
   statusMessage?: string
+  /** A sent prompt whose turn the daemon hasn't settled yet. */
+  pendingSubmittedPrompt?: string
   progress?: TaskProgress
   createdAt?: string
   /** When the current In Progress stretch began. */
@@ -158,6 +160,9 @@ export type GeneralSettings = {
 }
 /** A prompt Playhouse sends on its own that Settings ▸ System Prompts rewrites (`settings prompts`). */
 export type SystemPrompt = { id: string; title: string; usage: string; text: string; defaultText: string; custom: boolean }
+/** An option of a pop-up button's system menu. */
+export type PopUpMenuItem = { value: string; label: string; checked: boolean }
+
 /** A Settings change, each a `settings` bridge command the CLI also runs. */
 export type SettingsOperation =
   | { op: 'set-appearance'; appearance: 'dark' | 'light' }
@@ -171,7 +176,8 @@ export type SettingsOperation =
 /** A board operation's result: its value, or the daemon's error for the board to show. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; message: string; code?: string; reason?: string }
 /** What a move to Done may override once the user confirmed it: an unmerged pull request, uncommitted changes. */
-export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean }
+/** `skipMergeVerification`: the card already showed every pull request merged, so GitHub isn't asked again. */
+export type MoveOptions = { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean; skipMergeVerification?: boolean }
 /** An SF Symbol rendered by Electron main on macOS, as a template PNG data URL at its natural size. */
 export type SymbolImage = { url: string; width: number; height: number }
 /** A catalog page's tree as plugin.render reports it (see renderer/atoms/types.ts). */
@@ -316,7 +322,7 @@ export type ConversationOperation =
 /** A window event the daemon records (PlayhouseDiagnostics.windowEvents). */
 export type WindowDiagnostic = { event: 'ui.interaction.started' | 'composer.draft'; fields: Record<string, string> }
 export type TurnRequest =
-  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string }
+  | { op: 'send'; taskID: string; message: string; images: string[]; mode: ConversationMode; model?: string; submission?: { text?: string; draftRevision?: number }; actionID?: string; contextPages?: string[]; newPage?: boolean }
   | { op: 'answer-user-input'; taskID: string; requestID: string; answers: Record<string, string[]>; model?: string }
   | { op: 'queue.retry'; taskID: string; messageID: string }
   | { op: 'suggestion.send'; taskID: string; expectedWaitTurnID?: string }
@@ -339,7 +345,7 @@ export type ConversationRuntime = {
   conversationRevisions: Record<string, number>
   unstreamedHistoryRevisions: Record<string, number>
   /** The Codex Goals the daemon observes, and counts of the turns they started and finished. */
-  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; stateRevision: number; stateThreadID?: string }
+  goal: { observedThreadIDs: string[]; turnRevision: number; turnCompletedRevision: number; turnCompletedTurnID?: string; stateRevision: number; stateThreadID?: string }
   /** Turns waiting on background work for the user's reply, by task ID (waitingReplyTurns). */
   waitingReplyTurns: Record<string, string>
   /** Each running turn's generation by task ID: an artifact declared in it shows Generating. */
@@ -350,7 +356,7 @@ export type ArtifactFormat = 'pdf' | 'html' | 'mp4'
  * A deliverable the conversation's agent declared (ConversationArtifact): its tab's title and
  * format, the turn that declared it, and the revision of its published preview, if any.
  */
-export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string }
+export type Artifact = { id: string; title: string; format: ArtifactFormat; turnGeneration?: string; published: boolean; revision?: string; sourceURL?: string; previewPath?: string }
 /**
  * A comment on selected conversation text (ConversationAnnotation): its message, the blocks and
  * UTF-16 offsets of the selection in their shown text, the text, the comment, and whether it is
@@ -440,6 +446,11 @@ export type PluginEditorSession = PluginAuthoringSession & { task: Task; authori
 /** What the plugin editor's preview shows (`plugin versions`): the history, the draft and whether it differs. */
 export type PluginDraftState = { versions: number[]; hasChanges: boolean; installed: boolean; draft?: PluginRecord; draftSignature?: string }
 export type PluginList = { revision: number; directory: string; plugins: PluginRecord[]; sessions: PluginAuthoringSession[] }
+/** A row of the Plugins menu as the Linux title bar draws it; `icon` is an SF Symbol name. */
+export type PluginMenuRow = {
+  id?: string; label: string; help?: string; testID?: string; icon?: string
+  separator: boolean; enabled: boolean; checked?: boolean; submenu?: PluginMenuRow[]
+}
 /** A Plugins menu or editor action: the CLI's `plugin` commands. */
 export type PluginAction =
   | { op: 'enable' | 'disable' | 'delete' | 'edit' | 'save' | 'discard' | 'versions'; pluginID: string }
@@ -529,6 +540,8 @@ export interface Bridge {
   renameTask(taskID: string, title: string): Promise<Outcome<Task>>
   /** Deletes a task, stopping its turn and removing its worktrees (task.delete). */
   deleteTask(taskID: string): Promise<Outcome<boolean>>
+  /** The dirty managed worktrees the one-time task lifecycle rollout kept (takeLifecycleResetNotice), read once. */
+  takeLifecycleResetNotice(): Promise<string[]>
   /** A Backlog card's Send arrow: starts the task with its saved description (task.start). */
   startTask(taskID: string): Promise<Outcome<Task>>
   /** The Backlog's epics, oldest first, each with its members (epic list). */
@@ -574,18 +587,24 @@ export interface Bridge {
   /** The daemon's turn state now and whenever it changes. */
   onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */
-  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number }>
+  windowInfo(boardMounted?: boolean): Promise<{ title: string; debug: boolean; prCheckCooldownSeconds: number; prPollSeconds: number; asksForFolder: boolean }>
   /** The Linux title bar's window buttons: minimize, maximize (or restore) and close. */
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>
   /** Raises the window's minimum width (the standalone chat widens the board's), growing it to fit. */
   setMinimumWidth(width: number): Promise<void>
-  /** Plugins ▸ Plugin Catalog from the Linux title bar. */
-  openPluginsMenu(): Promise<void>
+  /** The Plugins menu's rows, for the Linux title bar, and choosing one by its ID. */
+  pluginsMenu(): Promise<PluginMenuRow[]>
+  choosePluginsMenuItem(id: string): Promise<void>
+  /** Plugins ▸ Plugin Catalog. */
   openCatalog(): Promise<void>
   /** Debug ▸ Highlight Native Atoms from the Linux title bar. */
   setHighlight(enabled: boolean): Promise<void>
-  /** App commands chosen in the menu bar: Settings… (Command-comma). */
-  onCommand(callback: (name: 'settings') => void): () => void
+  /** Titles and sizes macOS's Settings window for its chosen tab. */
+  showSettingsTab(tab: 'general' | 'system-prompts'): Promise<void>
+  /** Whether macOS's Keyboard navigation setting lets the Tab key reach every control. */
+  keyboardNavigation(): Promise<boolean>
+  /** Opens a pop-up button's system menu (macOS) with its checked item at the point; the chosen value, or null. */
+  popUpMenu(items: PopUpMenuItem[], x: number, y: number): Promise<string | null>
   /** The SF Symbol named `name`, on macOS only (null elsewhere or for an unknown name). */
   symbol(name: string): Promise<SymbolImage | null>
   /** Renders a catalog page in the daemon, replaying `events` (`<testID>:<event>[:<value>]`) in order. */
@@ -606,6 +625,8 @@ export interface Bridge {
   /** A page of the calls a deferred tool group stands for (conversation tool-calls). */
   toolCalls(taskID: string, group: { turnID: string; firstID: string; lastID: string; usesTimelineOrder: boolean }, offset: number):
     Promise<{ calls: ConversationActivity[]; nextOffset?: number }>
+  /** A subagent's own conversation, read only (conversation subagent-history). */
+  subagentHistory(taskID: string, activity: ConversationActivity): Promise<ConversationPage>
   /**
    * Follows the task's running turn (conversation watch, waiting for a turn held at a restart).
    * `event` receives its updates; `ended` reports whether a turn was followed. Returns a stop function.

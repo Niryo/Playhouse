@@ -95,15 +95,27 @@ export function queuedPanel(b: TreeBuilder, messages: QueuedMessage[], editing: 
     }))
 }
 
-/** The prompt suggestion chip: clicking sends it as the next message. */
-export function suggestionChip(b: TreeBuilder, text: string, send: () => void): PluginNode {
-  return b.node('Button', { style: 'plain', testID: 'prompt-suggestion-chip', label: `Send suggested prompt: ${text}`, help: 'Send this as your next message' }, [
-    b.node('Stack', { axis: 'h', spacing: 7, fill: 'accent', fillOpacity: 0.1, cornerRadius: 13, stroke: 'accent', strokeOpacity: 0.25, paddingX: 12, paddingY: 7 }, [
-      b.node('Icon', { name: 'sparkles', size: 12, weight: 'medium', color: 'accent' }),
-      b.node('Text', { text, size: 13, weight: 'medium', lineLimit: 2, testID: 'prompt-suggestion-text' }),
-      b.node('Icon', { name: 'arrow.up', size: 11, weight: 'bold', color: 'accent', testID: 'prompt-suggestion-send-icon' })
+/**
+ * The prompt suggestion chip (promptSuggestionChip): clicking the suggestion sends it as the next
+ * message, as its arrow says; the pencil after it puts it in the composer to change first.
+ */
+export function suggestionChip(b: TreeBuilder, text: string, send: () => void, edit: () => void): PluginNode {
+  return b.node('Panel', { fill: 'accent', fillOpacity: 0.1, cornerRadius: 13, stroke: 'accent', strokeOpacity: 0.25, padding: 0 }, [
+    b.node('Stack', { axis: 'h', spacing: 0 }, [
+      b.node('Button', { style: 'plain', testID: 'prompt-suggestion-chip', label: `Send suggested prompt: ${text}`, help: 'Send this as your next message' }, [
+        b.node('Stack', { axis: 'h', spacing: 7, paddingY: 7, paddingLeading: 12, paddingTrailing: 10 }, [
+          b.node('Icon', { name: 'sparkles', size: 12, weight: 'medium', color: 'accent' }),
+          b.node('Text', { text, size: 13, weight: 'medium', color: 'primary', lineLimit: 2, testID: 'prompt-suggestion-text' }),
+          b.node('Icon', { name: 'arrow.up', size: 11, weight: 'bold', color: 'accent', testID: 'prompt-suggestion-send-icon' })
+        ])
+      ], press(send), ['onPress']),
+      b.node('Button', { style: 'plain', testID: 'prompt-suggestion-edit-button', label: 'Edit suggested prompt', help: 'Put this in the message box to edit before sending' }, [
+        b.node('Stack', { axis: 'h', paddingY: 7, paddingLeading: 2, paddingTrailing: 12 }, [
+          b.node('Icon', { name: 'pencil', size: 11, weight: 'medium', color: 'secondary' })
+        ])
+      ], press(edit), ['onPress'])
     ])
-  ], press(send), ['onPress'])
+  ])
 }
 
 /**

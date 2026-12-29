@@ -26,7 +26,9 @@ export const card = (scope: Page | Locator, title: string) => scope.getByRole('b
 export async function expectTaskIn(page: Page, title: string, status: string) {
   const back = page.getByTestId('back-to-board-button')
   if (await back.isVisible()) {
-    await back.click()
+    // A back press the caller just made disables the button while the task saves and closes, then
+    // removes it: press it only when no close is under way, and wait for the board either way.
+    if (await back.isEnabled().catch(() => false)) await back.click()
     await expect(page.getByTestId('board-title')).toBeVisible()
   }
   const column = page.getByTestId(`column-${columnKey(status)}`)
@@ -156,17 +158,16 @@ export async function expectDoneDrawerResting(page: Page, moment: string) {
   // gutter left for the drawer keeps the last column clear of it. The scroll is put back after.
   const lastColumn = page.getByTestId('column-review')
   if (await lastColumn.count() === 0) return
-  const restore = await viewport.evaluate(element => {
-    const left = element.scrollLeft
-    element.scrollLeft = element.scrollWidth
-    return left
-  })
+  const restore = await viewport.evaluate(element => element.scrollLeft)
+  await page.mouse.move(board.x + board.width / 2, board.y + board.height / 2)
+  await page.mouse.wheel(4_000, 0)
   try {
     await expect.poll(async () => {
       const column = (await lastColumn.boundingBox())!
       return (await drawer.boundingBox())!.x - (column.x + column.width)
     }, { timeout: 3_000, message: `The Done drawer must sit beside the board columns, never over them ${moment}.` }).toBeGreaterThanOrEqual(0)
   } finally {
-    await viewport.evaluate((element, left) => { element.scrollLeft = left }, restore)
+    await page.mouse.wheel(-8_000, 0)
+    if (restore > 0) await page.mouse.wheel(restore, 0)
   }
 }

@@ -9,7 +9,7 @@
   opens Add to Epic and Labels. Kept mounted behind a conversation; `covered` turns its shortcuts off.
 -->
 <script lang="ts">
-  import type { Epic, Label, Organize, Outcome, Task } from '../../api'
+  import type { Epic, Label, MoveOptions, Organize, Outcome, Task } from '../../api'
   import { forgetTaskPreferences } from './composer/taskPreferences'
   import ScrollKnob from '../atoms/containers/ScrollKnob.svelte'
   import { assets } from '../design/assets'
@@ -18,6 +18,7 @@
   import BoardSearch from './board/BoardSearch.svelte'
   import DoneDrawer from './board/DoneDrawer.svelte'
   import KanbanColumn from './board/KanbanColumn.svelte'
+  import LifecycleResetNotice from './board/LifecycleResetNotice.svelte'
   import { manualDoneSources, manualReviewSources, type Status } from './board/model'
   import RenameSheet from './board/RenameSheet.svelte'
   import TreeSheet from './board/TreeSheet.svelte'
@@ -147,7 +148,7 @@
   }
 
   /** KanbanPullRequestActions.moveTask: to Review from Waiting Response or Blocked, to Done with its confirmations. */
-  async function move(task: Task, status: 'Review' | 'Done', options: { allowUnmergedPullRequests?: boolean; allowDiscardingUncommittedChanges?: boolean } = {}) {
+  async function move(task: Task, status: 'Review' | 'Done', options: MoveOptions = {}) {
     if (task.status === status) return
     if (status === 'Review' && !manualReviewSources.has(task.status)) return
     const result = await window.playhouse.moveTask(task.id, status, options)
@@ -258,6 +259,7 @@
 
   function menu(task: Task, id: string) {
     if (id === 'done') void move(task, 'Done')
+    else if (id === 'done-merged') void move(task, 'Done', { skipMergeVerification: true })
     else if (id === 'review') void move(task, 'Review')
     else if (id === 'epic') { newEpicTitle = ''; pickingEpicFor = task.id }
     else if (id === 'labels') { newLabelName = ''; labelingTask = task.id }
@@ -376,6 +378,7 @@
         <ScrollKnob {viewport} {content} orientation="h" shown={hovering || scrolling} />
       {/if}
       <DoneDrawer open={dragged != null && manualDoneSources.has(dragged.status)} drop={dropOn('Done')} />
+      <LifecycleResetNotice ready={tasks !== undefined} />
     </div>
     {#if nav.chatShown && !pageChatID}<ChatPanel {nav} />{/if}
     <!-- A sidebar entry's modal, sidebar or page plugin, over the board (PluginPresentationModifier). -->

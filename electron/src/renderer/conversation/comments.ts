@@ -4,7 +4,7 @@
  * Markdown blocks it starts and ends in (a reply's blocks by source line; a user message is block
  * 0) and UTF-16 offsets into each block's shown text, list markers left out and comment labels
  * counted as shown. A selection stays inside one message's text region, as each native text view
- * is its own; highlights color that range's text (orange for a comment, purple for a side chat).
+ * is its own, unless Select All takes a whole reply; highlights color that range's text (orange for a comment, purple for a side chat).
  */
 import type { Annotation, CommentSource } from '../../api'
 
@@ -61,6 +61,20 @@ function blockOf(node: Node): Element | null {
   return element?.closest(blockSelector) ?? null
 }
 
+/**
+ * The block a selection's end lies in. Select All ends on the text around the blocks instead, so
+ * that end moves to the first or last block it covers, as MarkdownText.blockPositions does.
+ */
+function endBlock(range: Range, end: 'start' | 'end'): { block: Element; offset: number; moved: boolean } | undefined {
+  const [container, offset] = end === 'start' ? [range.startContainer, range.startOffset] : [range.endContainer, range.endOffset]
+  const block = blockOf(container)
+  if (block) return { block, offset: blockOffset(block, container, offset), moved: false }
+  if (!(container instanceof Element)) return undefined
+  const covered = Array.from(container.querySelectorAll(blockSelector)).filter(block => range.intersectsNode(block))
+  const nearest = end === 'start' ? covered[0] : covered[covered.length - 1]
+  return nearest && { block: nearest, offset: end === 'start' ? 0 : blockOffset(nearest, nearest, nearest.childNodes.length), moved: true }
+}
+
 export type TextSelection = {
   source: CommentSource; text: string; range: Range
   /** A user bubble raises the pill above its own padding (selectionHint's raise). */
@@ -73,15 +87,16 @@ export function selectionSource(selection: Selection | null): TextSelection | un
   const range = selection.getRangeAt(0)
   const text = selection.toString().trim()
   if (!text) return undefined
-  const startBlock = blockOf(range.startContainer), endBlock = blockOf(range.endContainer)
-  const message = startBlock?.closest(messageSelector)
-  if (!startBlock || !endBlock || !message || endBlock.closest(messageSelector) !== message) return undefined
-  if (startBlock.closest(regionSelector) !== endBlock.closest(regionSelector)) return undefined
+  const start = endBlock(range, 'start'), end = endBlock(range, 'end')
+  const message = start?.block.closest(messageSelector)
+  if (!start || !end || !message || end.block.closest(messageSelector) !== message) return undefined
+  // Select All covers a whole reply, whose tables and code cards part its text into regions.
+  if (!(start.moved && end.moved) && start.block.closest(regionSelector) !== end.block.closest(regionSelector)) return undefined
   const messageID = message.getAttribute('data-comment-message') ?? ''
   const source: CommentSource = {
     messageID,
-    blockID: Number(startBlock.getAttribute('data-md-block')), startOffset: blockOffset(startBlock, range.startContainer, range.startOffset),
-    endBlockID: Number(endBlock.getAttribute('data-md-block')), endOffset: blockOffset(endBlock, range.endContainer, range.endOffset)
+    blockID: Number(start.block.getAttribute('data-md-block')), startOffset: start.offset,
+    endBlockID: Number(end.block.getAttribute('data-md-block')), endOffset: end.offset
   }
   if (source.blockID === source.endBlockID && source.endOffset <= source.startOffset) return undefined
   return { source, text, range: range.cloneRange(), raise: message.getAttribute('data-comment-role') === 'user' ? 16 : 0 }

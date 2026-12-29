@@ -56,7 +56,9 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
   const done = finished(epic)
   const press = (action: () => void) => (event: string) => { if (event === 'onPress') action() }
 
-  const header = b.node('Button', {
+  // Keyed up to the root: opening the epic must not replace the header under the pointer, whose
+  // help tag stays hidden after the click that opened it.
+  const header = b.keyed('epic-header', 'Button', {
     style: 'plain', testID: `epic-toggle-${id}`, label: `${epic.title}, ${tasksText(total(epic))}`,
     value: open ? 'Expanded' : 'Collapsed', help: open ? "Hide the epic's tasks" : "Show the epic's tasks", fillWidth: true
   }, [b.node('Stack', { axis: 'h', spacing: 9, align: 'top', fillWidth: true, paddingX: 4, paddingY: 2 }, [
@@ -98,11 +100,11 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
       ])
   ])
 
-  const surface = b.node('Stack', {
+  const surface = b.keyed('epic-surface', 'Stack', {
     axis: 'v', spacing: 10, align: 'leading', fill: accent, fillOpacity: 0.10, cornerRadius: 12, stroke: accent, strokeOpacity: 0.45, strokeWidth: 1,
     fillWidth: true, padding: 10
   }, [
-    b.node('Stack', { axis: 'h', spacing: 6, align: 'top', fillWidth: true }, done ? [header, markDone] : [header]),
+    b.keyed('epic-header-row', 'Stack', { axis: 'h', spacing: 6, align: 'top', fillWidth: true }, done ? [header, markDone] : [header]),
     ...(open ? [progress, b.node('Stack', { axis: 'v', spacing: 8, group: true, testID: `epic-tasks-${id}`, fillWidth: true }, [b.slot('tasks')])] : [])
   ])
 
@@ -110,7 +112,7 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
     { id: 'rename', title: 'Rename Epic…', icon: 'pencil', testID: `rename-epic-menu-item-${id}` },
     { id: 'delete', title: 'Delete Epic…', icon: 'trash', destructive: true, testID: `delete-epic-menu-item-${id}` }
   ]
-  const card = b.node('Card', { menu, testID: `epic-card-${id}`, label: epic.title, value: accent, fillWidth: true, padding: 0 }, [surface], (event, value) => {
+  const card = b.keyed('epic-card', 'Card', { menu, testID: `epic-card-${id}`, label: epic.title, value: accent, fillWidth: true, padding: 0 }, [surface], (event, value) => {
     if (event === 'onPress') actions.toggle()
     else if (event === 'onMenu' && value) actions.menu(value)
   }, ['onPress', 'onMenu'])
@@ -118,7 +120,7 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
   const sliver = (inset: number, opacity: number) => b.node('Stack', { axis: 'v', spacing: 0, fillWidth: true, paddingX: inset }, [
     b.node('Stack', { fill: accent, fillOpacity: opacity * 0.5, cornerRadius: 4, stroke: accent, strokeOpacity: opacity, height: 5, fillWidth: true })
   ])
-  const tree = b.node('Stack', { axis: 'v', spacing: 0, align: 'center', group: true, testID: `epic-${id}`, fillWidth: true },
+  const tree = b.keyed('epic', 'Stack', { axis: 'v', spacing: 0, align: 'center', group: true, testID: `epic-${id}`, fillWidth: true },
     open ? [card] : [card, sliver(8, 0.30), sliver(16, 0.18)])
   return { tree, builder: b }
 }

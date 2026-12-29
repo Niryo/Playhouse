@@ -49,7 +49,8 @@
   setSlots({ content, surface })
 </script>
 
-{#snippet content()}{@render children()}{/snippet}
+<!-- The view under the presentations fills the placement; the atoms lay their first child out at its own size. -->
+{#snippet content()}<div class="content">{@render children()}</div>{/snippet}
 {#snippet surface()}
   {#if plugin}
     {#key JSON.stringify([plugin.id, plugin.version, plugin.sourceSignature])}
@@ -62,3 +63,7 @@
 {/snippet}
 
 <AtomNode node={built.tree} />
+
+<style>
+  .content { align-self: stretch; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+</style>

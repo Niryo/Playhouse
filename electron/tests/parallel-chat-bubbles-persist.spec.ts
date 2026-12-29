@@ -1,66 +1,33 @@
-import { existsSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync } from 'node:fs'
 import { attachScreenshot } from './support/board'
 import {
   bubbleButton, bubbleClose, chatPages, chatPageTexts, chatScroll, chatSidebar, chatStatus, historyTexts, insideChat,
   openReturnedParallelPage, parallelBubbles, placeholder, revealInChat, sendInParallelFromChat, valueOf
 } from './support/chat'
-import { expect, test, type Playhouse } from './support/playhouse'
-import { agentManifest, jsonLines, killDaemon, touch } from './support/transcript-resume'
+import { closeHeldChatTurn, launchRestartFixtureChat, sendFiledRestartChatTurn } from './support/chatTurns'
+import { expect, test } from './support/playhouse'
+import { agentManifest, killDaemon, touch } from './support/transcript-resume'
 
 /**
  * Open parallel bubbles survive a relaunch and a killed daemon (ParallelChatBubbles' stored
  * bubbles and the chat's reattached restart path).
  *
  * The native case runs the chat on a private bridge service so its daemon can be killed; each
- * Electron profile already has a daemon of its own, which `killDaemon` kills. Its first chat
- * turn is sent from the composer's Send, which Electron 09 ports: here `conversation send`
- * sends it and the restart fixture holds it as natively. Send in parallel is the chat
- * composer's, as natively.
+ * Electron profile already has a daemon of its own, which `killDaemon` kills. The chat's first
+ * turn and both bubbles are sent from the chat's composer.
  */
 
 const CASE = 'test_parallel_chat_bubbles_persist_across_restart'
 
-/** closeHeldChatTurn: has the restart fixture's held turn run its real close-turn, and waits for it. */
-async function closeHeldChatTurn(executable: string, newTitle?: string) {
-  const output = executable + '.reattach-close-turn-output'
-  const before = jsonLines(output).length
-  writeFileSync(executable + '.reattach-close-turn', newTitle ?? '')
-  await expect.poll(() => jsonLines(output).length, { timeout: 20_000, message: 'The held chat turn runs close-turn.' }).toBeGreaterThan(before)
-  const result = jsonLines(output).at(-1)
-  expect(result?.returncode, `close-turn succeeds: ${JSON.stringify(result)}`).toBe(0)
-}
-
-/** sendFiledRestartChatTurn: one ordinary chat turn that runs close-turn and is filed by the daemon that sent it. */
-async function sendFiledRestartChatTurn(playhouse: Playhouse, executable: string, chatID: string, text: string) {
-  rmSync(executable + '.reattach-ready', { force: true })
-  // Electron 09 composer: sent through the CLI.
-  const send = playhouse.startCLI({}, 'conversation', 'send', chatID, '--message', text)
-  await expect.poll(() => existsSync(executable + '.reattach-ready'), { timeout: 20_000, message: `The chat turn ${text} runs.` }).toBe(true)
-  await closeHeldChatTurn(executable)
-  touch(executable + '.reattach-release-quiet')
-  await expect.poll(() => {
-    const runtime = playhouse.cli('conversation', 'runtime')
-    return (runtime?.activeThreadIDs ?? []).length === 0 && agentManifest(playhouse, 'claude') === undefined
-  }, { timeout: 30_000, message: 'The chat turn finishes.' }).toBe(true)
-  await send.finish(30_000)
-}
-
 // case-contract: test_parallel_chat_bubbles_persist_across_restart | Open parallel bubbles survive a restart: after the bridge daemon is killed while one bubble is still answering and another has answered (in the app, after a relaunch), chat bubble list still reports both with their questions and the chat turn each returns after, and the app shows both bubbles again with their placeholders. The new daemon follows the bubble turn that was running and files it on the bubble's own page, named by its close-turn, never on a page of the chat, which keeps its own messages. Both bubbles then close into place above the chat's current page, oldest first, with all their messages. The bubble is a standalone chat conversation of its own, so it recovers through the chat's provider-neutral restart path; one representative provider (Claude) covers the case.
 test('test_parallel_chat_bubbles_persist_across_restart', async ({ playhouse }) => {
   test.setTimeout(300_000)
-  // launchRestartFixtureChat
-  const executable = playhouse.claudeFixture('claude-fixture-reattach')
-  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
-  playhouse.cli('settings', 'set-default-provider', 'claude')
-  playhouse.cli('settings', 'clear-parent')
-  const chatID: string = playhouse.cli('chat', 'open').id
-  let app = await playhouse.launch()
-  let page = await app.firstWindow()
-  await page.getByTestId('chat-sidebar-button').click()
-  await expect(chatSidebar(page)).toBeVisible({ timeout: 10_000 })
+  const launched = await launchRestartFixtureChat(playhouse)
+  const { executable, chat: chatID } = launched
+  let { app, page } = launched
 
   const mainQuestion = 'Name a moon of Mars.'
-  await sendFiledRestartChatTurn(playhouse, executable, chatID, mainQuestion)
+  await sendFiledRestartChatTurn(page, playhouse, executable, mainQuestion)
   const mainPageID: string = chatStatus(playhouse).activePage?.id
   expect(mainPageID).toBeTruthy()
   const mainTexts = [mainQuestion, 'Before restart.', 'After restart.']

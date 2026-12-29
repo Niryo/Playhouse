@@ -24,11 +24,18 @@ What a prompt does is chosen by markers in its text:
 - `[[hold]]` writes `<executable>.hold-ready` (after ending its first model request when the prompt
   also says `[[step]]`) and holds until an interrupt (stopped), a steer
   in the inbox (answers the steer) or `<executable>.hold-release` (answers).
+- `[[late-delivery]]` writes `<executable>.delivery-held` and delivers the prompt to its execution five
+  seconds after accepting it, or at once when interrupted.
 - `[[subagent]]` runs the `subagent` tool with the explore agent in a child session.
 - `[[background]]` starts a background shell job that runs until it is cancelled.
 - `[[background-hold]]` starts that job, writes `<executable>.hold-ready` and holds the turn until
   the job is cancelled or the session interrupted.
 - `[[auth]]` fails the execution the way OpenCode does without a usable model provider.
+- `[[retry]]` first fails two model requests that OpenCode retries, on a rate limit and then on a lost
+  connection, before doing what the rest of the prompt says.
+- `[[retry-fails]]` fails the last request on a lost connection too, and the execution with it.
+- `[[limit-fails]]` with `[[hold]]` fails the request after the release, and the execution with it, on
+  a rate limit that lifts in two hours, stamped an hour ago as if nothing had followed the turn since.
 - `[[usage-limit]]` fails the execution on the provider's rate limit: a 429 whose `Retry-After`
   header says the limit lifts in two hours.
 - `[[token-map]]` reads a long build log, runs an explore subagent and answers, in three model
@@ -66,6 +73,10 @@ MODELS = [
     {"id": "deep", "providerID": "fixture", "name": "Fixture Deep"},
 ]
 DEFAULT_MODEL = {"id": "fast", "providerID": "fixture"}
+# Model request failures as OpenCode 2.4 reports them (its Session.StructuredError).
+RATE_LIMITED = {"type": "provider.rate_limit", "message": "Rate limit exceeded for this plan.", "status": 429, "retryAfterMs": 7_200_000}
+LOST_CONNECTION = {"type": "provider.transport", "status": 200,
+                   "message": "Connection lost while reading the response: ECONNRESET: The socket connection was closed unexpectedly."}
 
 
 def folder_mcp(folder):
@@ -252,6 +263,21 @@ class Turn:
                                     "finish": "stop", "tokens": self.message["tokens"]})
         self.message = None
 
+    def fail_step(self, error, retry_attempt=None, seconds_ago=0):
+        """A model request that failed, and the retry OpenCode schedules as a new request."""
+        self.assistant()
+        self.message.pop("tokens")
+        self.message.update(finish="error", error=error)
+        self.message["time"]["completed"] = now_ms() - seconds_ago * 1000
+        base = {"sessionID": self.session_id, "assistantMessageID": self.message["id"], "error": error}
+        emit("session.step.failed", base)
+        if retry_attempt:
+            retry = {"attempt": retry_attempt, "at": now_ms(), "error": error}
+            self.message["retry"] = retry
+            emit("session.retry.scheduled", {**base, **retry})
+        set_message(self.session_id, self.message)
+        self.message = None
+
     def tool(self, call_id, name, arguments, output, session_id=None, message=None):
         session_id = session_id or self.session_id
         if message is None:
@@ -318,12 +344,20 @@ class Turn:
         update_session(self.session_id, lambda s: s.setdefault("turns", []).append(prompt))
         add_message(self.session_id, {"id": self.prompt_id, "type": "user", "text": prompt})
         emit("session.execution.started", {"sessionID": self.session_id})
+        if "[[late-delivery]]" in prompt:
+            Path(f"{BASE}.delivery-held").write_text(prompt, encoding="utf-8")
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not self.interrupted():
+                time.sleep(0.05)
         emit("session.inbox.delivered", {"sessionID": self.session_id, "inboxID": self.prompt_id})
         outcome = "succeeded"
         error = None
         cwd = Path(self.directory or os.getcwd())
         answers_path = Path(f"{BASE}.json-answers")
         monitor_id = os.environ.get("PLAYHOUSE_MONITOR_ID")
+        if "[[retry]]" in prompt:
+            self.fail_step(RATE_LIMITED, retry_attempt=2)
+            self.fail_step(LOST_CONNECTION, retry_attempt=3)
         if monitor_id and "Request input" not in prompt:
             if rules != [{"action": "*", "resource": "*", "effect": "allow"}]:
                 outcome = "failed"
@@ -346,6 +380,10 @@ class Turn:
         elif "[[auth]]" in prompt:
             outcome = "failed"
             error = {"type": "provider.auth", "message": "No model provider is connected. Run `opencode auth login`."}
+        elif "[[retry-fails]]" in prompt and "[[hold]]" not in prompt:
+            outcome = "failed"
+            error = LOST_CONNECTION
+            self.fail_step(error)
         elif "[[usage-limit]]" in prompt:
             outcome = "failed"
             error = {"type": "provider.rate_limit", "message": "Rate limit exceeded for this plan.", "statusCode": 429,
@@ -494,7 +532,12 @@ class Turn:
                 if release.exists():
                     release.unlink()
                     self.end_step()
-                    self.text("Released the OpenCode turn.")
+                    if "[[limit-fails]]" in prompt:
+                        outcome = "failed"
+                        error = RATE_LIMITED
+                        self.fail_step(error, seconds_ago=3600)
+                    else:
+                        self.text("Released the OpenCode turn.")
                     break
                 time.sleep(0.05)
         else:

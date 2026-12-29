@@ -40,7 +40,9 @@ export function header(b: TreeBuilder, model: { prefix?: string; title: string; 
       help: 'Show skills, the rule files agents follow on every turn, or the MCP servers that give them tools'
     }, [], { onChange: value => { if (value) on.selectKind(value) } }),
     b.node('Spacer'),
-    act(b, 'Button', { testID: prefix + 'skills-back-button', label: 'Close', help: 'Close' }, [
+    // Escape closes the page while no panel or selection takes it (the native button's "cancel"
+    // shortcut). The page's single Escape handler owns the key, so the hint names it here.
+    act(b, 'Button', { testID: prefix + 'skills-back-button', label: 'Close', help: model.panelOpen || model.selecting ? 'Close' : 'Close (Esc)' }, [
       b.node('Stack', { fill: 'primary', fillOpacity: 0.07, capsule: true, width: 22, height: 22 }, [
         b.node('Icon', { name: 'xmark', size: 9, weight: 'bold', color: 'secondary' })
       ])

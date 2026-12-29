@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { clickMenuItem } from './catalog'
 import { electronRoot, repositoryRoot, type Playhouse } from './playhouse'
 
 /**
@@ -50,6 +51,7 @@ export function packagedTestApp(): string {
   const identity = identityPrefix() + '.e2e.electron-packaged'
   const hash = createHash('sha256').update(identity).update(process.arch)
   for (const path of ['out', 'electron-builder.cjs', 'package.json']) digestTree(hash, join(electronRoot, path))
+  hash.update(readFileSync(join(repositoryRoot, 'scripts/write-scheduler-agent.py')))
   for (const tool of ['playhouse-cli', 'playhouse-daemon']) hash.update(readFileSync(join(bin, tool)))
   const key = hash.digest('hex').slice(0, 16)
   const app = join(builds, key, 'Playhouse Electron.app')
@@ -134,6 +136,10 @@ export class UpdateFixtures {
    * its window; the port stays in the environment, so the copy the installer reopens opens it too.
    */
   async launchInstalled(app: string, environment: Record<string, string>): Promise<{ page: Page; port: number }> {
+    // A packaged app always asks for a missing suggestions folder at launch, over the update button.
+    // Saved through its own command line, so the daemon it starts is the one the window then uses.
+    const saved = cliOf(this.playhouse, join(app, 'Contents/MacOS/playhouse-cli'), environment, 'settings', 'set-parent', this.playhouse.root)
+    expect(saved.status, `The suggestions folder is saved: ${JSON.stringify(saved.response)}`).toBe(0)
     const port = await freePort()
     const executable = join(app, 'Contents/MacOS', readdirSync(join(app, 'Contents/MacOS')).find(name => name.startsWith('Playhouse '))!)
     const child = spawn(executable, [], {
@@ -246,5 +252,5 @@ export async function checkForUpdatesItem(app: ElectronApplication): Promise<{ l
 }
 
 export async function clickCheckForUpdates(app: ElectronApplication) {
-  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('check-for-updates')?.click())
+  await clickMenuItem(app, 'check-for-updates')
 }

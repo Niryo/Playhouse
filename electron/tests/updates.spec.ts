@@ -2,7 +2,8 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { accessSync, chmodSync, constants, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { accessibilityViolations, clickMenuItem } from './support/catalog'
+import { accessibilityViolations } from './support/catalog'
+import { attachSettings, closeSettings, openSettings, settingsPage } from './support/settings'
 import { expect, fixtureTaskPrompt, test as base, type Playhouse } from './support/playhouse'
 import { openTask } from './support/transcript'
 import { historyTexts, processRunning, streamedEvents, touch } from './support/transcript-resume'
@@ -30,9 +31,9 @@ const test = base.extend<{ updates: UpdateFixtures }>({
   }
 })
 
-// These cases install macOS .app bundles. On Linux the installed .deb's update through APT is
-// tested by scripts/test-linux-electron-update-docker.sh (scripts/linux/test-electron-update-installation.sh).
-test.skip(process.platform !== 'darwin', 'Linux updates are tested on the installed .deb (test-linux-electron-update-docker.sh).')
+// These cases install macOS .app bundles, so playwright.config.ts runs them only on macOS. On Linux
+// each has an installed-package port on the .deb: scripts/test-linux-electron-update-docker.sh
+// (scripts/linux/electron-installed-cases/).
 
 const pill = (page: Page) => page.getByTestId('update-pill')
 const notice = (page: Page) => page.getByTestId('update-notice')
@@ -62,16 +63,10 @@ async function quit(playhouse: Playhouse, app: ElectronApplication) {
 
 /** openUpdateSettings: Settings… from the app menu, with its Updates section. */
 async function openUpdateSettings(app: ElectronApplication, page: Page): Promise<Locator> {
-  if (!(await page.getByTestId('workspace-settings-page').isVisible())) await clickMenuItem(app, 'settings')
-  const settings = page.getByTestId('workspace-settings-page')
-  await expect(settings, 'Settings did not open.').toBeVisible({ timeout: 10_000 })
+  const settings = settingsPage(await openSettings(app, page))
   await expect(settings.getByTestId('update-settings-summary'), 'Settings should have an Updates section.').toBeVisible({ timeout: 10_000 })
+  await settings.getByTestId('update-settings-summary').scrollIntoViewIfNeeded()
   return settings
-}
-
-async function closeSettings(page: Page) {
-  await page.getByTestId('close-workspace-settings').click()
-  await expect(page.getByTestId('workspace-settings-page')).toBeHidden({ timeout: 5_000 })
 }
 
 const summary = (settings: Locator) => settings.getByTestId('update-settings-summary')
@@ -90,7 +85,7 @@ const notes = 'Faster boards and a new update button.'
 
 const CHECK = 'test_update_check_offers_signed_release_on_release_builds'
 // case-contract: test_update_check_offers_signed_release_on_release_builds | A development build reports the development phase and refuses to check, download or install, and its Check for Updates menu item is disabled, so it never updates itself. A stable build checks the signed release feed: before a check it is up to date with no offer; a check offers the newer release with its version, release date and notes, shown as a compact Update button at the trailing end of the window's title bar whose tooltip names them, which a fresh read still reports, and finds it through the release's asset list (GitHub's latest-release API) when the feed link fails; the window's check at every launch reaches the feed even within a day, and with the feed gone fails quietly, keeping the offer and the Update button with no error, while the hourly automatic check does not reach the feed again within a day, and a manual check from the app menu then reports the failure; a newer release published within the day is missed by the hourly check but offered at the next launch, where the Update button names it. Update checks can't be turned off: Settings has no daily-check toggle. A newer release built for another architecture or needing a newer macOS is not offered. An app in a folder it can't write to says to move Playhouse to Applications, refuses to check, and doesn't offer even a release it already found, so no update button shows.
-test('test_update_check_offers_signed_release_on_release_builds', async ({ playhouse, updates }) => {
+test('test_update_check_offers_signed_release_on_release_builds', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(20 * 60_000)
   let { app, page } = await launch(playhouse)
   await page.waitForTimeout(3_000)
@@ -98,7 +93,7 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   let settings = await openUpdateSettings(app, page)
   await expect(summary(settings)).toHaveText('This is a development build. It updates from source, not from releases.')
   await expect(settings.getByTestId('update-check-now-button')).toHaveCount(0)
-  await attachScreenshot(page, CHECK, 'development-build-settings-updates-from-source')
+  await attachSettings(app, settings.page(), CHECK, 'development-build-settings-updates-from-source')
   expect((await checkForUpdatesItem(app))?.enabled, "A development build can't check for updates.").toBe(false)
   expect((await checkForUpdatesItem(app))?.label).toBe('Check for Updates…')
   expect(updateStatus(playhouse).phase).toBe('development')
@@ -117,6 +112,7 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   await expect(pill(page)).toHaveAttribute('aria-label', 'Update to 0.2.0')
   expect(await value(pill(page))).toBe('available')
   await expect(pill(page)).toBeEnabled()
+  await pill(page).click({ trial: true })
   // It sits on the window's top border: in the title bar at its trailing end, above the board header.
   const box = (await pill(page).boundingBox())!
   const archive = (await page.getByTestId('done-archive-button').boundingBox())!
@@ -169,13 +165,14 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   const checkError = updateStatus(playhouse, update.environment).error as string
   expect(checkError).toBeTruthy()
   await expect(summary(settings), `Settings should show why the check failed: ${checkError}`).toHaveText(checkError, { timeout: 10_000 })
-  expect(await accessibilityViolations(page, '[data-testid="update-settings-section"]'), 'Settings → Updates has no accessibility violations.').toEqual([])
-  await attachScreenshot(page, CHECK, 'settings-after-a-manual-check-failed')
+  expect(await accessibilityViolations(settings.page(), '[data-testid="update-settings-section"]'), 'Settings → Updates has no accessibility violations.').toEqual([])
+  await attachSettings(app, settings.page(), CHECK, 'settings-after-a-manual-check-failed')
   // Update checks can't be turned off.
   await expect(settings.getByTestId('update-auto-check-toggle'), 'Settings has no daily-check toggle.').toHaveCount(0)
   expect(updateStatus(playhouse, update.environment).autoCheck).toBeUndefined()
   await summary(settings).scrollIntoViewIfNeeded()
-  await attachElementScreenshot(settings.getByTestId('update-settings-section'), CHECK, 'settings-updates-section-check-now-and-no-toggle')
+  await expect(summary(settings), 'The Updates section should be in view.').toBeInViewport({ ratio: 1 })
+  await attachSettings(app, settings.page(), CHECK, 'settings-updates-section-check-now-and-no-toggle', settings.getByTestId('update-settings-section'))
   await quit(playhouse, app)
 
   // A newer release published within the day: the hourly check misses it, and the next launch
@@ -201,8 +198,8 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
   await settings.getByTestId('update-check-now-button').click()
   await expect(summary(settings), 'An Intel-only release is not offered on Apple silicon.').toHaveText(/^Up to date\./, { timeout: 15_000 })
   expect(updateStatus(playhouse, intel.environment).available).toBeUndefined()
-  await attachScreenshot(page, CHECK, 'settings-up-to-date-when-the-release-is-intel-only')
-  await closeSettings(page)
+  await attachSettings(app, settings.page(), CHECK, 'settings-up-to-date-when-the-release-is-intel-only')
+  await closeSettings(app, settings.page())
   await page.waitForTimeout(2_000)
   await expect(pill(page), 'An Intel-only release is never offered.').toHaveCount(0)
   writeFileSync(join(playhouse.dataDirectory, 'Updates/state.json'), '{}')
@@ -224,13 +221,13 @@ test('test_update_check_offers_signed_release_on_release_builds', async ({ playh
     await expect(summary(settings), 'Settings should say to move Playhouse to Applications.')
       .toHaveText('Move Playhouse to Applications to receive updates.', { timeout: 15_000 })
     await expect(settings.getByTestId('update-check-now-button')).toHaveCount(0)
-    await attachScreenshot(page, CHECK, 'settings-asks-to-move-playhouse-to-applications')
+    await attachSettings(app, settings.page(), CHECK, 'settings-asks-to-move-playhouse-to-applications')
     const misplaced = updateStatus(playhouse, update.environment)
     expect(misplaced.phase).toBe('misplaced')
     expect(misplaced.available).toBeUndefined()
     expectCLIError(playhouse.cliFailureWith(update.environment, 'update', 'check'), 'update_location')
     expect((await checkForUpdatesItem(app))?.enabled, "An app that can't replace itself can't check for updates.").toBe(false)
-    await closeSettings(page)
+    await closeSettings(app, settings.page())
     await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
     await page.waitForTimeout(3_000)
     await expect(pill(page), "An app that can't replace itself shows no update button.").toHaveCount(0)
@@ -251,8 +248,8 @@ test('test_update_rejects_tampered_release', async ({ playhouse, updates }) => {
   await expect.poll(() => updateStatus(playhouse, update.environment).phase, { timeout: 15_000 }).toBe('failed')
   await expect(summary(settings), "Settings should say the release's signature was refused.").toHaveText(/signature/i, { timeout: 10_000 })
   expect(updateStatus(playhouse, update.environment).available).toBeUndefined()
-  await attachScreenshot(page, TAMPER, 'release-signed-by-another-key-is-refused')
-  await closeSettings(page)
+  await attachSettings(app, settings.page(), TAMPER, 'release-signed-by-another-key-is-refused')
+  await closeSettings(app, settings.page())
   await page.waitForTimeout(2_000)
   await expect(pill(page), 'A refused release is never offered.').toHaveCount(0)
   await attachScreenshot(page, TAMPER, 'board-without-an-update-button-after-the-refused-release')
@@ -274,7 +271,7 @@ test('test_update_rejects_tampered_release', async ({ playhouse, updates }) => {
     expect(error, JSON.stringify(status)).toContain(reason)
     settings = await openUpdateSettings(app, page)
     await expect(summary(settings), `Settings should show why the download was refused: ${error}`).toHaveText(error, { timeout: 10_000 })
-    await attachScreenshot(page, TAMPER, `settings-shows-the-${reason}-reason`)
+    await attachSettings(app, settings.page(), TAMPER, `settings-shows-the-${reason}-reason`)
     expect(existsSync(stagedCopy(update.installedApp))).toBe(false)
     expectCLIError(playhouse.cliFailureWith(update.environment, 'update', 'install'), 'no_update')
     expect(bundleVersion(update.installedApp)).toBe('0.1.0')
@@ -284,7 +281,7 @@ test('test_update_rejects_tampered_release', async ({ playhouse, updates }) => {
 
 const DOWNLOAD = 'test_update_download_reports_progress_and_cancels'
 // case-contract: test_update_download_reports_progress_and_cancels | Downloading a checked release from a feed served over HTTP reports its progress while it runs, rising to the whole archive, and a second download meanwhile is refused as busy. Canceling stops it, keeps the release offered without a failure, and leaves nothing staged or half-downloaded; canceling with no download running is refused. A check when the feed is gone is reported as unreachable and shown as a failed update that keeps the release offered. Retrying once the feed is back downloads and stages the release with progress rising to the whole archive, and a half-written message then holds the restart: it waits to restart into the staged release while the installed app stays the old version.
-test('test_update_download_reports_progress_and_cancels', async ({ playhouse, updates }) => {
+test('test_update_download_reports_progress_and_cancels', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   // Slow enough that the download is still running while it is inspected and canceled.
   const update = await updates.make({ servedSeconds: 40 })
@@ -331,8 +328,8 @@ test('test_update_download_reports_progress_and_cancels', async ({ playhouse, up
   const error = updateStatus(playhouse, update.environment).error as string
   await expect(summary(settings), `Settings should show why the check failed: ${error}`).toHaveText(error, { timeout: 10_000 })
   expectCLIError(playhouse.cliFailureWith(update.environment, 'update', 'check'), 'update_unreachable')
-  await attachScreenshot(page, DOWNLOAD, 'settings-after-the-served-feed-went-away')
-  await closeSettings(page)
+  await attachSettings(app, settings.page(), DOWNLOAD, 'settings-after-the-served-feed-went-away')
+  await closeSettings(app, settings.page())
   await expect(pill(page), 'The button should say the update failed.').toHaveAttribute('aria-label', 'Update failed', { timeout: 10_000 })
   expect(await value(pill(page))).toBe('failed')
   expect(await pill(page).getAttribute('title')).toContain('Click to try again.')
@@ -430,7 +427,7 @@ test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, upda
   await settings.getByTestId('update-check-now-button').click()
   await expect(summary(settings), 'Checking the same feed again should report it up to date.').toHaveText(/^Up to date\./, { timeout: 15_000 })
   await expect(settings.getByTestId('update-current-version')).toHaveText('Playhouse 0.2.0')
-  await attachScreenshot(page, INSTALL, 'settings-reports-playhouse-0.2.0-up-to-date')
+  await attachSettings(app, settings.page(), INSTALL, 'settings-reports-playhouse-0.2.0-up-to-date')
   await quit(playhouse, app)
 
   // An unopened notice from more than a day ago isn't shown when the window opens.

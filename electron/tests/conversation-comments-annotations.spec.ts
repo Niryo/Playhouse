@@ -4,23 +4,24 @@ import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import {
   addCommentFromSelection, commentText, expectGrayBorderedUserBubble, orangeFillRatio, orangePixels, paintedRanges, selectText,
-  sendPendingComments, waitForSelectionActionsPill
+  waitForSelectionActionsPill
 } from './support/comments'
+import { blueGlyphExtent } from './support/b-conversation'
 import { expect, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
-import { openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, scrollView } from './support/transcript'
+import { openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, scrollView, wheel } from './support/transcript'
 import { frame, revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { waitForStableFrame } from './support/transcript-live'
 import { relaunch } from './support/transcript-resume'
+import { waitForSideChatBubble } from './support/sideChats'
 
 /**
  * Ordered comments on conversation text and the numbered replies to them (PlayhouseUITests+Cases14).
  *
  * Selections, the selection pill, the comment popover, the side chat bubble, the composer chip,
  * the restored highlights and the reply's numbered comment labels with their hover hint are the
- * native steps in the window. The Electron composer can't send yet (Electron 09): the pending
- * comments go through the CLI with the message the composer builds, and its Goal-entry mode is
- * not there to enter. The hint's timing is measured in the page (the pointer entering the label
+ * native steps in the window, and the composer sends the pending comments (in Goal-entry mode
+ * first, which they take precedence over, then a comment-only send). The hint's timing is measured in the page (the pointer entering the label
  * and the hint appearing) rather than from the window server's window list.
  */
 
@@ -62,6 +63,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await expect(legacyLink()).toHaveText('Comment 1', { timeout: 5_000 })
   // The opened transcript is still pinning its latest turn; a moving row misses the pointer.
   expect(await waitForStableFrame(legacyLink()), 'The seeded comment link should stop moving before it is hovered.').toBe(true)
+  expect((await blueGlyphExtent(legacyLink())).height, 'The comment label should render in blue glyphs.').toBeGreaterThan(3)
   const center = async (element: Locator) => { const box = (await frame(element))!; return { x: box.x + box.width / 2, y: box.y + box.height / 2, box } }
   const marker = await center(legacyLink())
   const legacyReply = (await frame(page.getByTestId(`assistant-message-${legacyID}`)))!
@@ -126,7 +128,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const userView = () => page.getByTestId(`user-message-${sourceID}`)
   expect(await scrollTranscriptUntilExists(page, userView())).toBe(true)
   // The message is the transcript's first, so its top is the transcript's.
-  await scrollView(page).evaluate(element => { element.scrollTop = 0 })
+  await wheel(page, -40_000)
   expect(await waitForStableFrame(userView()), "The first message should settle at the transcript's top.").toBe(true)
   const transcriptBox = (await scrollView(page).boundingBox())!
   const userBox = (await frame(userView()))!
@@ -153,14 +155,14 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await expect(initialPill.pill, 'The Comment and Side chat actions should be one pill.').toBeVisible()
   await attachElementScreenshot(initialPill.pill, CASE, 'Divided Comment and Side chat pill')
   await attachElementScreenshot(scrollView(page), CASE, "Selection pill pinned above the transcript's first message (transcript)")
-  const selectionBox = await page.evaluate(() => { const rect = window.getSelection()!.getRangeAt(0).getBoundingClientRect(); return { left: rect.left, right: rect.right } })
-  await initialPill.sideChat.click()
-  const initialBubble = page.getByTestId('side-chat-bubble')
-  await expect(initialBubble, "The pill's Side chat should open the side chat bubble.").toBeVisible({ timeout: 8_000 })
-  await expect(initialPill.pill, 'Opening the bubble hides the pill.').toHaveCount(0)
+  expect(pillBox.y, "Without room above it, the pill is pinned at the transcript's top edge.").toBeLessThanOrEqual(transcriptBox.y + 12)
+  const selectionBox = await page.evaluate(() => {
+    const { x, y, width, height } = window.getSelection()!.getRangeAt(0).getBoundingClientRect()
+    return { x, y, width, height }
+  })
+  const initialBubble = await waitForSideChatBubble(page, CASE, selectionBox, undefined, { userMessage: true, centered: true })
   const bubbleBox = (await frame(initialBubble))!
-  expect(bubbleBox.x < selectionBox.right && bubbleBox.x + bubbleBox.width > selectionBox.left, 'The bubble should open at the selected lines.').toBe(true)
-  expect(Math.abs(bubbleBox.x + bubbleBox.width / 2 - (selectionBox.left + selectionBox.right) / 2), 'The bubble should be centred on the selection.').toBeLessThanOrEqual(24)
+  expect(Math.abs(bubbleBox.x + bubbleBox.width / 2 - (selectionBox.x + selectionBox.width / 2)), 'The bubble should be centred on the selection.').toBeLessThanOrEqual(24)
   await expect(page.getByTestId('side-chat-input')).toBeVisible({ timeout: 5_000 })
   await page.keyboard.press('Escape')
   await expect(initialBubble, 'Escape should close the side chat bubble.').toHaveCount(0, { timeout: 5_000 })
@@ -176,7 +178,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   await initialCommentField.pressSequentially('Discard this comment')
   await page.keyboard.press('Escape')
   await expect(initialPopover, 'Escape should close the comment popover.').toHaveCount(0, { timeout: 5_000 })
-  // OUTSTANDING (Electron 09): the native case also checks that the send button stays disabled with no pending comment.
+  await expect(page.getByTestId('send-message-button'), 'Closing the popover should leave no pending comment to submit.').toBeDisabled()
   await expect(page.getByTestId('pending-comment-count'), 'Closing the popover adds no comment.').toHaveCount(0)
   expect(playhouse.cli('task', 'get', taskID).pendingCommentCount).toBe(0)
 
@@ -198,7 +200,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
     await addCommentFromSelection(page, comment, {
       screenshot: comment === 'Explain this phrase' ? () => attachScreenshot(page, CASE, 'Comment popover with a comment typed before Add comment') : undefined
     })
-    // OUTSTANDING (Electron 09): the native case also checks that a comment without freeform text enables the send button.
+    await expect(page.getByTestId('send-message-button'), 'A comment without freeform text should enable sending.').toBeEnabled({ timeout: 5_000 })
     await expect(page.getByTestId('pending-comment-count'), 'The composer should indicate the number of pending comments.')
       .toContainText(comment === 'Explain this phrase' ? '1 comment' : '2 comments', { timeout: 5_000 })
     await expect.poll(async () => (await paintedRanges(sourceView())).comments, { timeout: 5_000 }).toBe(1)
@@ -207,18 +209,25 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   }
   expect(await scrollTranscriptUntilExists(page, userView())).toBe(true)
   expect(await orangePixels(userView()), 'Adding a second comment should preserve the first orange comment highlight.').toBeGreaterThan(5)
-  // OUTSTANDING (Electron 09): the native case turns on the composer's Goal mode, types the freeform
-  // follow-up in the composer and sends, then checks Goal-entry mode turned off. The Electron
-  // composer has neither, so the pending comments and the freeform text are sent through the CLI.
+  const goalButton = page.getByTestId('conversation-goal-button')
+  await goalButton.click()
+  await expect(goalButton, 'The composer should enter Goal mode before sending pending comments.').toHaveAttribute('data-accessibility-value', 'On', { timeout: 5_000 })
   const freeform = 'Keep this freeform follow-up.'
-  // Electron 09 composer: sent through the CLI.
-  const { message: savedPrompt } = sendPendingComments(playhouse, taskID, freeform)
+  const composer = page.getByTestId('message-composer')
+  await composer.click()
+  await page.keyboard.type(freeform)
+  await expect(composer, 'The freeform follow-up should be present in the editable composer before sending.').toContainText(freeform)
+  await page.getByTestId('send-message-button').click()
+  await expect(goalButton, 'Sending pending comments should exit temporary Goal-entry mode.').toHaveAttribute('data-accessibility-value', 'Off', { timeout: 5_000 })
   const goal = playhouse.cli('conversation', 'goal', taskID, 'get')
   expect(goal === undefined || goal === null,
-    `Submitting pending comments should not create a Goal from the serialized comment payload: ${JSON.stringify(goal)}`).toBe(true)
+    `Submitting pending comments in Goal mode should not create a Goal from the serialized comment payload: ${JSON.stringify(goal)}`).toBe(true)
+  await expect.poll(() => { const saved = String(playhouse.cli('task', 'get', taskID).savedPrompt ?? ''); return saved.includes(freeform) && saved.includes('<response-comments>') },
+    { timeout: 10_000, message: 'The submitted prompt should be the freeform text with its comments.' }).toBe(true)
+  const savedPrompt: string = playhouse.cli('task', 'get', taskID).savedPrompt
   const sentUser = (): string => ordinaryMessages(playhouse.cli('conversation', 'history', taskID).messages)
     .filter((message: any) => message.role === 'user').at(-1)?.text ?? ''
-  expect(sentUser(), 'The sent message should be the composer text with its comments.').toBe(savedPrompt)
+  await expect.poll(sentUser, { timeout: 15_000, message: 'The sent message should be the composer text with its comments.' }).toBe(savedPrompt)
   const firstComment = savedPrompt.indexOf('Explain this phrase')
   const secondComment = savedPrompt.indexOf('Please clarify this response in detail')
   expect(firstComment).toBeGreaterThanOrEqual(0)
@@ -249,21 +258,25 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const restoredUserView = userView
   const restoredAssistantView = () => page.getByTestId(`assistant-message-${assistantID}`)
   expect(await scrollTranscriptUntilExists(page, restoredUserView())).toBe(true)
+  expect(await revealInConversation(page, restoredUserView()), 'The restored user message should scroll into view.').toBe(true)
   await expect(restoredUserView(), 'Ordinary user text that resembles the comment heading should remain visible.')
     .toHaveAttribute('aria-label', /Literal # Response comments: stays visible\./)
   await expect.poll(async () => (await paintedRanges(restoredUserView())).comments, { timeout: 5_000 }).toBe(1)
   expect(await orangePixels(restoredUserView()), "Reloading history should restore the user's orange range.").toBeGreaterThan(5)
   expect(await scrollTranscriptUntilExists(page, restoredAssistantView())).toBe(true)
+  expect(await revealInConversation(page, restoredAssistantView()), 'The restored reply should scroll into view.').toBe(true)
   await expect.poll(async () => (await paintedRanges(restoredAssistantView())).comments, { timeout: 5_000 }).toBe(1)
   expect(await orangePixels(restoredAssistantView()), "Reloading history should restore the assistant's orange range.").toBeGreaterThan(5)
   const legacyCommentLink = () => page.getByTestId(`assistant-message-${legacyID}`).getByTestId('response-comment-label')
   expect(await scrollTranscriptUntilExists(page, legacyCommentLink())).toBe(true)
+  expect(await revealInConversation(page, legacyCommentLink()), 'The older comment link should scroll into view.').toBe(true)
   await legacyCommentLink().hover()
   await expect(hint(), 'Older saved comment payloads should still restore reply details.').toBeVisible({ timeout: 5_000 })
   await expect(hint()).toHaveAttribute('aria-label', /legacy highlighted words/)
   await expect(hint()).toHaveAttribute('aria-label', new RegExp(legacyComment))
   const renderedAnnotatedUserView = () => page.getByTestId(`user-message-${annotatedUserID}`)
   expect(await scrollTranscriptUntilExists(page, renderedAnnotatedUserView())).toBe(true)
+  expect(await revealInConversation(page, renderedAnnotatedUserView()), 'The message sent with comments should scroll into view.').toBe(true)
   const renderedCommentText = (await renderedAnnotatedUserView().getAttribute('aria-label')) ?? ''
   expect(renderedCommentText.includes(freeform), 'Ordinary composer text should remain visible.').toBe(true)
   expect(renderedCommentText.includes('Response comments'), 'Comment guidance should be hidden in the transcript.').toBe(false)
@@ -304,6 +317,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   const secondLabel = secondResponseLine().getByTestId('response-comment-label')
   await expect(secondLabel).toHaveText('2.')
   expect(await revealInConversation(page, secondLabel)).toBe(true)
+  expect((await blueGlyphExtent(secondLabel)).width, 'The visible wrapped reply should contain blue 2. glyphs.').toBeGreaterThan(0)
   await secondLabel.hover()
   await expect(hint().getByTestId('response-comment-content'), 'Hovering the second comment number should open its own details hint.')
     .toContainText('Please clarify this response', { timeout: 5_000 })
@@ -361,8 +375,7 @@ test('test_conversation_adds_ordered_text_annotations', async ({ playhouse }) =>
   expect(await orangeIn(secondResponseLine), 'A comment across paragraphs should highlight its last paragraph.').toBeGreaterThan(secondLineOrangeBefore + 5)
   await attachScreenshot(page, CASE, 'Comment spanning two reply paragraphs')
   await expect(emptyComposer).toHaveText('')
-  // Electron 09 composer: sent through the CLI.
-  sendPendingComments(playhouse, taskID)
+  await page.getByTestId('send-message-button').click()
   await expect.poll(() => {
     const answer = ordinaryMessages(playhouse.cli('conversation', 'history', taskID).messages).filter((message: any) => message.role === 'assistant').at(-1)
     return answer?.id !== annotatedAssistantID && String(answer?.text ?? '').includes(':playhouse-annotation{index="0"}')

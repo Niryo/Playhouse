@@ -282,8 +282,8 @@ A plugin can also work in the background, in Playhouse's daemon, whether or not
 its window or popover is open: react to app events, call MCP tools, and run an
 agent and hear its result. List the events its background half hears in
 `plugin.json`'s `events` (`"app.focus"`, `"app.launched"`,
-`"task.statusChanged"`, `"plugin.stateChanged"`, `"agent.finished"`); any
-presentation may have them. Optionally list the only MCP tools it calls in
+`"task.statusChanged"`, `"plugin.stateChanged"`, `"agent.finished"`,
+`"plugin.timer"`); any presentation may have them. Optionally list the only MCP tools it calls in
 `mcpTools` (any other is refused with `permission_denied`):
 
 ```json
@@ -303,7 +303,12 @@ The same `index.js` holds both halves:
   plugin's props (`plugin` and `state`), then is thrown away: keep everything
   between events in `Playhouse.setState`. `Playhouse.bridge` and `fetch` work;
   `Playhouse.ui` calls reject with `unavailable`. `app.focus` runs at most once
-  per 20 seconds. A `plugin.stateChanged` reaches only the plugin whose state
+  per 20 seconds. `plugin.timer` runs about once a minute, also while the app is
+  closed (once the user allows Playhouse in Login Items, if macOS asks), with an
+  empty payload. Missed minutes aren't replayed, a minute can
+  repeat after a restart, and a minute is skipped while the last run is still
+  going. To check less often, save when you last ran in state and return early.
+  A `plugin.stateChanged` reaches only the plugin whose state
   changed, so the two halves talk through state: the background half saves,
   and the popover re-renders from `Playhouse.props.state`.
 - `Playhouse.mcp.call(tool, arguments, {provider})` calls an MCP tool (a full

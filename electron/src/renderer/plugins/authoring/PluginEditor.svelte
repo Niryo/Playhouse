@@ -74,7 +74,7 @@
     <div class="history" data-testid="conversation-history">
       <Transcript store={transcript} provider={session.task.provider} empty={emptyConversation} />
     </div>
-    <Composer bind:this={composer} task={session.task} isNew={false} {transcript} {active} scheduled={() => {}} removed={() => {}}
+    <Composer bind:this={composer} task={session.task} isNew={false} {transcript} {active} pluginEditor scheduled={() => {}} removed={() => {}}
       fail={message => { failure = message }} showRepositoryPicker={() => {}} openSkills={() => {}} />
   </section>
   <div class="divider"></div>

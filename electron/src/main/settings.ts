@@ -1,7 +1,7 @@
 import type { GeneralSettings, SettingsOperation, SystemPrompt } from '../api'
 
 /**
- * The Settings page's reads and writes, each the daemon's `settings.*` command the CLI also runs
+ * Settings' reads and writes, each the daemon's `settings.*` command the CLI also runs
  * (PlayhouseBridgeSettings.swift), so the settings manager stays their only owner. Every argument
  * the renderer supplies is checked here before it reaches the daemon.
  */

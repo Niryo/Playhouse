@@ -11,6 +11,7 @@ package struct ConversationArtifact: Codable, Equatable, Identifiable, Sendable 
     package let format: ConversationArtifactFormat
     package let turnGeneration: UUID?
     package let stagingPath: String
+    package let sourceURL: String?
     package let previewPath: String?
 }
 
@@ -20,7 +21,7 @@ final class StoredConversationArtifact: PersistentModel {
     static let persistedProperties: [PersistedProperty<StoredConversationArtifact>] = [
         .init("id", \.id), .init("taskID", \.taskID), .init("title", \.title),
         .init("format", \.format), .init("createdAt", \.createdAt), .init("revisionID", \.revisionID),
-        .init("turnGeneration", \.turnGeneration),
+        .init("sourceURL", \.sourceURL), .init("turnGeneration", \.turnGeneration),
     ]
 
     var id: UUID
@@ -29,6 +30,7 @@ final class StoredConversationArtifact: PersistentModel {
     var title = ""
     var format = ""
     var createdAt = Date()
+    var sourceURL: String?
     var revisionID: UUID?
     var turnGeneration: UUID?
 
@@ -45,16 +47,25 @@ package struct ConversationArtifactManager {
         context.storeURL.deletingLastPathComponent().appendingPathComponent("ConversationArtifacts", isDirectory: true)
     }
 
-    func begin(taskID: UUID, title: String, format: String) throws -> ConversationArtifact {
+    func begin(taskID: UUID, title: String, format: String, sourceURL: String? = nil) throws -> ConversationArtifact {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty, title.count <= 120,
               let format = ConversationArtifactFormat(rawValue: format) else {
             throw BridgeCommandError(code: "invalid_argument", message: "Use a title of 1–120 characters and format pdf, html, or mp4.")
         }
+        if let sourceURL {
+            guard let url = URLComponents(string: sourceURL, encodingInvalidCharacters: false),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host?.isEmpty == false, url.user == nil, url.password == nil,
+                  url.port.map({ (1...65535).contains($0) }) ?? true else {
+                throw BridgeCommandError(code: "invalid_argument", message: "Use an HTTP or HTTPS URL without credentials.")
+            }
+        }
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         let record = StoredConversationArtifact(storedID: UUID())
         record.taskID = taskID
         record.title = title
+        record.sourceURL = sourceURL
         record.format = format.rawValue
         record.turnGeneration = ConversationTurnEvents.activeGenerations[taskID]
         context.insert(record)
@@ -126,6 +137,7 @@ package struct ConversationArtifactManager {
         ConversationArtifact(
             id: record.id, title: record.title, format: format, turnGeneration: record.turnGeneration,
             stagingPath: files.appendingPathComponent("draft-\(record.id).\(format.rawValue)").path,
+            sourceURL: record.sourceURL,
             previewPath: record.revisionID.map { previewURL($0, format: format).path }
         )
     }

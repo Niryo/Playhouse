@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   moveTask: (taskID, status, options) => ipcRenderer.invoke('move-task', taskID, status, options ?? {}),
   renameTask: (taskID, title) => ipcRenderer.invoke('rename-task', taskID, title),
   deleteTask: taskID => ipcRenderer.invoke('delete-task', taskID),
+  takeLifecycleResetNotice: () => ipcRenderer.invoke('take-lifecycle-reset-notice'),
   startTask: taskID => ipcRenderer.invoke('start-task', taskID),
   epics: () => ipcRenderer.invoke('epics'),
   labels: () => ipcRenderer.invoke('labels'),
@@ -60,14 +61,13 @@ contextBridge.exposeInMainWorld('playhouse', {
   windowInfo: (boardMounted) => ipcRenderer.invoke('window-info', boardMounted),
   windowControl: action => ipcRenderer.invoke('window-control', action),
   setMinimumWidth: width => ipcRenderer.invoke('minimum-width', width),
-  openPluginsMenu: () => ipcRenderer.invoke('open-plugins-menu'),
+  pluginsMenu: () => ipcRenderer.invoke('plugins-menu'),
+  choosePluginsMenuItem: id => ipcRenderer.invoke('choose-plugins-menu-item', id),
   openCatalog: () => ipcRenderer.invoke('open-catalog'),
   setHighlight: enabled => ipcRenderer.invoke('set-highlight', enabled),
-  onCommand(callback) {
-    const listener = (_event: unknown, name: unknown) => { if (name === 'settings') callback(name) }
-    ipcRenderer.on('command', listener)
-    return () => { ipcRenderer.off('command', listener) }
-  },
+  showSettingsTab: tab => ipcRenderer.invoke('show-settings-tab', tab),
+  keyboardNavigation: () => ipcRenderer.invoke('keyboard-navigation'),
+  popUpMenu: (items, x, y) => ipcRenderer.invoke('pop-up-menu', items, x, y),
   settings: () => ipcRenderer.invoke('settings'),
   generalSettings: () => ipcRenderer.invoke('general-settings'),
   systemPrompts: () => ipcRenderer.invoke('system-prompts'),
@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   history: (taskID, request) => ipcRenderer.invoke('history', taskID, request ?? {}),
   messageImages: (taskID, messageIDs) => ipcRenderer.invoke('message-images', taskID, messageIDs),
   toolCalls: (taskID, group, offset) => ipcRenderer.invoke('tool-calls', taskID, group, offset),
+  subagentHistory: (taskID, activity) => ipcRenderer.invoke('subagent-history', taskID, activity),
   standaloneChat: () => ipcRenderer.invoke('standalone-chat'),
   cachedModels: (taskID, provider) => ipcRenderer.invoke('cached-models', taskID, provider),
   openLink: url => ipcRenderer.invoke('open-link', url),

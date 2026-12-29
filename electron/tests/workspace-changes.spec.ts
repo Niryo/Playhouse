@@ -5,6 +5,7 @@ import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { git } from './support/git'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * The task sidebar's Changes section and the file diff (PlayhouseUITests+Cases23 and 24): the
@@ -72,6 +73,7 @@ async function openTask(page: Page, title: string) {
   }
   await card(page, title).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 const value = (page: Page, testID: string) => page.getByTestId(testID).getAttribute('data-accessibility-value')

@@ -7,6 +7,7 @@ import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playh
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
 import { scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, transcriptMessage } from './support/transcript-live'
+import { restartProvider } from './support/transcript-resume'
 import { useOpenCodeFixture } from './support/transcript-opencode'
 import { historyTexts, taskRecord } from './support/transcript-turns'
 
@@ -477,11 +478,11 @@ test('test_entering_goal_mode_keeps_composer_draft', async ({ playhouse }) => {
 
 const GOAL_LIFECYCLE = 'test_thread_goal_lifecycle_persists_through_cli_xpc'
 
-// case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime.
+// case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime. Resuming a paused Goal in a fresh Codex provider loads the thread with the task's instructions and model.
 test('test_thread_goal_lifecycle_persists_through_cli_xpc', async ({ playhouse }) => {
   test.setTimeout(240_000)
-  // The fixture path of the native case; its opt-in live Codex path belongs to scripts/test-live-integration.sh.
-  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('goal-success')
+  // The fixture path of the native case; its live Codex path is live_codex_goal_lifecycle (live-providers.spec.ts).
+  const executable = playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('goal-success')
   mkdirSync(join(playhouse.dataDirectory, 'codex-home'), { recursive: true })
   let { app, page } = await start(playhouse)
   const displayedTitle = 'Generated fixture title'
@@ -549,6 +550,26 @@ test('test_thread_goal_lifecycle_persists_through_cli_xpc', async ({ playhouse }
   await expect(composer(page)).toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('active-goal-progress-row'), 'A cleared Goal must stay cleared after reopening the task.').toHaveCount(0, { timeout: 10_000 })
   await attachScreenshot(page, GOAL_LIFECYCLE, 'Cleared Goal stays cleared after relaunch')
+
+  // Resuming a paused Goal in a fresh provider is what loads the thread, and the turns the Goal
+  // then runs on its own use what it was loaded with: the task's instructions and model.
+  playhouse.cli('conversation', 'goal', taskID, 'set', '--text', replacement)
+  playhouse.cli('conversation', 'goal', taskID, 'pause')
+  playhouse.cli('conversation', 'model', taskID, 'set', 'gpt-6-sol')
+  // Unlike Codex, this fixture doesn't announce a Goal change, so the task is opened again to read it.
+  await returnToBoard(page)
+  await openTask(page, displayedTitle)
+  const resumedTitle = page.getByTestId('active-goal-title')
+  await expect(resumedTitle, 'The reopened task shows the Goal the CLI set and paused.').toContainText('Paused goal', { timeout: 10_000 })
+  await restartProvider(playhouse, executable)
+  const resumedModels = (): unknown[] => fixtureHistory(executable).threadResumeModels ?? []
+  const resumesBefore = resumedModels().length
+  await page.getByTestId('goal-pause-resume-button').click()
+  await expect.poll(() => resumedModels().length, { timeout: 15_000, message: 'Resuming the Goal in a fresh provider loads the thread.' }).toBeGreaterThan(resumesBefore)
+  expect(resumedModels().at(-1), "A resumed Goal's thread loads with the task's model.").toBe('gpt-6-sol')
+  expect(String(fixtureHistory(executable).threadResumeDeveloperInstructions?.at(-1) ?? ''), "A resumed Goal's thread loads with the task's instructions.").toContain('task outcome')
+  await expect(resumedTitle.filter({ hasText: 'Paused goal' }), 'The Goal is no longer paused.').toHaveCount(0, { timeout: 10_000 })
+  await attachScreenshot(page, GOAL_LIFECYCLE, 'Goal resumed in a fresh provider')
 })
 
 const SUGGESTION = 'test_prompt_suggestion_codex_native'

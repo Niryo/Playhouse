@@ -32,6 +32,7 @@ usage() {
 Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
        scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
        scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --electron [--atoms] [--case <case-id>]...
+       scripts/test-ui-tart.sh --transcript-benchmark | --transcript-check
        scripts/test-ui-tart.sh [--vm <tart-vm>] --perf-reference <sizes>:<runs>:<soak minutes>:<idle seconds>
 
 Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
@@ -79,6 +80,7 @@ atom_references=0
 electron=0
 electron_atoms_requested=0
 perf_reference=""
+transcript_mode=""
 while (($#)); do
 	case "$1" in
 		--vm)
@@ -111,6 +113,14 @@ while (($#)); do
 			;;
 		--reset-vm-state)
 			reset_vm_state=1
+			shift
+			;;
+		--transcript-benchmark|--transcript-check)
+			if [[ -n "$transcript_mode" ]]; then
+				printf 'Select one transcript mode.\n' >&2
+				exit 2
+			fi
+			transcript_mode="$1"
 			shift
 			;;
 		--perf-reference)
@@ -156,7 +166,13 @@ done
 
 # Bash 3.2 treats expanding an empty array under `set -u` as an unbound
 # variable. Pass an explicit sentinel so full-suite runs remain portable.
-if (( atom_references == 1 )); then
+if [[ -n "$transcript_mode" ]]; then
+	if (( ${#ui_cases[@]} || atom_references || electron || electron_atoms_requested )) || [[ -n "$live_provider$perf_reference" ]]; then
+		printf 'Run the transcript benchmark separately from other UI cases.\n' >&2
+		exit 2
+	fi
+	ui_cases=("$transcript_mode")
+elif (( atom_references == 1 )); then
 	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
 		printf 'Use --atom-references without --case or --live-provider.\n' >&2
 		exit 2
@@ -641,6 +657,30 @@ fi
 if (( reset_failed == 1 )); then
 	printf 'Guest reset did not finish: an existing Playhouse or Xcode test process is still running.\n' | tee "$guest_log"
 	test_status=74
+elif [[ "${1:-}" == "--transcript-benchmark" || "${1:-}" == "--transcript-check" ]]; then
+	set +e
+	(
+		set -e
+		cd "$source_snapshot_root"
+		export TMPDIR="$guest_tmp/"
+		results="$guest_tmp/playhouse-ui.transcript"
+		if [[ "$1" == "--transcript-benchmark" ]]; then
+			scripts/benchmark-transcript.sh --out "$results"
+		else
+			# docs/transcript-performance.md specifies four real-board scenarios.
+			build_flag=()
+			for surface in task chat; do
+				for turns in 20 200; do
+					PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY="$surface" PLAYHOUSE_BENCHMARK_TURNS="$turns" PLAYHOUSE_BENCHMARK_SCROLL=1 \
+						scripts/benchmark-transcript.sh ${build_flag[@]+"${build_flag[@]}"} --runs 1 --out "$results/$surface-$turns"
+					build_flag=(--skip-build)
+				done
+			done
+			python3 scripts/check-transcript-performance.py "$results"
+		fi
+	) 2>&1 | tee "$guest_log"
+	test_status=${PIPESTATUS[0]}
+	set -e
 elif [[ "${1:-}" == "--electron" ]]; then
 	# The Electron parity suite: Playwright drives the Electron app against the same app-bundled
 	# CLI and daemon the CLI suite builds, each case in its own isolated real store.
@@ -676,18 +716,21 @@ elif [[ "${1:-}" == "--electron" ]]; then
 		fi
 		bin="${derived_data}/Build/Products/Debug/Playhouse.app/Contents/MacOS"
 		# --atoms alone captures only the atom snapshots; with --case (or neither) the cases run.
+		# A failed case doesn't stop the atom captures: the run fails with every capture it could make.
+		cases_status=0
 		if (( electron_atoms == 0 || ${#electron_cases[@]} > 0 )); then
 			# The selected names also reach the tests, so a case that runs only when selected by
 			# name (a benchmark) can tell; Playwright's --grep is not visible to a test.
 			PLAYHOUSE_BIN="$bin" PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
 				PLAYHOUSE_ELECTRON_SELECTED_CASES="$(IFS='|'; printf '%s' "${electron_cases[*]-}")" \
-				PLAYHOUSE_TEST_BUILD=1 pnpm test:ui ${grep[@]+"${grep[@]}"}
+				PLAYHOUSE_TEST_BUILD=1 pnpm test:ui ${grep[@]+"${grep[@]}"} || cases_status=$?
 		fi
 		if (( electron_atoms == 1 )); then
 			PLAYHOUSE_TEST_BUILD=1 pnpm build
 			PLAYHOUSE_BIN="$bin" TMPDIR="$guest_tmp" TZ=UTC LANG=en_US.UTF-8 \
 				node capture-atoms.mjs "${guest_artifacts}/electron/atom_snapshots"
 		fi
+		exit "$cases_status"
 	) 2>&1 | tee "$guest_log"
 	test_status=${PIPESTATUS[0]}
 	set -e

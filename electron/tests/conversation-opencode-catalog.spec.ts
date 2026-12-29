@@ -1,9 +1,14 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Page } from '@playwright/test'
-import { attachScreenshot } from './support/board'
+import type { ElectronApplication, Page } from '@playwright/test'
+import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { attachRegionScreenshot } from './support/chatPages'
+import { openMcpPage, rowProviders as mcpRowProviders } from './support/mcp'
+import { clickPluginAction } from './support/pluginMenus'
 import { expect, test } from './support/playhouse'
+import { openSkillsPage, revealHint } from './support/skills'
 import { transcriptMessage } from './support/transcript-live'
+import { expectText, openTokenStats, showSection, textOf } from './support/usage'
 import {
   createOpenCodeTask, killDaemon, makeSkillRepository, openTaskFromAnywhere, rawCLIWith, skillManifest, skillsCodexHome, skillsHome,
   useOpenCodeFixture, waitForOpenCodeTurn, writeSkill, writeText
@@ -13,11 +18,8 @@ import {
  * What OpenCode reads itself, as the Skills, Rules and MCP catalogs mark it, and the token map
  * read from an OpenCode session's messages (PlayhouseUITests+Cases36).
  *
- * The Skills and MCP pages are Electron 13's, the plugin editor (and so its composer's provider
- * menu) Electron 13's too, and the Token Stats modal is not ported yet, so the catalogs and the token
- * map those surfaces show are asserted through the same CLI reads the paired CLI case makes, and
- * each window step is listed as outstanding. The token map's turn is sent from the composer, as
- * natively.
+ * The token map's turn is sent from the composer and its map read in the Token Stats modal, as
+ * natively, and through the same CLI reads the paired CLI case makes.
  */
 
 /** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
@@ -34,8 +36,29 @@ async function sendFromComposer(page: Page, text: string) {
 
 const CATALOG = 'test_opencode_catalog_marks_what_opencode_cannot_use'
 
+/** The agents a skill row's provider mark names (`-both` for every agent), as the native rowProviders reads them. */
+async function skillProviders(page: Page, name: string): Promise<string[]> {
+  const row = page.getByTestId(`skill-row-${name}`)
+  await expect(row, `skill-row-${name} is listed.`).toBeVisible({ timeout: 10_000 })
+  const base = `skill-provider-${name}-`
+  const marks = await row.locator(`[data-testid^="${base}"]`).evaluateAll(elements => elements.map(element => element.getAttribute('data-testid') ?? ''))
+  if (marks.length === 0) return []
+  const suffix = marks[0].slice(base.length)
+  return suffix === 'both' ? ['claude', 'codex', 'opencode'] : suffix.split('-').sort()
+}
+
+/** revealSkillHint: rests on the skill's row until its hint shows, then returns the hint. */
+const revealSkillHint = (page: Page, name: string) => revealHint(page, `skill-hint-${name}`, `skill-row-${name}`)
+
+/** The text a skill's hint shows where it is defined, with any OpenCode note (accessibleLabelOrValue). */
+async function skillLocation(page: Page, name: string): Promise<string> {
+  const location = page.getByTestId(`skill-location-${name}`)
+  await expect(location).toBeVisible({ timeout: 5_000 })
+  return `${(await location.getAttribute('aria-label')) ?? ''} ${(await location.textContent()) ?? ''}`
+}
+
 // case-contract: test_opencode_catalog_marks_what_opencode_cannot_use | The Skills, Rules and MCP pages mark OpenCode only on what it finds itself, since Playhouse passes its one shared server nothing. For a task on two repositories: the working repository's committed skill is every agent's; a skill committed in the second repository is Claude's and Codex's only, noting that OpenCode reads skills only from the task's working folder; a private skill is Claude's and Codex's only, noting that OpenCode reads only the repository's and the home folder's skills; a Codex-only global skill is Claude's and Codex's only, while global .agents and .claude skills are every agent's; and a working-folder skill turned off in Playhouse still lists OpenCode, noting that OpenCode still uses it. The repositories' .mcp.json servers are Claude's and Codex's only. The working repository's AGENTS.md reaches OpenCode, which still reads it when it is turned off, while ~/.agents/AGENTS.md, which Playhouse shares with Claude and Codex, doesn't; a CLAUDE.md reaches OpenCode only in the working folder with no AGENTS.md beside it, and the global CLAUDE.md only until OpenCode's own global AGENTS.md exists. A plugin editor can't run on OpenCode: one authored with OpenCode as its provider starts on Codex, and switching it to OpenCode is refused, saying plugin editors need Claude or Codex. In the window, the Skills page shows the two-agent mark and the note in each skill's hint and every agent's mark on the global .agents and .claude skills, the MCP page shows the two-agent mark, and a plugin editor's provider menu, once it lists the installed providers, doesn't offer OpenCode or its install.
-test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse }) => {
+test('test_opencode_catalog_marks_what_opencode_cannot_use', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   const first = makeSkillRepository(playhouse, 'oc-catalog-first', {
     '.agents/skills/oc-first-skill/SKILL.md': skillManifest('oc-first-skill', 'Committed in the working repository'),
@@ -55,8 +78,8 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   writeSkill(join(home, '.claude/skills'), 'oc-global-claude', 'A global .claude skill')
   writeText(join(home, '.claude/CLAUDE.md'), 'Global Claude rules.\n')
   writeText(join(home, '.agents/AGENTS.md'), 'Shared global rules.\n')
-  // OpenCode and Codex are installed and Claude isn't, as natively, so the plugin editor's menu
-  // (outstanding below) would offer to add Claude.
+  // OpenCode and Codex are installed and Claude isn't, so the plugin editor's menu offers Add
+  // Claude only once the daemon has reported what's installed.
   useOpenCodeFixture(playhouse, 'opencode-fixture-ui-catalog')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui-catalog')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = 'none'
@@ -73,11 +96,34 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
 
   await openTaskFromAnywhere(page, 'OpenCode catalog')
   await attachScreenshot(page, CATALOG, 'opencode-16-catalog-task')
-  // OUTSTANDING (the Skills page is Electron 13's): the native case opens it and reads each row's
-  // skill-provider-<name> mark and skill-location-<name> hint, capturing
-  // opencode-16-second-repository-skill-hint, -private-skill-hint, -codex-only-skill-hint,
-  // -turned-off-skill-hint and opencode-16-skills-page. The providers and notes those marks and
-  // hints show are the catalog's, read here as the paired CLI case reads them.
+  await openSkillsPage(page)
+  expect(await skillProviders(page, 'oc-first-skill'), "The working repository's skill keeps every agent.").toEqual(['claude', 'codex', 'opencode'])
+  await revealSkillHint(page, 'oc-first-skill')
+  expect(await skillLocation(page, 'oc-first-skill'), 'A skill every agent uses has no OpenCode note.').not.toContain('OpenCode')
+  expect(await skillProviders(page, 'oc-global-agents'), 'OpenCode reads global .agents skills itself.').toEqual(['claude', 'codex', 'opencode'])
+  expect(await skillProviders(page, 'oc-global-claude'), "OpenCode reads Claude Code's global skills itself.").toEqual(['claude', 'codex', 'opencode'])
+  expect(await skillProviders(page, 'oc-second-skill'), "The second repository's skill is Claude's and Codex's only.").toEqual(['claude', 'codex'])
+  const secondHint = await revealSkillHint(page, 'oc-second-skill')
+  expect(await skillLocation(page, 'oc-second-skill'), 'The hint says why.').toContain("Not on OpenCode: it reads skills only from the task's working folder")
+  await attachElementScreenshot(secondHint, CATALOG, 'opencode-16-second-repository-skill-hint')
+  expect(await skillProviders(page, 'oc-private'), "A private skill is Claude's and Codex's only.").toEqual(['claude', 'codex'])
+  const privateHint = await revealSkillHint(page, 'oc-private')
+  expect(await skillLocation(page, 'oc-private'), 'The hint says why.').toContain('reads only skills in the repository and your home folder')
+  await attachElementScreenshot(privateHint, CATALOG, 'opencode-16-private-skill-hint')
+  expect(await skillProviders(page, 'oc-codex-only'), "A Codex-only global skill is Claude's and Codex's only.").toEqual(['claude', 'codex'])
+  const codexHint = await revealSkillHint(page, 'oc-codex-only')
+  expect(await skillLocation(page, 'oc-codex-only'), 'The hint says why.').toContain("doesn't read Codex's skill folder")
+  await attachElementScreenshot(codexHint, CATALOG, 'opencode-16-codex-only-skill-hint')
+  expect(await skillProviders(page, 'oc-first-off'), 'OpenCode still uses a skill it finds itself.').toContain('opencode')
+  const offHint = await revealSkillHint(page, 'oc-first-off')
+  expect(await skillLocation(page, 'oc-first-off'), 'The hint says OpenCode still uses it.').toContain('OpenCode still uses it')
+  await attachElementScreenshot(offHint, CATALOG, 'opencode-16-turned-off-skill-hint')
+  await attachScreenshot(page, CATALOG, 'opencode-16-skills-page')
+  await page.mouse.move(2, 2)
+  await expect(offHint).toBeHidden()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
+  // The catalog the page shows, as the paired CLI case reads it.
   const skills = playhouse.cli('skills', 'list', '--task', taskID)
   const firstSkills = byName(skills.repositories?.[0]?.skills)
   const secondSkills = byName(skills.repositories?.[1]?.skills)
@@ -95,9 +141,13 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   expect(firstSkills['oc-first-off']?.providers ?? [], 'OpenCode still uses a skill it finds itself.').toContain('opencode')
   expect(String(firstSkills['oc-first-off']?.providerNote ?? ''), 'The hint says OpenCode still uses it.').toContain('OpenCode still uses it')
 
-  // OUTSTANDING (the MCP page is Electron 13's): the native case reads mcp-provider-oc-catalog-first:oc-first-server
-  // and mcp-provider-oc-catalog-second:oc-second-server and captures opencode-17-mcp-row-claude-and-codex
-  // and opencode-17-mcp-page. The providers those marks show are the catalog's, read here.
+  await openMcpPage(page)
+  expect(await mcpRowProviders(page, 'oc-catalog-first:oc-first-server'), "OpenCode doesn't read .mcp.json.").toEqual(['claude', 'codex'])
+  expect(await mcpRowProviders(page, 'oc-catalog-second:oc-second-server')).toEqual(['claude', 'codex'])
+  await attachElementScreenshot(page.getByTestId('mcp-row-oc-catalog-first:oc-first-server'), CATALOG, 'opencode-17-mcp-row-claude-and-codex')
+  await attachScreenshot(page, CATALOG, 'opencode-17-mcp-page')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   const servers = byName((playhouse.cli('mcp', 'list', '--task', taskID).repositories ?? []).flatMap((section: any) => section.servers ?? []))
   expect(servers['oc-first-server']?.providers, "OpenCode doesn't read .mcp.json.").toEqual(['claude', 'codex'])
   expect(servers['oc-second-server']?.providers).toEqual(['claude', 'codex'])
@@ -135,14 +185,28 @@ test('test_opencode_catalog_marks_what_opencode_cannot_use', async ({ playhouse 
   expect(refused.text).toContain("Plugin editors can't use OpenCode")
   const sessions = playhouse.cli('plugin', 'sessions')
   expect((sessions.sessions ?? []).find((entry: any) => entry.id === editorID)?.conversationProvider, 'The refused switch leaves the editor on Codex.').toBe('codex')
-  // OUTSTANDING (the Plugins menu's Edit… and the plugin editor are Electron 13's: the Electron
-  // window cannot open a plugin editor's conversation, so its composer's provider menu, including
-  // the conversation-provider-install-* rows the native menu offers, lands with that port). The
-  // native case turns plugin mode on (`plugin mode --on`), opens
-  // "OC Plugin — Main sidebar (Unsaved)" ▸ Edit…, waits until conversation-provider-menu offers
-  // conversation-provider-install-claude, checks conversation-provider-codex is offered and neither
-  // conversation-provider-opencode nor conversation-provider-install-opencode is, and captures
-  // opencode-18-plugin-editor-provider-menu.
+  playhouse.cli('plugin', 'mode', '--on')
+  await clickPluginAction(app as ElectronApplication, 'OC Plugin \u2014 Main sidebar (Unsaved)', 'Edit\u2026')
+  const providerMenu = page.getByTestId('conversation-provider-menu')
+  await expect(providerMenu, "The plugin editor's composer has a provider menu.").toBeVisible({ timeout: 15_000 })
+  // Add Claude shows only once the daemon has reported what's installed.
+  const menuItem = (id: string) => page.getByRole('menu').getByTestId(id)
+  const addClaude = menuItem('conversation-provider-install-claude')
+  await expect.poll(async () => {
+    if (await page.getByRole('menu').count() === 0) {
+      if (!(await providerMenu.isEnabled())) return false
+      await providerMenu.click()
+    }
+    if (await addClaude.waitFor({ state: 'visible', timeout: 2_000 }).then(() => true, () => false)) return true
+    await page.keyboard.press('Escape')
+    return false
+  }, { timeout: 30_000, message: 'The menu lists the installed providers and offers to add Claude.' }).toBe(true)
+  const codexItem = menuItem('conversation-provider-codex')
+  await expect(codexItem, 'The menu offers Codex.').toBeVisible()
+  await expect(menuItem('conversation-provider-opencode'), "A plugin editor's provider menu doesn't offer the installed OpenCode.").toHaveCount(0)
+  await expect(menuItem('conversation-provider-install-opencode'), 'Nor does it offer to install OpenCode.').toHaveCount(0)
+  await attachRegionScreenshot(page, CATALOG, [codexItem, addClaude], 'opencode-18-plugin-editor-provider-menu')
+  await page.keyboard.press('Escape')
 })
 
 const TOKENS = 'test_opencode_token_map_reads_session_messages'
@@ -171,16 +235,40 @@ test('test_opencode_token_map_reads_session_messages', async ({ playhouse }) => 
   const logs = join(playhouse.dataDirectory, 'opencode-request-logs')
   expect(existsSync(join(logs, `${sessionID}.jsonl`)), "The turn wrote its session's messages beside the store.").toBe(true)
 
-  // OUTSTANDING (the Token Stats modal is not ported to Electron yet): the native case goes back to
-  // the board, opens the task's Token Stats, checks the wasters section's
-  // token-stats-waster-0-label reads "read" and its Show opens raw-input-text-label "read" whose
-  // raw-input-text-line-1 holds "fixture build log line 0000: compiled module 0", checks the
-  // overhead section lists "System prompt, tool definitions and other context OpenCode does not
-  // return" and token-stats-agent-opencode/<child>, opens token-stats-raw-input-button, picks
-  // raw-input-scope-request and reads raw-input-request-number "Request 3 of 3",
-  // raw-input-request-exactness "Reconstructed" and a raw-input-request-note starting
-  // "Reconstructed: OpenCode resends the session's messages", with its four screenshots. What the
-  // modal shows is the token map the CLI reads below.
+  // Token Stats on the board: the build log is the largest waster and opens its full text, the
+  // overhead lists OpenCode's hidden system prompt and the subagent, and the latest request reads
+  // as reconstructed.
+  await page.getByTestId('back-to-board-button').click()
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
+  await openTokenStats(page, 'OpenCode token map')
+  await showSection(page, 'wasters')
+  await expectText(page, 'token-stats-waster-0-label', 'read')
+  await attachScreenshot(page, TOKENS, 'OpenCode wasters rank the build log first')
+  await page.getByTestId('token-stats-waster-0-show').click()
+  await expectText(page, 'raw-input-text-label', 'read')
+  const firstLine = page.getByTestId('raw-input-text-line-1')
+  await expect(firstLine, "The build log's full text opens from its waster row.").toBeVisible({ timeout: 10_000 })
+  expect(await textOf(firstLine), 'The first line is the log exactly as OpenCode returned it.').toContain('fixture build log line 0000: compiled module 0')
+  await attachScreenshot(page, TOKENS, 'Showing the OpenCode waster opens the build log')
+  await page.getByTestId('close-raw-input-button').click()
+  await showSection(page, 'overhead')
+  await expect(page.getByTestId('token-stats').getByText('System prompt, tool definitions and other context OpenCode does not return').first(),
+    "OpenCode's system prompt and tools show as one hidden-overhead line.").toBeVisible({ timeout: 5_000 })
+  await expect(page.getByTestId(`token-stats-agent-opencode/${child}`), "The subagent's child session is its own agent.").toBeAttached({ timeout: 5_000 })
+  await attachScreenshot(page, TOKENS, 'OpenCode overhead lists the hidden system prompt and the subagent')
+  await page.getByTestId('token-stats-raw-input-button').click()
+  const requestScope = page.getByTestId('raw-input-scope-request')
+  await expect(requestScope).toBeVisible({ timeout: 10_000 })
+  await requestScope.click()
+  await expectText(page, 'raw-input-request-number', 'Request 3 of 3')
+  await expectText(page, 'raw-input-request-exactness', 'Reconstructed')
+  expect(await textOf(page.getByTestId('raw-input-request-note')), 'The view says how the OpenCode request was rebuilt.')
+    .toMatch(/^Reconstructed: OpenCode resends the session's messages/)
+  await attachScreenshot(page, TOKENS, 'An OpenCode request rebuilt from the session\'s messages')
+  await page.getByTestId('close-raw-input-button').click()
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(page.getByTestId('token-stats')).toHaveCount(0, { timeout: 5_000 })
+
   const report = playhouse.cli('task', 'token-waste', taskID)
   const agents: any[] = report.agents ?? []
   expect(agents.map(agent => agent.id)).toEqual(['opencode', `opencode/${child}`])

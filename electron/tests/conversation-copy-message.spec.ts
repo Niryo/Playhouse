@@ -13,7 +13,7 @@ import { revealInConversation, scrollTranscriptUntilExists } from './support/tra
 const CASE = 'test_assistant_reply_copy_message_copies_full_markdown'
 
 // case-contract: test_assistant_reply_copy_message_copies_full_markdown | A reply whose Markdown holds a heading, bold text, a list, a pipe table and a fenced code block, which render as separate views a text selection cannot span, shows a Copy message button in its header only while the pointer is over that reply, its header or its body such as the table: with the reply still on screen, moving the pointer off it hides the button and hovering it reveals the button again. Clicking it places the reply's exact Markdown source on the pasteboard, table pipes, code fence and bold markers included, replacing what was there, and the button confirms the copy as Copied before returning to its resting state; the next reply's button copies only its own text. CLI/XPC history returns the same exact Markdown text for each reply, after a fresh read. Every provider's final reply renders through the one shared assistant reply view that holds the button and copies the message's stored text, so one representative provider (Codex) covers the case.
-test('test_assistant_reply_copy_message_copies_full_markdown', async ({ playhouse }) => {
+test('test_assistant_reply_copy_message_copies_full_markdown', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(180_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('success')
   const parent = useDefaultParent(playhouse)

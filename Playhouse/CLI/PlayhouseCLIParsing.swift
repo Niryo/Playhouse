@@ -329,13 +329,14 @@ extension PlayhouseCLI {
                 }
             case "move":
                 let flags = Array(tail.dropFirst(2))
-                guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes"]), Set(flags).count == flags.count else {
-                    throw CLIError.usage("Use: playhouse task move <task-id> <status> [--allow-unmerged] [--discard-changes]")
+                guard tail.count >= 2, Set(flags).isSubset(of: ["--allow-unmerged", "--discard-changes", "--skip-merge-check"]), Set(flags).count == flags.count else {
+                    throw CLIError.usage("Use: playhouse task move <task-id> <status> [--allow-unmerged] [--discard-changes] [--skip-merge-check]")
                 }
                 return BridgeRequest(command: "task.move", arguments: [
                     "taskID": .string(tail[0]), "status": .string(tail[1]),
                     "allowUnmergedPullRequests": .boolean(flags.contains("--allow-unmerged")),
-                    "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes"))
+                    "allowDiscardingUncommittedChanges": .boolean(flags.contains("--discard-changes")),
+                    "skipMergeVerification": .boolean(flags.contains("--skip-merge-check"))
                 ])
             case "pr":
                 let prUsage = "Use: playhouse task pr create|conflicts|status|resolve|sync|autopilot <task-id> [resolve-and-push|resolve-only|keep], playhouse task pr create <task-id> [--if-needed] [--title <title>] [--body <text>], playhouse task pr link <task-id> [--worktree <path>|--repo <path>] --url <pr-url>, playhouse task pr unlink <task-id> --url <pr-url>, playhouse task pr status <task-id> [--review-threads] [--shared], playhouse task pr autopilot <task-id> [--merge] [--reset-attempts] [--confirm-with <plugin-id>], or playhouse task pr mode <task-id> [set <manual|pr|green|merge>]"
@@ -1407,13 +1408,15 @@ extension PlayhouseCLI {
                 let arguments: [String: BridgeValue] = ["taskID": .string(tail[1])]
                 switch tail[0] {
                 case "begin":
-                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format"])
+                    let flags = try parseFlags(Array(tail.dropFirst(2)), valueFlags: ["--title", "--format", "--url"])
                     guard let title = flags["--title"]?.first, let format = flags["--format"]?.first else {
                         throw CLIError.usage("Artifact declarations require --title and --format.")
                     }
-                    return BridgeRequest(command: "conversation.artifact.begin", arguments: [
-                        "taskID": .string(tail[1]), "title": .string(title), "format": .string(format)
-                    ])
+                    var declaration = arguments
+                    declaration["title"] = .string(title)
+                    declaration["format"] = .string(format)
+                    if let url = flags["--url"]?.first { declaration["sourceURL"] = .string(url) }
+                    return BridgeRequest(command: "conversation.artifact.begin", arguments: declaration)
                 case "publish" where tail.count == 3:
                     return BridgeRequest(command: "conversation.artifact.publish", arguments: [
                         "taskID": .string(tail[1]), "artifactID": .string(tail[2])

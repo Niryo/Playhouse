@@ -424,7 +424,7 @@ extension LinuxUIFixture {
         try assert(skillInputs.count == 1, "One skill input is sent: \(skillInputs)")
         try assert(skillInputs.first?["type"] == "skill", "The input is a skill input.")
         try assert(skillInputs.first?["name"] == "repo-claude", "The input names repo-claude.")
-        try assert(resolvedPath(skillInputs.first?["path"] ?? "") == resolvedPath(worktree.appendingPathComponent(".claude/skills/repo-claude/SKILL.md").path),
+        try assert(skillInputs.first?["path"] == resolvedPath(worktree.appendingPathComponent(".claude/skills/repo-claude/SKILL.md").path),
                    "Codex receives a structured skill input naming the skill's SKILL.md.")
         let bridge = try unwrap(try runCLI(["skills", "bridge", "--task", taskID])["result"] as? [String: Any])
         let ownWrapper = URL(fileURLWithPath: try unwrap((bridge["codexLinks"] as? [[String: Any]])?.first?["link"] as? String)).deletingLastPathComponent()

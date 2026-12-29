@@ -11,11 +11,13 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import type { Snippet } from 'svelte'
 import type { ConversationActivity, ConversationEvent, ConversationRuntime, ConversationMessage, ConversationPage, Goal, Task, UserInputRequest } from '../../api'
-import { goalAchievements, goalCompletionAnchor, recordGoal, type GoalAchievement } from './goalAchievements'
+import { goalAchievements, goalCompletionAnchor, goalIsRecorded, recordGoal, reconcileGoalGeneration, type GoalAchievement } from './goalAchievements'
 import { buildTimeline, isActive, isAutomatic, latestTurnStartIndex, type Timeline } from './timeline'
 
 /** ConversationHistory.windowPageSize. */
 export const pageSize = 80
+/** TaskConversationView.openedConversationMessageCount. */
+const openedMessageCount = 6
 /** The messages a jump to an already loaded chat page renders from its first one (chatPageInitialMessageCount). */
 const chatPageInitialMessageCount = 6
 
@@ -37,6 +39,8 @@ export class TranscriptStore {
    * to a page reads only its window, mergeChatPageWindow); 0 at the newest messages.
    */
   laterCount = $state(0)
+  /** The newest turn's folded commentary, counted as an earlier page took its place. */
+  private newestFoldedCount = $state(0)
   /** A message the transcript scrolls to the top of the view (a page jump), or the bottom; the nonce repeats one. */
   scrollRequest = $state.raw<{ messageID?: string; nonce: number } | undefined>()
   /** The message at the top of the view, which the chat's page labels mark current. */
@@ -54,6 +58,16 @@ export class TranscriptStore {
   goalRevision = $state(0)
   /** When the followed turn began streaming here (the disclosure's Working for). */
   respondingSince = $state<number | undefined>()
+  private get respondingKey() { return `playhouse.responseStartedAt.${this.taskID}` }
+  /** The turn's start is kept while it runs, so a reopened task's Working for goes on counting (responseStartedAt). */
+  private beginResponding() {
+    this.respondingSince ??= Number(globalThis.localStorage?.getItem(this.respondingKey)) || Date.now()
+    globalThis.localStorage?.setItem(this.respondingKey, String(this.respondingSince))
+  }
+  private endResponding() {
+    this.respondingSince = undefined
+    globalThis.localStorage?.removeItem(this.respondingKey)
+  }
   /** Rows the reader expanded, by row key (`call:<id>`, `group:<id>`, `notice:<text>`, `disclosure`). */
   readonly expanded = new SvelteSet<string>()
   readonly collapsed = new SvelteSet<string>()
@@ -104,8 +118,12 @@ export class TranscriptStore {
   private streamed = new Set<string>()
   private seenConnection?: number
   private seenGoalTurns?: string
+  private seenGoalObserved = false
+  private seenGoalTurnEnds?: number
   private seenGoalState = 0
   private reads = 0
+  /** The read whose task record is shown: an opening read that answers late never replaces a newer one's. */
+  private taskRead = 0
   /** The watch waits for a turn another process holds (awaiting_turn). */
   private awaitingHeldTurn = false
 
@@ -147,13 +165,35 @@ export class TranscriptStore {
     this.startsEmpty = true
   }
 
+  /** The turn Codex ended since the goal was last seen unmet (turnCompletedTurnID): the one that met it. */
+  completedGoalTurnID: string | undefined
+  /** The turn that met the goal is still running; one that started after it (a queued follow-up) doesn't count for Codex, which names the turn. */
+  goalTurnPending(provider: string): boolean {
+    // Codex names the turn that ended, in the state that says so; a Claude goal is met by a turn
+    // that has ended and been read.
+    return provider === 'codex' ? !this.completedGoalTurnID && (this.turnActive || this.watching)
+      : this.turnActive || this.watching || this.localSends > 0
+  }
+
+  /** Whether this goal's achievement has its row already. */
+  goalIsRecorded(goal: Goal): boolean { return goalIsRecorded(this.taskID.toUpperCase(), goal) }
+
   /**
    * Keeps the goal's generation and, once it is met, records its "Goal achieved" row once after
    * the turn that met it (refreshGoalAfterTurn; on open, fallbackGoalCompletionAnchorID).
+   * While that turn has not ended (goalTurnPending) its answer may be missing: with `waitsForTurn` only the
+   * generation is kept until the turn ends. Returns false then, and the caller notes it again.
    */
-  noteGoal(goal: Goal, completedTurnID?: string) {
-    const next = recordGoal(this.taskID.toUpperCase(), goal, () => goalCompletionAnchor(this.messages, goal, completedTurnID))
+  noteGoal(goal: Goal, completedTurnID?: string, waitsForTurn = false): boolean {
+    if (goal.status === 'complete' && waitsForTurn) {
+      reconcileGoalGeneration(this.taskID.toUpperCase(), goal)
+      return false
+    }
+    // A streamed message gets another ID once it is recorded, which would leave the row without its anchor.
+    const recorded = this.messages.filter(message => !this.streamed.has(message.id))
+    const next = recordGoal(this.taskID.toUpperCase(), goal, () => goalCompletionAnchor(recorded, goal, completedTurnID))
     if (next) this.goalAchievements = next
+    return true
   }
 
   // An earlier page shown on its own never holds the newest turn (isBrowsingEarlierMessages), so
@@ -164,11 +204,20 @@ export class TranscriptStore {
     responding: this.laterCount === 0 && (this.watching || this.turnActive), continuingIDs: this.liveSteerIDs
   }))
 
+  /** Whether the newest turn has more messages than a conversation opens on, so it opens at its end (openingWindowStartID). */
+  get opensAtEnd(): boolean {
+    const { shown, latestTurnStartID } = this.timeline
+    const start = shown.findIndex(message => message.id === latestTurnStartID)
+    return start >= 0 && shown.length - start > openedMessageCount
+  }
+
   /** The scroll view's accessibility value: "Showing latest 80 of 200 messages" (TaskConversationTranscriptView). */
   get summary(): string {
     if (!this.loaded) return 'Loading conversation history'
-    if (this.laterCount > 0) return `Showing earlier ${this.messages.length} of ${this.messages.length + this.earlierCount + this.laterCount} messages`
-    return `Showing latest ${this.messages.length} of ${this.messages.length + this.earlierCount} messages`
+    // The newest turn's folded commentary isn't a message of the transcript (conversationMessages).
+    if (this.laterCount > 0) return `Showing earlier ${this.messages.length} of ${this.messages.length + this.earlierCount + this.laterCount - this.newestFoldedCount} messages`
+    const shown = this.timeline.shown.length
+    return `Showing latest ${shown} of ${shown + this.earlierCount} messages`
   }
 
   /**
@@ -223,9 +272,14 @@ export class TranscriptStore {
    * before and after it counted, and scrolling down reads on from its end.
    */
   async showPage(pageID: string, firstMessageID?: string) {
-    if (this.laterCount === 0) this.newestTurnID = lastTurnID(this.messages)
-    // A page among the loaded messages is shown without reading it again.
-    let first = firstMessageID && this.messages.some(message => message.id === firstMessageID) ? firstMessageID : undefined
+    if (this.laterCount === 0) {
+      this.newestTurnID = lastTurnID(this.messages)
+      this.newestFoldedCount = this.timeline.progress.length
+    }
+    // A page among the loaded messages is shown without reading it again, unless an earlier page's
+    // window ends inside it: the rest of the page would be missing below its first messages.
+    const at = this.messages.findIndex(message => message.id === firstMessageID)
+    let first = at >= 0 && (this.laterCount === 0 || at + chatPageInitialMessageCount <= this.messages.length) ? firstMessageID : undefined
     if (!first) {
       const read = ++this.reads
       const result = await window.playhouse.history(this.taskID, { limit: 40, page: pageID })
@@ -306,7 +360,17 @@ export class TranscriptStore {
     // Reads can overlap (a turn ending while another starts); only the latest one applies.
     const read = ++this.reads
     const result = await window.playhouse.history(this.taskID, { limit: pageSize, includeTask: opening })
-    if (this.disposed || !result.ok || read !== this.reads) return
+    if (this.disposed || !result.ok) return
+    if (read !== this.reads) {
+      // Only the opening read brings the reconciled task (a draft saved elsewhere, its provider):
+      // a read that overtook it has the newer messages but no task.
+      if (opening && result.value.task && read > this.taskRead) {
+        this.taskRead = read
+        this.task = result.value.task
+      }
+      return
+    }
+    if (result.value.task) this.taskRead = read
     this.apply(result.value, 'latest')
     if (!this.watching) this.follow()
   }
@@ -327,6 +391,8 @@ export class TranscriptStore {
     // The first state seen only sets the baseline: open() already read the page and follows a running turn.
     const first = !this.observedRuntime
     this.observedRuntime = true
+    // A turn that settled while the task was closed leaves no start for the next one.
+    if (first && !active) globalThis.localStorage?.removeItem(this.respondingKey)
     // A state over a new daemon connection (the daemon restarted) may follow changes this view
     // never heard of, such as output a reattached turn backfilled: read the newest page again.
     const reconnected = !first && runtime.connection !== this.seenConnection
@@ -339,8 +405,14 @@ export class TranscriptStore {
     // history (refreshGoalConversation, refreshGoalAfterTurn).
     const thread = this.task?.codexThreadID
     const goalTurns = `${runtime.goal.turnRevision}:${runtime.goal.turnCompletedRevision}`
-    const goalRevised = !first && goalTurns !== this.seenGoalTurns && !!thread && runtime.goal.observedThreadIDs.includes(thread)
+    // An ordinary turn (a queued follow-up) ends the observation as it starts, and one state can
+    // carry both that and the Goal turn's end, so a thread observed until now still counts.
+    const observed = !!thread && runtime.goal.observedThreadIDs.includes(thread)
+    const goalRevised = !first && goalTurns !== this.seenGoalTurns && (observed || this.seenGoalObserved)
+    this.seenGoalObserved = observed
     this.seenGoalTurns = goalTurns
+    if (goalRevised && runtime.goal.turnCompletedRevision !== this.seenGoalTurnEnds) this.completedGoalTurnID ??= runtime.goal.turnCompletedTurnID
+    this.seenGoalTurnEnds = runtime.goal.turnCompletedRevision
     // A Goal set, updated or cleared on this task's thread by another caller (thread/goal/updated
     // and thread/goal/cleared on the shared app-server) is read again too.
     const goalStateRevised = !first && runtime.goal.stateRevision !== this.seenGoalState && !!thread && runtime.goal.stateThreadID === thread
@@ -507,7 +579,7 @@ export class TranscriptStore {
       if (!followed) {
         followed = true
         this.watching = true
-        this.respondingSince ??= Date.now()
+        this.beginResponding()
       }
       this.event(update)
     }, () => {
@@ -520,7 +592,7 @@ export class TranscriptStore {
       this.awaitingHeldTurn = false
       this.streamID = undefined
       if (followed || was || awaited) {
-        this.respondingSince = undefined
+        this.endResponding()
         void this.refresh()
       } else if (this.turnActive && !this.disposed && this.stopRuntime) {
         // The daemon reports a turn this watch didn't find yet (it registers as it starts).
@@ -727,6 +799,54 @@ export class TranscriptStore {
     this.revision++
   }
 
+  /** The agent whose read-only conversation covers this one (selectedSubagent), with what was read of it. */
+  subagent = $state.raw<ConversationActivity | undefined>()
+  subagentHistory = $state.raw<ConversationPage | undefined>()
+  subagentError = $state<string | undefined>()
+  subagentLoading = $state(false)
+  private subagentRun = 0
+
+  /**
+   * Opens an agent's conversation (openSubagent): a running agent is read again every two seconds
+   * until it finishes, then once more so its final work and report show. A failed refresh keeps
+   * the work already shown.
+   */
+  openSubagent(activity: ConversationActivity) {
+    const run = ++this.subagentRun
+    this.subagent = activity
+    this.subagentHistory = undefined
+    this.subagentError = undefined
+    this.subagentLoading = true
+    if (!activity.childThreadID) return
+    void (async () => {
+      let running = true
+      while (running && run === this.subagentRun && !this.disposed) {
+        const current = this.activities.find(item => item.id === activity.id) ?? activity
+        running = isActive(current)
+        try {
+          const history = await window.playhouse.subagentHistory(this.taskID, $state.snapshot(current) as ConversationActivity)
+          if (run !== this.subagentRun) return
+          this.subagentHistory = history
+          this.subagentError = undefined
+        } catch (error) {
+          if (run !== this.subagentRun) return
+          if (!this.subagentHistory) this.subagentError = `Couldn't load this agent conversation: ${String(error).replace(/^Error: /, '')}`
+        }
+        this.subagentLoading = false
+        if (running) await new Promise(resolve => setTimeout(resolve, 2_000))
+      }
+    })()
+  }
+
+  /** Back returns to the parent conversation. */
+  closeSubagent() {
+    this.subagentRun++
+    this.subagent = undefined
+    this.subagentHistory = undefined
+    this.subagentError = undefined
+    this.subagentLoading = false
+  }
+
   /** The view closed: stop following, keep what was read for the next open. */
   close() {
     // A reopened conversation starts with its rows folded, as the native view is rebuilt.
@@ -734,6 +854,7 @@ export class TranscriptStore {
     this.collapsed.clear()
     // The model lists may change while the view is closed (a picker refresh); read them again.
     this.requestedModels.clear()
+    this.closeSubagent()
     this.stopRuntime?.()
     this.stopRuntime = undefined
     this.turnActive = false

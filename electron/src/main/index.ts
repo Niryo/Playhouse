@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, screen, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
 import { homedir, tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
+import { openOnDesktop, pinGTKTheme } from './gtk-theme'
 import { Terminals } from './terminal'
 import { registerUsageHandlers } from './usage-ipc'
 import { registerSkillsHandlers } from './skills'
@@ -17,7 +18,11 @@ import { loadPictureURL } from './images'
 import { LinuxPackageDesktop } from './linux-package'
 import { updateActions, Updates } from './updates'
 import { watchPaths, watchWorkspace } from './watch'
-import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
+import {
+  minimumSize, parseFrame, parsePosition, restoredBounds, settingsBounds, settingsHeight, trackFrame, windowTitle,
+  type SavedFrame, type SavedPosition
+} from './window'
+import { settingsTabs, type SettingsTab } from '../settingsTabs'
 import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
 import type { AgentUsageReport } from '../agents-types'
 
@@ -83,16 +88,19 @@ const preferencesFile = join(root, 'electron-preferences.json')
 /**
  * `taskSidebarCollapsed` and `terminalPanelWidth` mirror the native defaults of the same names (the
  * task sidebar hidden to its rail, the terminal panel's dragged width) but are this app's own, not
- * shared with the native app.
+ * shared with the native app. `appearance` is the daemon's setting as last read, for what is drawn
+ * before the daemon answers (gtk-theme.ts).
  */
-type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number }
+type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; settingsPosition?: SavedPosition; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number; appearance?: 'dark' | 'light' }
 const terminalWidth = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 100 && value <= 10_000 ? value : undefined
 function readPreferences(): Preferences {
   try {
     const value = JSON.parse(readFileSync(preferencesFile, 'utf8'))
     return {
       highlightNativeAtoms: value?.highlightNativeAtoms === true, windowFrame: parseFrame(value?.windowFrame),
-      taskSidebarCollapsed: value?.taskSidebarCollapsed === true, terminalPanelWidth: terminalWidth(value?.terminalPanelWidth)
+      settingsPosition: parsePosition(value?.settingsPosition),
+      taskSidebarCollapsed: value?.taskSidebarCollapsed === true, terminalPanelWidth: terminalWidth(value?.terminalPanelWidth),
+      appearance: value?.appearance === 'light' ? 'light' : 'dark'
     }
   } catch {
     return { highlightNativeAtoms: false }
@@ -104,6 +112,8 @@ function savePreferences(next: Preferences) {
   writeFileSync(preferencesFile + '.new', JSON.stringify(next), { mode: 0o600 })
   renameSync(preferencesFile + '.new', preferencesFile)
 }
+// After the profile above, whose environment the daemon runs with.
+pinGTKTheme(preferences.appearance ?? 'dark')
 
 // Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
 protocol.registerSchemesAsPrivileged([{ scheme: 'playhouse-artifact', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } }])
@@ -122,9 +132,9 @@ if (!primary) app.quit()
 
 function createWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({
-    ...options,
     // The window paints the board's color (the default dark appearance's) before the page does.
     backgroundColor: '#1e1e1e',
+    ...options,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: join(__dirname, '../preload/index.js')
@@ -176,6 +186,32 @@ function openCatalog() {
   }
   catalog = createWindow('catalog', { title: 'Plugin Catalog', width: 1000, height: 760, minWidth: 720, minHeight: 480 })
   return catalog
+}
+
+/**
+ * Settings… (Command-comma) on macOS: a window of its own over the board, which stays live behind
+ * it, as the native Settings scene. It takes the system's window material, which the page leaves
+ * uncovered, and reopens where it was last left. On Linux Settings is a page of the board's window
+ * (App.svelte), as in the GTK app.
+ */
+let settingsWindow: BrowserWindow | undefined
+function openSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show()
+    return
+  }
+  const board = BrowserWindow.getFocusedWindow()
+  const home = (board ? screen.getDisplayMatching(board.getBounds()) : screen.getPrimaryDisplay()).workArea
+  const win = createWindow('settings', {
+    ...settingsBounds(preferences.settingsPosition, settingsTabs.general.width, home), title: settingsTabs.general.title, show: false,
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    titleBarStyle: 'hidden', trafficLightPosition: { x: 9, y: 9 },
+    vibrancy: 'window', visualEffectState: 'followWindow', backgroundColor: '#00000000'
+  })
+  settingsWindow = win
+  win.on('closed', () => { if (settingsWindow === win) settingsWindow = undefined })
+  trackFrame(win, ({ x, y }) => savePreferences({ ...preferences, settingsPosition: { x, y } }))
+  win.once('ready-to-show', () => win.show())
 }
 
 /** The SF Symbol named `name` as a template image, at its natural size (macOS only). */
@@ -245,13 +281,6 @@ function quitWhenTheInstallerAsks() {
   process.on('SIGTERM', () => app.quit())
 }
 
-/** Sends an app command (a menu item the renderer carries out) to the focused board window. */
-function command(name: 'settings') {
-  const target = BrowserWindow.getFocusedWindow()
-  const win = target && boards.has(target) ? target : [...boards][0]
-  win?.webContents.send('command', name)
-}
-
 if (primary) app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
   // Nothing the window shows downloads a file: an artifact's links and media stay in its preview.
@@ -302,9 +331,25 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.renameTask(taskID, title)
   })
-  ipcMain.handle('delete-task', (event, taskID) => {
+  ipcMain.handle('delete-task', async (event, taskID) => {
     authorize(event)
-    return daemon.deleteTask(taskID)
+    const result = await daemon.deleteTask(taskID)
+    // As the native board's delete error, which names the diagnostic log that holds its details.
+    if (!result.ok) return { ...result, message: `${result.message}\n\nDiagnostic log: ${join(appProfile.request.dataDirectory, 'Diagnostics.jsonl')}` }
+    return result
+  })
+  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the daemon's one-time
+  // lifecycle rollout kept, which the board reports once; reading the notice removes it.
+  ipcMain.handle('take-lifecycle-reset-notice', event => {
+    authorize(event)
+    const notice = join(appProfile.request.dataDirectory, 'task-lifecycle-v2-notice.json')
+    try {
+      const paths = JSON.parse(readFileSync(notice, 'utf8'))
+      rmSync(notice, { force: true })
+      return Array.isArray(paths) ? paths.filter((path): path is string => typeof path === 'string') : []
+    } catch {
+      return []
+    }
   })
   ipcMain.handle('start-task', (event, taskID) => {
     authorize(event)
@@ -416,7 +461,7 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('open-external', async (event, url) => {
     authorize(event)
     if (typeof url !== 'string' || !/^https:\/\/[^\s]+$/.test(url) || url.length > 4096) throw Error('Invalid URL')
-    await shell.openExternal(url)
+    await openOnDesktop(() => shell.openExternal(url))
   })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)
@@ -437,7 +482,14 @@ if (primary) app.whenReady().then(() => {
     }
     // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
     const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
-    return { title, debug: !app.isPackaged, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20 }
+    // PullRequestModeService.pollInterval: three minutes between looks while checks run.
+    const poll = Number(process.env.PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS || NaN)
+    return {
+      title, debug: !app.isPackaged, prPollSeconds: Number.isFinite(poll) && poll > 0 ? poll : 180, prCheckCooldownSeconds: Number.isFinite(cooldown) && cooldown >= 0 ? cooldown : 20,
+      // A test that isn't about the folder prompt starts on a usable board without a folder. Like the
+      // native app's DEBUG switch for this (PLAYHOUSE_E2E_DEFAULT_PARENT_FOLDER), a release ignores it.
+      asksForFolder: packaged || process.env.PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT !== '1'
+    }
   })
   // The Linux title bar's window buttons and its double-click, and the board's minimum width,
   // which grows while the standalone chat is open, as the native window's.
@@ -568,11 +620,21 @@ if (primary) app.whenReady().then(() => {
     }
     savePreferences({ ...preferences, ...update })
   })
-  ipcMain.handle('settings', event => {
+  ipcMain.handle('settings', async event => {
     authorize(event)
-    return daemon.settings()
+    const settings = await daemon.settings()
+    // What the system draws for the app (help tags, menus, panels) follows the saved appearance too,
+    // not the system's; the window reads the settings again whenever they change. GTK's on Linux
+    // follow at the next launch (gtk-theme.ts).
+    if (nativeTheme.themeSource !== settings.appearance) nativeTheme.themeSource = settings.appearance
+    if (preferences.appearance !== settings.appearance) {
+      savePreferences({ ...preferences, appearance: settings.appearance })
+      // The window that noticed the change tells the others, so the board and Settings change together.
+      for (const win of BrowserWindow.getAllWindows()) if (win.webContents !== event.sender) win.webContents.send('changed')
+    }
+    return settings
   })
-  // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
+  // Settings: its values, the system prompts and each change (validated in main/settings.ts).
   ipcMain.handle('general-settings', event => {
     authorize(event)
     return daemon.generalSettings()
@@ -584,6 +646,37 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('change-setting', (event, operation) => {
     authorize(event)
     return daemon.changeSetting(operation)
+  })
+  // The Settings window takes its tab's title and width, keeping its top left corner, as natively.
+  ipcMain.handle('show-settings-tab', (event, tab) => {
+    authorize(event)
+    if (typeof tab !== 'string' || !Object.hasOwn(settingsTabs, tab)) throw Error('Unknown settings tab')
+    if (!settingsWindow || settingsWindow.isDestroyed() || settingsWindow.webContents !== event.sender) return
+    const { title, width } = settingsTabs[tab as SettingsTab]
+    settingsWindow.setTitle(title)
+    if (settingsWindow.getBounds().width !== width) settingsWindow.setBounds({ ...settingsWindow.getBounds(), width, height: settingsHeight }, true)
+  })
+  // Whether the Tab key reaches every control (System Settings ▸ Keyboard ▸ Keyboard navigation).
+  ipcMain.handle('keyboard-navigation', event => {
+    authorize(event)
+    return process.platform === 'darwin' && (systemPreferences.getUserDefault('AppleKeyboardUIMode', 'integer') & 2) !== 0
+  })
+  // A pop-up button's menu: the system's own, with its checked item's top left corner at the point.
+  ipcMain.handle('pop-up-menu', (event, items, x, y) => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || ![x, y].every(value => typeof value === 'number' && Number.isFinite(value)) || !Array.isArray(items) ||
+        items.length === 0 || items.length > 200 || !items.every(item => typeof item?.value === 'string' && typeof item.label === 'string')) throw Error('Invalid menu')
+    return new Promise<string | null>(done => {
+      const menu = Menu.buildFromTemplate(items.map(item => ({
+        label: item.label, type: 'checkbox' as const, checked: item.checked === true, click: () => done(item.value)
+      })))
+      menu.popup({
+        window, x: Math.round(x), y: Math.round(y), positioningItem: Math.max(0, items.findIndex(item => item.checked === true)),
+        // The menu can close just before its item's click arrives.
+        callback: () => setTimeout(() => done(null), 100)
+      })
+    })
   })
   ipcMain.handle('symbol', (event, name) => {
     authorize(event)
@@ -618,13 +711,17 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return daemon.toolCalls(taskID, group, offset)
   })
+  ipcMain.handle('subagent-history', (event, taskID, activity) => {
+    authorize(event)
+    return daemon.subagentHistory(taskID, activity)
+  })
   // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
   ipcMain.handle('open-link', (event, url) => {
     authorize(event)
     if (typeof url !== 'string' || url.length > 8192) return
     let parsed: URL
     try { parsed = new URL(url) } catch { return }
-    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void shell.openExternal(parsed.toString())
+    if (['http:', 'https:', 'mailto:'].includes(parsed.protocol)) void openOnDesktop(() => shell.openExternal(parsed.toString()))
   })
   ipcMain.handle('artifacts', (event, taskID) => {
     authorize(event)
@@ -782,10 +879,11 @@ if (primary) app.whenReady().then(() => {
       return focused && boards.has(focused) ? focused : [...boards][0]
     }
   })
-  ipcMain.handle('open-plugins-menu', event => {
+  // The Linux title bar draws the Plugins menu itself: its rows, and the one chosen.
+  ipcMain.handle('plugins-menu', event => { authorize(event); return pluginHost.rows(openCatalog) })
+  ipcMain.handle('choose-plugins-menu-item', (event, id: unknown) => {
     authorize(event)
-    const window = BrowserWindow.fromWebContents(event.sender)
-    if (window) Menu.buildFromTemplate(pluginHost.menu(openCatalog)).popup({ window })
+    if (typeof id === 'string') pluginHost.choose(id, openCatalog)
   })
   function buildMenu() { Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
@@ -794,7 +892,7 @@ if (primary) app.whenReady().then(() => {
       { id: 'check-for-updates', label: 'Check for Updates…', toolTip: 'Check GitHub for a newer Playhouse release',
         enabled: updates.state.release && !updates.state.working, click: () => void updates.perform('check') },
       { type: 'separator' as const },
-      { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: () => command('settings') },
+      { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: openSettings },
       { type: 'separator' as const }, { role: 'services' as const }, { type: 'separator' as const },
       { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
       { type: 'separator' as const }, { role: 'quit' as const }
@@ -856,7 +954,7 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     const result = await daemon.agentAccount(action, provider)
     const url = result.ok ? result.value.loginURL : undefined
-    if (url && /^https?:\/\/[^\s]+$/.test(url)) void shell.openExternal(url).catch(error => console.warn(String(error)))
+    if (url && /^https?:\/\/[^\s]+$/.test(url)) void openOnDesktop(() => shell.openExternal(url)).catch(error => console.warn(String(error)))
     void refreshUsage()
     return result
   })
@@ -897,16 +995,26 @@ if (primary) app.whenReady().then(() => {
   const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
   void appEvent('app.launched')
   let focused = false
-  app.on('browser-window-focus', () => {
+  let focusedWindow: BrowserWindow | undefined
+  let leaving: NodeJS.Timeout | undefined
+  app.on('browser-window-focus', (_event, window) => {
+    focusedWindow = window
+    // Moving between the app's own windows isn't coming back to the app.
+    clearTimeout(leaving)
+    leaving = undefined
     if (focused) return
     focused = true
     void appEvent('app.focus')
     // The windows' mounted plugin surfaces hear it too (PluginSurfaceView), as `.phOnAppActivation` raises it.
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('app-focus')
   })
-  app.on('browser-window-blur', () => {
-    // Moving between the app's own windows isn't coming back to the app.
-    setTimeout(() => { focused = BrowserWindow.getFocusedWindow() !== null }, 0)
+  app.on('browser-window-blur', (_event, window) => {
+    // Another window of the app already has the focus.
+    if (window !== focusedWindow) return
+    // No other window of the app took the focus. getFocusedWindow can still name the window losing
+    // it here, so only the events decide; otherwise the app would never seem to have left.
+    clearTimeout(leaving)
+    leaving = setTimeout(() => { leaving = undefined; focused = false }, 100)
   })
 })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

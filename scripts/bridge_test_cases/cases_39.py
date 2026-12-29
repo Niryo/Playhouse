@@ -26,9 +26,10 @@ class BridgeTestCases39:
         self.assert_success(self.call_cli("schedule", "tick", "--now", now.strftime("%Y-%m-%dT%H:%M:%SZ"),
                                          extra_environment=environment)[0])
 
-    def subscribe_events(self, subscription):
-        """An events.subscribe connection with `subscription`'s arguments, as the Electron window opens one."""
-        connection = self.open_bridge_connection(arguments.service_name)
+    def subscribe_events(self, subscription, service=None):
+        """An events.subscribe connection with `subscription`'s arguments, as the Electron window opens one, to
+        the suite's daemon or `service`'s."""
+        connection = self.open_bridge_connection(service or arguments.service_name)
         payload = json.dumps({
             "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe", "arguments": subscription,
             "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
@@ -39,11 +40,15 @@ class BridgeTestCases39:
 
     def event_types(self, connection, seconds, until):
         """The event types `connection` hears within `seconds`, stopping early once `until` arrives."""
+        return [event.get("type") for event in self.bridge_events(connection, seconds, until)]
+
+    def bridge_events(self, connection, seconds, until=None):
+        """The events `connection` hears within `seconds`, stopping early once one of type `until` arrives."""
         connection.settimeout(0.2)
         # What a previous read left of a frame stays with its connection.
         buffers = self.__dict__.setdefault("_event_buffers", {})
-        types, buffer, deadline = [], buffers.get(id(connection), b""), time.monotonic() + seconds
-        while time.monotonic() < deadline and until not in types:
+        events, buffer, deadline = [], buffers.get(id(connection), b""), time.monotonic() + seconds
+        while time.monotonic() < deadline and (until is None or until not in [event.get("type") for event in events]):
             try:
                 chunk = connection.recv(65536)
             except socket.timeout:
@@ -56,9 +61,9 @@ class BridgeTestCases39:
                 message = json.loads(buffer[4:4 + length])
                 buffer = buffer[4 + length:]
                 if message.get("kind") == "event":
-                    types.append(message["value"].get("type"))
+                    events.append(message["value"])
         buffers[id(connection)] = buffer
-        return types
+        return events
 
     def wait_for_monitor_settlement(self, monitor_id, environment=None):
         def settled():
@@ -74,7 +79,7 @@ class BridgeTestCases39:
         # The login item that runs monitors while the app is closed: a test build registers none,
         # so no window shows the Login Items notice.
         agent = self.assert_success(self.call_cli("schedule", "agent")[0])
-        self.assertEqual(agent, {"status": "unavailable", "needsLoginItemsApproval": False})
+        self.assertEqual(agent, {"status": "unavailable", "needsLoginItemsApproval": False, "hasScheduledWork": False})
         self.call_cli("schedule", "agent", "extra", expected_status=2)
         config = self.monitor_config().read_text(encoding="utf-8")
         monitor = self.assert_success(self.call_cli(
@@ -83,6 +88,7 @@ class BridgeTestCases39:
         monitor_id = monitor["id"]
         self.assertTrue(monitor["enabled"])
         self.assertEqual(monitor["configuration"]["timeoutSeconds"], 600)
+        self.assertTrue(self.assert_success(self.call_cli("schedule", "agent")[0])["hasScheduledWork"])
         saved_config = self.monitor("get", monitor_id)["configuration"]
         submitted_config = json.loads(config)
         for field in ("intervalSeconds", "stopCondition", "action"):

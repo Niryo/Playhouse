@@ -60,9 +60,11 @@ package final class OpenCodeTurn {
     private var executionGeneration = 0
     private var deferredResync = false
     package var usage = ConversationTokenUsage()
+    /// The latest model request's failure. OpenCode retries some failures (a lost connection, a rate
+    /// limit) with a new request, which then decides how the turn ends.
     package var stepError: (type: String, message: String)?
     /// A failed model request that hit the provider's rate or usage limit (HTTP 429), and the
-    /// reset its `retry-after` or `x-ratelimit-reset` header named.
+    /// reset it named (`noteUsageLimit`).
     package var usageLimit: (hit: Bool, resetsAt: Date?) = (false, nil)
     package var pendingQuestion: PendingQuestion?
     package var pendingUserInputRequest: ConversationUserInputRequest?
@@ -167,7 +169,7 @@ package final class OpenCodeTurn {
     /// Adds input to the running execution through the session's inbox, which OpenCode delivers
     /// at the agent's next step without cancelling the work in flight.
     package func steer(text: String, imageDataURLs: [String]) async throws -> Bool {
-        guard !finished, started else { return false }
+        guard try await promptDelivered() else { return false }
         // What OpenCode wrote before this input is recorded above it.
         recordHeldAnswer()
         var body = OpenCodeLaunch.promptBody(text: text, imageDataURLs: imageDataURLs)
@@ -181,6 +183,20 @@ package final class OpenCodeTurn {
         }
         PlayhouseDiagnostics.record("opencode.turn.steered", fields: diagnosticFields(["imageCount": String(imageDataURLs.count)]))
         return true
+    }
+
+    /// OpenCode accepts a prompt before it delivers it to an execution. A steer sent in that gap
+    /// waits for the delivery and joins the turn; one for a turn that ends instead is not taken,
+    /// and one whose turn the user stopped is stopped with it, so it never runs as its own turn.
+    private func promptDelivered() async throws -> Bool {
+        if started || finished { return !finished }
+        PlayhouseDiagnostics.record("opencode.turn.steer_waiting", fields: diagnosticFields([:]))
+        let deadline = ContinuousClock.now + .seconds(15)
+        while !started, !finished, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if wasInterrupted { throw ConversationTurnLaunch.stoppedBeforeStart }
+        return started && !finished
     }
 
     private func finishPendingPromptRequest() {
@@ -339,15 +355,17 @@ package final class OpenCodeTurn {
             }
         case "session.tool.input.started", "session.tool.called", "session.tool.progress", "session.tool.success", "session.tool.failed":
             handleTool(type, data)
+        case "session.step.started":
+            noteStep(error: nil)
         case "session.step.ended":
+            // A rebuild that read its messages before this request started may have brought an
+            // earlier one's failure back.
+            noteStep(error: nil)
             if let tokens = data["tokens"] as? [String: Any] { addUsage(tokens) }
             owner?.requestLogStepEnded(sessionID, connection: connection)
         case "session.step.failed":
             if let tokens = data["tokens"] as? [String: Any] { addUsage(tokens) }
-            if let error = data["error"] as? [String: Any] {
-                stepError = (error["type"] as? String ?? "", error["message"] as? String ?? "OpenCode's model request failed.")
-                noteUsageLimit(error)
-            }
+            if let error = data["error"] as? [String: Any] { noteStep(error: error) }
         case "session.execution.succeeded":
             Task { await self.executionEnded(.succeeded) }
         case "session.execution.interrupted":
@@ -428,14 +446,26 @@ package final class OpenCodeTurn {
         }
     }
 
-    /// Records a 429 model error and the reset its response headers name.
+    /// Records the latest model request's failure, or clears an earlier request's once another starts or ends.
+    private func noteStep(error: [String: Any]?, at time: Date = .now) {
+        stepError = nil
+        usageLimit = (false, nil)
+        guard let error else { return }
+        stepError = (error["type"] as? String ?? "", error["message"] as? String ?? "OpenCode's model request failed.")
+        noteUsageLimit(error, now: time)
+    }
+
+    /// Records a 429 model error and the reset it names: OpenCode 2.4's `retryAfterMs`, or the
+    /// response headers of a release that passes them on.
     package func noteUsageLimit(_ error: [String: Any], now: Date = .now) {
         let status = AgentUsageParsing.number(error["statusCode"] ?? error["status"])
         guard status == 429 || (error["type"] as? String ?? "").contains("rate_limit") || usageLimit.hit else { return }
         let headers = ((error["responseHeaders"] ?? error["headers"]) as? [String: Any] ?? [:])
             .reduce(into: [String: Any]()) { $0[$1.key.lowercased()] = $1.value }
         var resetsAt = usageLimit.resetsAt
-        if let seconds = AgentUsageParsing.number(headers["retry-after"]), seconds > 0 {
+        if let milliseconds = AgentUsageParsing.number(error["retryAfterMs"]), milliseconds > 0 {
+            resetsAt = now.addingTimeInterval(milliseconds / 1000)
+        } else if let seconds = AgentUsageParsing.number(headers["retry-after"]), seconds > 0 {
             resetsAt = now.addingTimeInterval(seconds)
         } else if let reset = AgentUsageParsing.timestamp(headers["x-ratelimit-reset"] ?? headers["anthropic-ratelimit-unified-reset"]) {
             resetsAt = Date(timeIntervalSince1970: reset)
@@ -677,6 +707,9 @@ package final class OpenCodeTurn {
             guard afterPrompt else { continue }
             switch message["type"] as? String {
             case "assistant":
+                let time = message["time"] as? [String: Any]
+                let ended = AgentUsageParsing.timestamp(time?["completed"] ?? time?["created"])
+                noteStep(error: message["error"] as? [String: Any], at: ended.map { Date(timeIntervalSince1970: $0) } ?? .now)
                 let messageID = message["id"] as? String ?? UUID().uuidString
                 var ordinal = 0
                 for part in message["content"] as? [[String: Any]] ?? [] {

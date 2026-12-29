@@ -22,7 +22,8 @@ if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   printf 'The Electron package requires a major.minor.patch version.\n' >&2
   exit 2
 fi
-[[ "$(dpkg --print-architecture)" == arm64 ]] || { echo 'The Electron package ships for arm64 only.' >&2; exit 2; }
+architecture="$(dpkg --print-architecture)"
+[[ "$architecture" == arm64 || "${PLAYHOUSE_AMD64_FIXTURE:-}:$architecture:$channel:$commit:$(uname -m)" == 1:amd64:stable:local-update-fixture:x86_64 ]] || { echo 'The Electron package ships for arm64 only.' >&2; exit 2; }
 for input in runtime/electron headers/include/node/node_api.h app/out/main/index.js node-pty/src/unix/pty.cc node-pty/node-addon-api/napi.h; do
   [[ -e "$inputs/$input" ]] || { printf 'Missing Electron package input: %s\n' "$input" >&2; exit 2; }
 done
@@ -42,7 +43,7 @@ target="$root/usr/lib/playhouse-electron"
 bin="$target/resources/bin"
 install -d "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib" "$root/usr/share/applications" \
   "$root/usr/share/icons/hicolor/512x512/apps" "$root/usr/share/doc/playhouse-electron"
-cp -R "$inputs/runtime" "$target"
+cp -R "$inputs/runtime/." "$target"
 mv "$target/electron" "$target/playhouse-electron"
 rm -f "$target/resources/default_app.asar"
 # Chromium's setuid sandbox helper, as electron-builder's package installs it.
@@ -101,7 +102,7 @@ Priority: optional
 Maintainer: Playhouse <Niryo@users.noreply.github.com>
 
 Package: playhouse-electron
-Architecture: arm64
+Architecture: $architecture
 Description: Desktop workspace for coding agents
 CONTROL
 depends="$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info \
@@ -116,7 +117,7 @@ install_size="$(du -sk "$root/usr" | cut -f1)"
 cat >"$root/DEBIAN/control" <<CONTROL
 Package: playhouse-electron
 Version: $version
-Architecture: arm64
+Architecture: $architecture
 Section: devel
 Priority: optional
 Maintainer: Playhouse <Niryo@users.noreply.github.com>
@@ -128,6 +129,6 @@ Description: Desktop workspace for coding agents (Electron)
  This is the Electron app; it installs beside the native playhouse package.
 CONTROL
 install -d "$output"
-deb="$output/playhouse-electron_${version}_arm64.deb"
+deb="$output/playhouse-electron_${version}_${architecture}.deb"
 dpkg-deb --build --root-owner-group "$root" "$deb"
 dpkg-deb --info "$deb"

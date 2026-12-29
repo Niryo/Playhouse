@@ -6,8 +6,7 @@ import { expect, test } from './support/playhouse'
 import { pluginContextSource, pluginsFolder, pluginText, refreshPlugins, writeInstalledPlugin } from './support/plugins'
 import { clickPluginAction, draftsFolder, expectPluginRow, pluginMode, pluginSessions } from './support/pluginMenus'
 import { openTask } from './support/transcript'
-import { noTurnIsRunning } from './support/transcript-history'
-import { visibleText } from './support/transcript-live'
+import { visibleText, noTurnIsRunning } from './support/transcript-live'
 import { killDaemon } from './support/transcript-resume'
 
 /**
@@ -139,7 +138,7 @@ test('test_plugin_authoring_task_starts_with_placement_and_skill', async ({ play
   async function sendPreviewTurn(value: string) {
     const message = 'plugin-preview-fixture ' + JSON.stringify({ folder: join(draftsFolder(playhouse), pluginID), text: value })
     // A draft shows Send even while a turn runs, so wait for idle before typing it.
-    await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 20_000, message: 'The previous preview turn should finish first.' }).toBe(true)
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 20_000, message: 'The previous preview turn should finish first.' }).toBe(true)
     await el('message-composer').click()
     await page.keyboard.press('ControlOrMeta+a')
     await page.keyboard.press('Backspace')
@@ -213,7 +212,7 @@ test('test_plugin_authoring_task_starts_with_placement_and_skill', async ({ play
   await preview.getByTestId('plugin-upper').click()
   await expect.poll(previewValue, { timeout: 10_000 }).toBe('FRESH DRAFT')
   await previewComposer.click()
-  await page.keyboard.press('Meta+ArrowLeft')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home')
   for (let index = 0; index < 5; index++) await page.keyboard.press('Shift+ArrowRight')
   await expect.poll(() => previewText('plugin-selection'), { timeout: 10_000 }).toBe('FRESH')
   await preview.getByTestId('plugin-insert').click()
@@ -222,6 +221,7 @@ test('test_plugin_authoring_task_starts_with_placement_and_skill', async ({ play
   await page.keyboard.type('other')
   expect(await composerText(page)).toContain('other')
   await preview.getByTestId('plugin-focus').click()
+  await expect(preview.getByRole('textbox', { name: 'Preview message' }), 'The plugin focuses its composer.').toBeFocused({ timeout: 10_000 })
   await page.keyboard.type('?')
   await expect.poll(async () => (await previewValue()).includes('?'), { timeout: 10_000 }).toBe(true)
 
@@ -305,7 +305,7 @@ test('test_plugin_authoring_codex_instructions_resume', async ({ playhouse }) =>
   await expect.poll(() => {
     try { return playhouse.cli('plugin', 'edit', '--id', pluginID).task?.status } catch { return undefined }
   }, { timeout: 30_000, message: 'The first turn settles before resuming.' }).not.toBe('In Progress')
-  await expect.poll(() => noTurnIsRunning(playhouse), { timeout: 30_000 }).toBe(true)
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
   await attachScreenshot(page, CODEX, 'Codex plugin editor after its first turn')
   await killDaemon(playhouse)
   await composer.click()

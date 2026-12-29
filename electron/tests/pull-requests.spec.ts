@@ -7,9 +7,12 @@ import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragToDone } from './support/board'
 import { git } from './support/git'
 import { holdLock, taskOperationLock } from './support/locks'
-import { decodePNG } from './support/pixels'
+import { openMonitors } from './support/monitorsPage'
+import { decodePNG, inkWidth } from './support/pixels'
+import { activateOtherAppThenReturn } from './support/screen'
 import { expect, repositoryRoot, test, type Playhouse } from './support/playhouse'
 import { completeTaskWithFixtureAnswers } from './support/turns'
+import { settleFixturePrompt } from './support/transcript'
 
 /**
  * Pull requests on the board, the task header and the Done archive (PlayhouseUITests+Cases03,
@@ -17,8 +20,8 @@ import { completeTaskWithFixtureAnswers } from './support/turns'
  * requests opened outside Playhouse, creating them from the card, the Review probe's colours,
  * cooldown and failure alert, and the archived task's links. Every GitHub call goes to the gh
  * fixture (scripts/fixtures/gh-fixture.sh). Pull requests are owned by Playhouse, not a provider:
- * the one provider turn each case runs (the Codex fixture, through the CLI as Electron 08/09 port
- * the composer) only gives the task its started worktree, so one representative provider covers it.
+ * the one provider turn each case runs (the Codex fixture, sent from the task's composer) only gives
+ * the task its started worktree, so one representative provider covers it.
  */
 
 type Row = Record<string, any>
@@ -44,6 +47,7 @@ async function openTask(page: Page, id: string, title: string) {
   // The card's chrome takes the press above its pass-through title; press it where the title is.
   await page.getByTestId(`task-card-${id}`).click({ position: { x: 24, y: 20 } })
   await expect(page.getByTestId('task-view-title')).toHaveText(title, { timeout: 10_000 })
+  await settleFixturePrompt(page)
 }
 
 async function backToBoard(page: Page) {
@@ -64,16 +68,6 @@ async function launch(playhouse: Playhouse): Promise<{ app: ElectronApplication;
   return { app, page }
 }
 
-/**
- * activateOtherAppThenReturn: the window loses focus and gets it back. A synthetic pair of window
- * events, since the virtual screens the suite runs on can't reliably move focus to another app.
- */
-async function refocus(page: Page) {
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('blur'))
-    window.dispatchEvent(new Event('focus'))
-  })
-}
 
 /**
  * Waits for the board's in-flight pull request probes to finish: the gh fixture's detect log
@@ -174,6 +168,26 @@ async function expectHelpAndHand(control: Locator, help: string) {
 }
 
 /**
+ * assertPointingHandCursor's first steps: the pointer resting on the control keeps the hand for as
+ * long as its help would take to show, read from whatever the page draws under the pointer.
+ */
+async function expectHandStays(page: Page, control: Locator, name: string) {
+  let box = (await control.boundingBox())!
+  const cursor = () => page.evaluate(([x, y]) => {
+    const element = document.elementFromPoint(x, y)
+    return element ? getComputedStyle(element).cursor : 'none'
+  }, [box.x + box.width / 2, box.y + box.height / 2])
+  // The board can still move the card a moment after its turn ends, so the pointer goes to where it is now.
+  await expect.poll(async () => {
+    await control.hover()
+    box = (await control.boundingBox())!
+    return cursor()
+  }, { timeout: 5_000, message: `${name} should show the pointing hand.` }).toBe('pointer')
+  await page.waitForTimeout(1_500)
+  expect(await cursor(), `${name} should keep the pointing hand while the pointer stays on it.`).toBe('pointer')
+}
+
+/**
  * assertPullRequestNumberColor: the number's drawn colour, green open or passing (--ph-color-green),
  * red failing or conflicted (--ph-color-red), purple merged and grey closed, judged by hue dominance.
  */
@@ -200,6 +214,22 @@ async function expectNumberColor(link: Locator, state: 'open' | 'green' | 'red' 
       const { text } = await drawn()
       throw new Error(`${name} pull request's number is ${hue}: ${text}.\n${error}`)
     })
+}
+
+/**
+ * assertPointingHandCursor's last step: clear of the window's top edge, the title bar shows the
+ * arrow, neither the hand nor a resize cursor (the cursor the page draws at that point).
+ */
+async function expectTitleBarArrow(page: Page) {
+  const [width, height] = await page.evaluate(() => [innerWidth, innerHeight])
+  const point = { x: width / 2, y: Math.max(4, height * 0.02) }
+  await page.mouse.move(point.x, point.y)
+  const over = await page.evaluate(({ x, y }) => {
+    const element = document.elementFromPoint(x, y)
+    return { cursor: element ? getComputedStyle(element).cursor : 'none', bar: element?.closest('[data-testid="window-title-bar"]') !== null }
+  }, point)
+  expect(over.bar, "The window's top edge is its title bar.").toBe(true)
+  expect(['auto', 'default'], `The window's title bar should show the arrow, not the pointing hand: ${over.cursor}.`).toContain(over.cursor)
 }
 
 /** frame.insetBy(dx: -1, dy: -1).contains(other) */
@@ -475,7 +505,8 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
 
   const notPullRequest = playhouse.cliFailure(...link, 'https://github.com/playhouse-test/linked/issues/731')
   expect([notPullRequest.status, notPullRequest.code]).toEqual([2, 'invalid_argument'])
-  expect(playhouse.cliFailure(...link, base + '799').status).toBe(1)
+  const notFound = playhouse.cliFailure(...link, base + '799')
+  expect([notFound.status, notFound.ok]).toEqual([1, false])
   expect(linkedNumbers(playhouse, taskID), 'Failed links change nothing.').toEqual([])
 
   const linked = playhouse.cli(...link, base + '731')
@@ -596,10 +627,13 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
   const done = playhouse.cli('task', 'move', taskID, 'Done', '--allow-unmerged')
   expect(done.status).toBe('Done')
   expect(((done.linkedPullRequests ?? []) as Row[]).map(row => row.number), 'The Done task keeps its link-only pull request listed.').toEqual([736])
-  // Through the CLI: the Monitors page belongs to the monitors port (Electron 14).
+  await openMonitors(page)
+  await expect(page.getByTestId(`monitor-unread-${mergedEvent}`), "The Monitors page shows the confirmed merge's unread run.").toBeVisible({ timeout: 10_000 })
   expect(playhouse.cli('monitor', 'get', mergedEvent).unreadCount).toBe(1)
   expect((playhouse.cli('monitor', 'history', mergedEvent) as Row[]).map(entry => entry.message)).toEqual(['Poll action ran'])
+  await expect(page.getByTestId(`monitor-status-${closedEvent}`), 'A closed unmerged link emits no merge event.').toContainText('Never run', { timeout: 5_000 })
   expect(playhouse.cli('monitor', 'get', closedEvent).lastRun ?? null, 'A closed unmerged link emits no merge event.').toBeNull()
+  await attachScreenshot(page, BY_URL, 'only-the-confirmed-linked-pull-request-merge-woke-its-monitor')
 })
 
 const FAILURE = 'test_task_pr_create_reports_real_gh_failure'
@@ -642,10 +676,11 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
     const context = document.createElement('canvas').getContext('2d')!
     const style = getComputedStyle(element)
     context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
-    return { ink: element.getBoundingClientRect().width, text: context.measureText('PR').width, clipped: element.scrollWidth > element.clientWidth + 0.5 }
+    return { text: context.measureText('PR').width, clipped: element.scrollWidth > element.clientWidth + 0.5 }
   })
   expect(labelFits.clipped, 'The PR button should not clip its label.').toBe(false)
-  expect(labelFits.ink, `The PR button should draw its full PR label: ${labelFits.ink} for ${labelFits.text}.`).toBeGreaterThanOrEqual(labelFits.text * 0.8)
+  const ink = inkWidth(decodePNG(await label.screenshot({ scale: 'css', animations: 'disabled' })))
+  expect(ink, `The PR button should draw its full PR label: ${ink} for ${labelFits.text}.`).toBeGreaterThanOrEqual(labelFits.text * 0.8)
   await attachScreenshot(page, FAILURE, 'active-card-shows-the-full-pr-button')
   // The button is the built-in pull requests plugin's, an inline task card plugin.
   const plugin = (playhouse.cli('plugin', 'list').plugins as Row[]).find(item => item.id === 'pull-requests')!
@@ -654,20 +689,25 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   expect(plugin.builtIn).toBe(true)
   expect(plugin.enabled).toBe(true)
   // The control sits on its own last row, below the title and the time row, on the right; Backlog had no such row.
-  // (The card's time row stands in for the native token counter, which joins with its own port.)
+  // The time row holds the card's date and its token counter, as the native case measures it.
+  const counter = page.getByTestId(`task-token-usage-counter-${taskID}`)
+  await expect(counter, 'The finished turn recorded tokens, so the time row shows its counter.').toBeVisible({ timeout: 10_000 })
   const button = (await activeCreateButton.boundingBox())!
   const title = (await page.getByTestId(`task-title-${taskID}`).boundingBox())!
   const time = (await page.getByTestId(`task-created-time-${taskID}`).boundingBox())!
+  const counterBox = (await counter.boundingBox())!
   const cardBox = (await cardElement.boundingBox())!
   expect(button.y, 'The pull-request row should sit below the title.').toBeGreaterThanOrEqual(title.y + title.height)
-  expect(button.y, 'The pull-request row should sit below the time row.').toBeGreaterThanOrEqual(time.y + time.height)
+  expect(button.y, 'The pull-request row should sit below the time row.').toBeGreaterThanOrEqual(counterBox.y + counterBox.height)
+  expect(button.y, "The pull-request row should sit below the time row's date.").toBeGreaterThanOrEqual(time.y + time.height)
   expect(button.y + button.height, "The pull-request row should be the card's last row.").toBeLessThanOrEqual(cardBox.y + cardBox.height + 1)
   expect(button.x + button.width / 2, 'The pull-request control should sit on the right.').toBeGreaterThan(cardBox.x + cardBox.width / 2)
   await expectHoverEmphasis(page, activeCreateButton)
   await expect(activeCreateButton).toHaveAttribute('aria-label', 'PR. Create a pull request for each repository linked to this task')
   await expectHelpAndHand(activeCreateButton, 'Create a pull request for each repository linked to this task')
-  await activeCreateButton.hover()
+  await expectHandStays(page, activeCreateButton, "The active card's PR button")
   await attachScreenshot(page, FAILURE, 'active-task-pr-control-shows-its-help-text')
+  await expectTitleBarArrow(page)
   // Hovering the card itself shows no tooltip, and the card stays an openable control.
   await expect(cardElement, 'Hovering a task card shows no tooltip.').not.toHaveAttribute('title', /.+/)
   await expect(page.getByTestId(`task-title-${taskID}`)).not.toHaveAttribute('title', /.+/)
@@ -675,6 +715,11 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expect(cardElement, 'The card keeps its accessibility label.').toHaveAccessibleName('PR failure UI')
   // The title lets the pointer through to the card (passThrough), so hover the card where the title sits.
   await cardElement.hover({ position: { x: 24, y: 20 } })
+  // isHittable: a click there would reach the card (trial checks it without pressing).
+  await cardElement.click({ position: { x: 24, y: 20 }, trial: true, timeout: 5_000 })
+  const hovered = (await cardElement.boundingBox())!
+  expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[title]')?.getAttribute('title') ?? null, { x: hovered.x + 24, y: hovered.y + 20 }),
+    'Nothing under the resting pointer has a tooltip.').toBeNull()
   await attachScreenshot(page, FAILURE, 'hovering-a-task-card-shows-no-tooltip')
   await moveCardToDone(page, playhouse, taskID)
   expect(record(playhouse, taskID).status).toBe('Done')
@@ -685,9 +730,10 @@ test('test_task_pr_create_reports_real_gh_failure', async ({ playhouse }) => {
   await expectHoverEmphasis(page, createButton)
   await expect(createButton).toHaveAttribute('aria-label', 'PR. Create a pull request for each repository linked to this completed task')
   await expectHelpAndHand(createButton, 'Create a pull request for each repository linked to this completed task')
-  await createButton.hover()
+  await expectHandStays(page, createButton, "The archived task's PR action")
   await attachScreenshot(page, FAILURE, 'completed-task-pr-action-shows-its-help-text-in-the-archive')
   await attachElementScreenshot(createButton, FAILURE, 'completed-task-pr-action-help-text')
+  await expectTitleBarArrow(page)
   const operationLock = await holdLock(taskOperationLock(playhouse.dataDirectory, taskID))
   try {
     await createButton.click()
@@ -940,7 +986,7 @@ test('test_done_archive_displays_existing_pull_request_link', async ({ playhouse
 
 const CONFLICTS = 'test_review_pr_conflicts_probe_shows_red_link'
 // case-contract: test_review_pr_conflicts_probe_shows_red_link | Separate Review task cards probe their linked pull requests concurrently on app focus, with refreshes limited to one per 20 seconds, with focus events during cooldown coalesced into one trailing refresh. `task pr status` reports a conflicting pull request with hasConflicts and red health beside a mergeable green one, and a mergeable pull request whose remote head is not pushed locally with its differing remote and local heads and no conflict. The board colours the conflicting pull request's number red and the mergeable one's green, with no separate conflict action on either card (Green mode fixes conflicts), and gives each PR link a hit target of at least 30×30 points. `task pr verify` is no longer a command: it fails as invalid_argument pointing at help.
-test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
+test('test_review_pr_conflicts_probe_shows_red_link', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(300_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // Both probes must start before either answers (PLAYHOUSE_E2E_GH_EXPECTED_IDS), and the cooldown is 3 s.
@@ -989,7 +1035,7 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
   }
   expect(callsSettled, `The launch's GitHub probes should stop within the cooldown before it is timed; calls=${settledCalls}.`).toBe(true)
   for (const number of [123, 456]) rmSync(marker(number), { force: true })
-  await refocus(page)
+  await activateOtherAppThenReturn(app)
   await expect.poll(() => [123, 456].every(number => existsSync(marker(number))) && callCount() === settledCalls + 2, {
     timeout: 10_000, message: 'Returning to the app after the cooldown probes both PRs at once.'
   }).toBe(true)
@@ -1000,7 +1046,8 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
   const lastProbeStart = statSync(marker(123)).mtimeMs
   for (const number of [123, 456]) rmSync(marker(number), { force: true })
   const callsBeforeCooldownFocus = callCount()
-  for (let index = 0; index < 4; index++) await refocus(page)
+  for (let index = 0; index < 4; index++) await activateOtherAppThenReturn(app)
+  expect(Date.now() - lastProbeStart, 'The four focus changes should fit in the cooldown they test.').toBeLessThan(cooldown)
   await expect.poll(() => existsSync(marker(123)), { timeout: 25_000, message: 'Cooldown focus events should schedule a trailing GitHub probe.' }).toBe(true)
   const trailingProbeStart = statSync(marker(123)).mtimeMs
   expect(trailingProbeStart - lastProbeStart, 'Cooldown focus events should not start an immediate GitHub probe.').toBeGreaterThanOrEqual(cooldown - 250)
@@ -1033,7 +1080,7 @@ test('test_review_pr_conflicts_probe_shows_red_link', async ({ playhouse }) => {
 
 const PROBE_FAILURE = 'test_review_probe_failure_alerts_only_while_in_review'
 // case-contract: test_review_probe_failure_alerts_only_while_in_review | A Review task whose linked pull request probe fails reports it: `task pr status` fails as operation_failed with the GitHub CLI's error, and the board raises its Pull request operation failed alert naming that error. Once the task moves to Done with --allow-unmerged, which removes its worktree, it is Done with no worktree left, a board probe that was already running when it moved raises no alert, and `task pr status` of the Done task lists only its recorded pull request, without probing, instead of the GitHub CLI's error. An event monitor for a confirmed merge of that task remains idle.
-test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse }) => {
+test('test_review_probe_failure_alerts_only_while_in_review', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // PR 999 is never probed, so every probe of 123 waits for it, then fails: a probe error that
@@ -1071,7 +1118,7 @@ test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse
   rmSync(started, { force: true })
   await expect.poll(async () => {
     if (existsSync(started)) return true
-    await refocus(page)
+    await activateOtherAppThenReturn(app)
     const deadline = Date.now() + cooldown + 1_000
     while (Date.now() < deadline) {
       if (existsSync(started)) return true
@@ -1085,12 +1132,15 @@ test('test_review_probe_failure_alerts_only_while_in_review', async ({ playhouse
   // The held probe fails about two seconds after it started; give its result time to land.
   await page.waitForTimeout(5_000)
   await expect(alert, 'A probe that failed after its task left Review raises no alert.').toHaveCount(0)
+  await expect(page.getByRole('alertdialog'), 'Nor any other alert.').toHaveCount(0)
   await attachScreenshot(page, PROBE_FAILURE, 'no-alert-for-a-probe-that-failed-after-the-task-moved-to-done')
   const doneStates = prStatus(playhouse, taskID)
   expect(doneStates.map(item => item.number), 'A Done task whose worktree was removed lists only its recorded pull request, without probing GitHub.').toEqual([123])
   expect(doneStates[0].past).toBeUndefined()
-  // Through the CLI: the Monitors page belongs to the monitors port (Electron 14).
+  await openMonitors(page)
+  await expect(page.getByTestId(`monitor-status-${monitorID}`), 'The merge monitor stays idle.').toContainText('Never run', { timeout: 5_000 })
   expect(playhouse.cli('monitor', 'get', monitorID).lastRun ?? null, 'The merge monitor stays idle.').toBeNull()
+  await attachScreenshot(page, PROBE_FAILURE, 'the-merge-monitor-has-never-run')
 })
 
 const DETECT = 'test_task_pr_status_detects_branch_pull_requests_and_switched_branches'

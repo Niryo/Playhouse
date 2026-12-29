@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
+import { attachSettings, closeSettings, fieldInput, openSettings, replaceFieldText, settingsPage } from './support/settings'
 import { clickStop, conversationExecute, conversationRows, openTask, returnToBoard } from './support/transcript'
 import { fixtureHistory, transcriptMessage, visibleText } from './support/transcript-live'
 import { sqlQuote } from './support/transcript-history'
@@ -18,9 +19,8 @@ import {
  * where it happened, across a daemon restart, a stop and a lost agent.
  *
  * The window sends from the composer and stops with its Stop button where the native cases do;
- * where they send with runCLI, the CLI sends here too. The native cases also read compaction
- * details in the Token Stats modal and change the compaction settings in the Settings window
- * (Electron 12); those steps are listed as outstanding where they would run.
+ * where they send with runCLI, the CLI sends here too. Compaction details are read in the Token
+ * Stats modal and the compaction settings changed on the Settings page, as natively.
  */
 
 /** sendFromComposer: types the message, then presses an enabled Send that starts a new turn. */
@@ -54,7 +54,7 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   page.on('pageerror', error => console.error(error))
   const cli = (...args: string[]) => playhouse.cliWith(environment, ...args)
   const compactions = (taskID: string): any[] => playhouse.cli('task', 'token-usage', taskID).contextCompactions ?? []
-  const turns = (): any[] => fixtureHistory(executable).turns ?? []
+  const turns = (): any[] => fixtureHistory(executable).turns
 
   // Earlier builds saved a threshold; it must not break or leak into the loaded settings. The
   // profile's preferences are the suite PLAYHOUSE_E2E_DEFAULTS_SUITE names, as the native case's are.
@@ -93,15 +93,41 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   cli('schedule', 'tick')
   expect(compactions(taskID).length).toBe(1)
 
-  await openTask(page, 'Warm compaction')
+  await openTask(page, 'Warm compaction', { promptCleared: false })
   const automaticActivity = page.locator(`${rowsSelector}[aria-label*="Context compacted automatically"]`).first()
   await expect(automaticActivity, 'The maintenance turn should have a labelled timeline activity.').toBeAttached({ timeout: 10_000 })
   await attachScreenshot(page, WARM, 'Warm idle compaction is labelled in the conversation')
   await attachElementScreenshot(automaticActivity, WARM, 'Automatic compaction timeline row')
   await returnToBoard(page)
-  // Outstanding: the Token Stats modal (task-token-usage-counter, token-stats-compaction-0) and
-  // the Settings window's compaction section are not ported; the trigger and sizes they show are
-  // checked through `task token-usage` above.
+  await page.getByTestId(`task-token-usage-counter-${taskID}`).click()
+  const compactionStat = page.getByTestId('token-stats-compaction-0')
+  await expect(compactionStat, 'Token Stats should expose the warm-idle trigger and context sizes.').toBeVisible({ timeout: 10_000 })
+  await expect(compactionStat).toContainText('Idle, before the cache expired')
+  await attachScreenshot(page, WARM, 'Token Stats lists the warm-idle compaction')
+  await attachElementScreenshot(compactionStat, WARM, 'Token Stats shows the warm-idle compaction trigger')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(compactionStat).toHaveCount(0, { timeout: 5_000 })
+
+  // The Settings page's compaction section: the toggle, idle wait and minimum context, no threshold.
+  const settings = await openSettings(app, page)
+  for (const identifier of ['auto-compaction-enabled-toggle', 'auto-compaction-idle-minutes-field', 'auto-compaction-minimum-field']) {
+    await expect(settings.getByTestId(identifier), `Settings should show ${identifier}.`).toBeVisible({ timeout: 5_000 })
+  }
+  await expect(settings.getByTestId('auto-compaction-threshold-field'),
+    "Settings must not offer a compaction threshold; each provider's native auto-compaction decides.").toHaveCount(0)
+  const triggersToggle = settings.getByTestId('auto-compaction-enabled-toggle')
+  await expect(triggersToggle).toHaveAttribute('aria-checked', 'true')
+  await expect(triggersToggle, "The toggle should name only Playhouse's own compaction triggers.").toContainText('Playhouse compaction triggers')
+  await expect(fieldInput(settings, 'auto-compaction-idle-minutes-field')).toHaveValue('50')
+  await expect(fieldInput(settings, 'auto-compaction-minimum-field')).toHaveValue('150,000')
+  const nativeExplanation = settingsPage(settings).getByText('always auto-compact a full context themselves', { exact: false })
+  await expect(nativeExplanation, 'Settings should explain that native provider auto-compaction stays on.').toHaveCount(1)
+  await fieldInput(settings, 'auto-compaction-minimum-field').scrollIntoViewIfNeeded()
+  await expect(nativeExplanation, 'The native auto-compaction explanation should be on screen for its screenshot.').toBeInViewport({ ratio: 1 })
+  await nativeExplanation.click({ trial: true, timeout: 5_000 })
+  await attachSettings(app, settings, WARM, 'Context compaction settings without a threshold')
+  await attachSettings(app, settings, WARM, 'Native auto-compaction stays on explanation', nativeExplanation)
+  await closeSettings(app, settings)
 
   playhouse.cli('settings', 'set-auto-compaction', '--enabled', 'false')
   const disabledTask = createTask(playhouse, 'Compaction disabled', '--root', playhouse.repository('primary'), '--provider', 'claude')
@@ -124,9 +150,56 @@ test('test_claude_native_auto_compaction_and_warm_idle', async ({ playhouse }) =
   await attachScreenshot(page, WARM, 'Claude native auto-compaction in the conversation')
   await attachElementScreenshot(nativeRow, WARM, 'Claude native auto-compaction row')
   await returnToBoard(page)
-  // Outstanding: Token Stats' "Provider auto-compaction" label, and the Settings window's toggle,
-  // idle and minimum fields, their saving and their invalid-value alerts (negative and malformed
-  // integers), which are not ported.
+  await page.getByTestId(`task-token-usage-counter-${nativeTask}`).click()
+  const nativeStat = page.getByTestId('token-stats-compaction-0')
+  await expect(nativeStat).toBeVisible({ timeout: 10_000 })
+  await expect(nativeStat, "Token Stats labels the provider's own auto-compaction.").toContainText('Provider auto-compaction')
+  await attachScreenshot(page, WARM, 'Token Stats records provider auto-compaction')
+  await attachElementScreenshot(nativeStat, WARM, 'Token Stats shows provider auto-compaction')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(nativeStat).toHaveCount(0, { timeout: 5_000 })
+
+  // The visible toggle and fields save through the shared settings manager; rejected values don't.
+  const compactionSettings = () => playhouse.cli('settings', 'get').autoCompaction
+  const compactionPage = await openSettings(app, page)
+  const enabled = compactionPage.getByTestId('auto-compaction-enabled-toggle')
+  await enabled.click()
+  await expect.poll(() => compactionSettings().enabled, { timeout: 10_000, message: 'The visible toggle should disable automatic compaction in persisted settings.' }).toBe(false)
+  await enabled.click()
+  await expect.poll(() => compactionSettings().enabled, { timeout: 10_000 }).toBe(true)
+  await replaceFieldText(compactionPage, 'auto-compaction-idle-minutes-field', '49')
+  await compactionPage.keyboard.press('Enter')
+  await replaceFieldText(compactionPage, 'auto-compaction-minimum-field', '160000')
+  await compactionPage.keyboard.press('Enter')
+  await expect.poll(() => {
+    const compaction = compactionSettings()
+    return compaction.idleMinutes === 49 && compaction.minimumTokens === 160000 && compaction.enabled === true
+  }, { timeout: 10_000, message: 'The visible idle and minimum fields should persist through the shared settings manager.' }).toBe(true)
+  playhouse.cli('settings', 'set-auto-compaction', '--idle-minutes', '50', '--minimum', '150000')
+  await expect(fieldInput(compactionPage, 'auto-compaction-idle-minutes-field')).toHaveValue('50', { timeout: 5_000 })
+  await replaceFieldText(compactionPage, 'auto-compaction-idle-minutes-field', '60')
+  await compactionPage.keyboard.press('Enter')
+  const settingsError = compactionPage.getByRole('alertdialog')
+  await expect(settingsError, 'The settings form should report a rejected idle wait.').toBeVisible({ timeout: 5_000 })
+  await expect(settingsError, 'The validation alert should identify the failed context compaction setting.').toContainText("Couldn't save")
+  expect(compactionSettings().idleMinutes, 'A rejected visible value must leave persisted settings unchanged.').toBe(50)
+  await attachSettings(app, compactionPage, WARM, 'Context compaction setting validation alert')
+  await attachSettings(app, compactionPage, WARM, 'Invalid context compaction setting shows a save error', settingsError)
+  await settingsError.getByRole('button', { name: 'OK' }).click()
+  await expect(settingsError).toHaveCount(0, { timeout: 5_000 })
+  for (const [identifier, invalid, key, expected] of [
+    ['auto-compaction-minimum-field', '-100000', 'minimumTokens', 150000],
+    ['auto-compaction-minimum-field', '200000x', 'minimumTokens', 150000],
+    ['auto-compaction-idle-minutes-field', '5.5', 'idleMinutes', 50]
+  ] as const) {
+    await replaceFieldText(compactionPage, identifier, invalid)
+    await compactionPage.keyboard.press('Enter')
+    await expect(compactionPage.getByRole('alertdialog'), 'Malformed integer must show validation.').toBeVisible({ timeout: 5_000 })
+    await compactionPage.getByRole('alertdialog').getByRole('button', { name: 'OK' }).click()
+    await expect(compactionPage.getByRole('alertdialog')).toHaveCount(0, { timeout: 5_000 })
+    expect(compactionSettings()[key]).toBe(expected)
+  }
+  await closeSettings(app, compactionPage)
 
   const makeIdleTask = (title: string, root?: string) =>
     root ? createTask(playhouse, title, '--provider', 'claude', '--root', root) : createTask(playhouse, title, '--provider', 'claude')

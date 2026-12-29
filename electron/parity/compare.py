@@ -6,8 +6,8 @@ at the native fixtures' canvas and scale. This builds a comparison manifest from
 matrix (every visual fixture whose Electron gate is not pending, with the matrix's mode and
 limits) and runs the shared comparator against scripts/screen-snapshots/macos, writing
 <artifacts>/comparison/{report.html,report.md,results.json} plus a side-by-side PNG per fixture.
-It fails when a compared fixture has no capture or misses its gate; pending fixtures are listed
-as outstanding.
+It fails when a compared fixture misses its gate or when any fixture, pending ones included, has
+no capture; pending fixtures are captured but not compared, and listed as outstanding.
 
     python3 electron/parity/compare.py <artifacts>
 
@@ -32,7 +32,15 @@ ATOM_REFERENCES = ROOT / "scripts/atom-snapshots/macos"
 LIMITS = ("maxChannelDelta", "maxChangedFraction", "maxSizeDelta")
 
 
-def manifest(matrix, screens):
+def gate(entry, linux):
+    """The fixture's gate, or only a measurement on Linux where its `linuxAdvisory` says why it draws another surface."""
+    if linux and entry.get("linuxAdvisory"):
+        return {"comparison": "advisory", "reason": entry["linuxAdvisory"]}
+    return {"comparison": entry.get("electron", "pending"), "reason": entry.get("reason", ""),
+            **{key: entry[key] for key in LIMITS if key in entry}}
+
+
+def manifest(matrix, screens, linux):
     fixtures = []
     for native in screens["fixtures"]:
         entry = matrix["visual"].get(native["id"], {})
@@ -40,9 +48,7 @@ def manifest(matrix, screens):
         if mode == "pending":
             continue
         fixture = {key: native[key] for key in ("id", "screen", "crop", "element", "requiresForeground") if key in native}
-        fixture.update({"comparison": mode, "platforms": ["macos", "linux"],
-                        "reason": entry.get("reason", "")})
-        fixture.update({key: entry[key] for key in LIMITS if key in entry})
+        fixture.update({"platforms": ["macos", "linux"], **gate(entry, linux)})
         fixtures.append(fixture)
     return fixtures
 
@@ -117,22 +123,25 @@ def main():
 def compare_screens(matrix, screens, artifacts):
     captures = artifacts / screens["case"].removeprefix("test_")
     report = artifacts / "comparison"
-    fixtures = manifest(matrix, screens)
+    # Each runner compares its own captures: the Tart runner on the Mac, the Linux one in its container.
+    fixtures = manifest(matrix, screens, sys.platform.startswith("linux"))
     pending = sorted(name for name, entry in matrix["visual"].items()
                      if entry.get("electron") == "pending" and not name.startswith("atom:"))
-    if not fixtures:
-        print("No Electron visual fixture is compared yet.")
-        return 0
     # Only the whole-screen case captures the fixtures; a run that did not select it has nothing to compare.
     if not captures.is_dir():
         print(f"{screens['case']} did not run; no Electron screen capture to compare.")
         return 0
-    missing = sorted(fixture["id"] for fixture in fixtures if not (captures / f"{fixture['id']}.png").is_file())
+    # The case captures every fixture, so a missing one means it stopped early, even where no gate compares it yet.
+    missing = sorted(native["id"] for native in screens["fixtures"] if not (captures / f"{native['id']}.png").is_file())
     if missing:
-        print(f"{screens['case']} wrote no capture for {', '.join(missing)}. It captures only on a display that fits "
+        print(f"{screens['case']} wrote {len(screens['fixtures']) - len(missing)} of {len(screens['fixtures'])} captures; "
+              f"missing: {', '.join(missing)}. The case failed before them, or the display is too small: it captures only on one that fits "
               f"the {screens['size'][0]} × {screens['size'][1]} canvas with room for the window frame "
               "(Tart: PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200; Linux: Xvfb at 1920x1200).",
               file=sys.stderr)
+    if not fixtures:
+        print("No Electron visual fixture is compared yet.")
+        return int(bool(missing))
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
         json.dump({"fixtures": fixtures}, handle)
     result = subprocess.run([sys.executable, COMPARATOR, "--manifest", handle.name, "--reference", SCREENS / "macos",
@@ -144,8 +153,12 @@ def compare_screens(matrix, screens, artifacts):
         for item in results if isinstance(results, list) else results.get("results", []):
             print(f"{item['id']}: {item['status']} · changed {item.get('changedFraction', 0):.2%} · "
                   f"visibly changed {item.get('visiblyChangedFraction', 0):.2%}")
-    print(f"Electron fixtures compared: {len(fixtures)}; pending ports: {len(pending)} screen fixtures.")
-    return result.returncode
+    # The comparator already reports a missing compared fixture; report the uncompared ones the same way.
+    for name in sorted(set(missing) - {fixture["id"] for fixture in fixtures}):
+        print(f"{name}: failed · no capture")
+    print(f"Electron fixtures compared: {len(fixtures)}; pending ports: {len(pending)} screen fixtures; "
+          f"captured: {len(screens['fixtures']) - len(missing)} of {len(screens['fixtures'])}.")
+    return result.returncode or int(bool(missing))
 
 
 if __name__ == "__main__":

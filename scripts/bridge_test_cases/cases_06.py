@@ -618,7 +618,7 @@ class BridgeTestCases06:
         self.assertEqual(archived, [done_id, waiting["id"]], "The newest Done task leads the archive.")
         pages = [done_ids("--limit", "1", "--offset", str(offset)) for offset in range(3)]
         self.assertEqual(pages, [[done_id], [waiting["id"]], []], "Pages of one follow the archive's order until it runs out.")
-    # case-contract: test_task_progress_reports_publish_persist_and_clear | The CLI publishes standard and custom progress only during an active task turn, persists each report across fresh CLI/XPC connections, rejects invalid reports, and clears explicitly. During an active turn the CLI accepts completed and waiting-response outcomes, rejects invalid or inactive outcomes, and persists the selected status; provider processes started from the CLI/XPC service or the app's composer inherit that app's bridge service name and store directory, and an outcome reported with exactly that inherited environment reaches the task. A successful turn without an outcome and with nothing left running receives exactly one private recovery prompt that offers only the stopping outcomes; a completed report during it moves the task to Review, a waiting-response report during it leaves the task in Waiting Response, and no report by its end marks the task Blocked with the missing-outcome reason rather than Waiting Response, since the user was never asked anything. The board shows progress details and places completed tasks in Review and waiting outcomes in Waiting Response. New threads receive hidden progress and outcome instructions at thread start, and existing threads receive them on resume; turn requests do not repeat the instructions. Those instructions require updates at phase changes, around substantial tools, and at least every 30 seconds during long work; they offer no outcome for unfinished work and tell the agent to keep awaiting a required command within the turn. They tell the agent that while the conversation has an active goal its work continues on its own after a turn ends, so it reports waiting-response only when the goal truly cannot go on without the user. They place the outcome call, still the final CLI action, before the user-visible final reply, which ends the turn so it never ends on a tool call, and they tell the agent not to repeat an answer after a no-visible-output notice. Only an explicit completed outcome reaches Review. When a final answer ends with the outcome command written as text instead of run, the final answer, fresh history, and transcript hide that command, and it counts as the turn's outcome only when it names this task. A recovery prompt Playhouse sent shows its prompt and the agent's reply in history and the visible transcript, including after later ordinary turns. Fresh history after those prompts also retains the latest ordinary-turn diff while showing their replies. Completed and waiting-response outcomes start Glass and Ping respectively when their turns settle.
+    # case-contract: test_task_progress_reports_publish_persist_and_clear | The CLI publishes standard and custom progress only during an active task turn, persists each report across fresh CLI/XPC connections, rejects invalid reports, and clears explicitly. During an active turn the CLI accepts completed and waiting-response outcomes, rejects invalid or inactive outcomes, and persists the selected status; provider processes started from the CLI/XPC service or the app's composer inherit that app's bridge service name and store directory, and an outcome reported with exactly that inherited environment reaches the task. A successful turn without an outcome and with nothing left running receives exactly one private recovery prompt that offers only the stopping outcomes; a completed report during it moves the task to Review, a waiting-response report during it leaves the task in Waiting Response, and no report by its end marks the task Blocked with the missing-outcome reason rather than Waiting Response, since the user was never asked anything. The board shows progress details and places completed tasks in Review and waiting outcomes in Waiting Response. New threads receive hidden progress and outcome instructions at thread start, and existing threads receive them on resume; turn requests do not repeat the instructions. Those instructions require updates at phase changes, around substantial tools, and at least every 30 seconds during long work; they offer no outcome for unfinished work and tell the agent to keep awaiting a required command within the turn. They tell the agent that while the conversation has an active goal its work continues on its own after a turn ends, so it reports waiting-response only when the goal truly cannot go on without the user. They place the outcome call, still the final CLI action, before the user-visible final reply, which ends the turn so it never ends on a tool call, and they tell the agent not to repeat an answer after a no-visible-output notice. Only an explicit completed outcome reaches Review. When a final answer ends with the outcome command written as text instead of run, the final answer, fresh history, and transcript hide that command, and it counts as the turn's outcome only when it names this task. A recovery prompt Playhouse sent shows its prompt and the agent's reply in history and the visible transcript, including after later ordinary turns. Fresh history after those prompts also retains the latest ordinary-turn diff while showing their replies. Completed and waiting-response outcomes start Glass and Ping respectively when their turns settle. Reading the Goal in a fresh Codex provider loads the task's thread with its instructions and model.
     def test_task_progress_reports_publish_persist_and_clear(self):
         task_id = self.create_task("Progress reports", roots=[self.primary])["id"]
         response, _ = self.call_cli("task", "progress", "publish", task_id, "--type", "building", expected_status=1)
@@ -678,44 +678,14 @@ class BridgeTestCases06:
 
             # A window that draws the board from the bridge (the Electron app) subscribes with
             # storeChanges and hears a report, which no domain event names; others don't.
-            def subscribe(store_changes):
-                connection = self.open_bridge_connection(arguments.service_name)
-                payload = json.dumps({
-                    "version": 1, "id": str(uuid.uuid4()), "command": "events.subscribe",
-                    "arguments": {"storeChanges": True} if store_changes else {},
-                    "dataDirectory": str(self.data_directory), "defaultsSuite": self.defaults_suite,
-                    "worktreeDirectory": str(self.worktree_directory),
-                }).encode("utf-8")
-                connection.sendall(struct.pack(">I", len(payload)) + payload)
-                return connection
-
-            def event_types(connection, seconds):
-                connection.settimeout(0.2)
-                types, buffer, deadline = [], b"", time.monotonic() + seconds
-                while time.monotonic() < deadline and "store_changed" not in types:
-                    try:
-                        chunk = connection.recv(65536)
-                    except socket.timeout:
-                        continue
-                    if not chunk:
-                        break
-                    buffer += chunk
-                    while len(buffer) >= 4 and len(buffer) >= 4 + struct.unpack(">I", buffer[:4])[0]:
-                        length = struct.unpack(">I", buffer[:4])[0]
-                        message = json.loads(buffer[4:4 + length])
-                        buffer = buffer[4 + length:]
-                        if message.get("kind") == "event":
-                            types.append(message["value"].get("type"))
-                return types
-
-            watching, plain = subscribe(True), subscribe(False)
+            watching, plain = self.subscribe_to_events(True), self.subscribe_to_events(False)
             try:
                 time.sleep(0.3)
                 self.assert_success(self.call_cli(
                     "task", "progress", "publish", task_id, "--type", "building", "--detail", "Compiling the app")[0])
-                self.assertIn("store_changed", event_types(watching, 5),
+                self.assertIn("store_changed", self.bridge_event_types(watching, 5),
                               "A storeChanges subscriber should hear the progress report's store write.")
-                self.assertNotIn("store_changed", event_types(plain, 1),
+                self.assertNotIn("store_changed", self.bridge_event_types(plain, 1),
                                  "A plain event subscriber should hear only domain events.")
             finally:
                 watching.close()
@@ -959,6 +929,16 @@ class BridgeTestCases06:
             resume_instructions = turn_data["threadResumeDeveloperInstructions"]
             self.assertTrue(resume_instructions, "Resumed task threads should receive updated task instructions.")
             self.assertTrue(all("task outcome" in instructions for instructions in resume_instructions))
+            # Reading the Goal in a fresh provider loads the thread, with the task's instructions and model:
+            # a turn a Goal starts on its own runs with whatever the thread was loaded with.
+            self.assert_success(self.call_cli("conversation", "model", task_id, "set", "gpt-6-sol")[0])
+            self.restart_provider(executable)
+            self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)})[0])
+            goal_history = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
+            goal_resumes = goal_history["threadResumeDeveloperInstructions"]
+            self.assertEqual(len(goal_resumes), len(resume_instructions) + 1, "Reading the Goal after a provider restart loads the thread.")
+            self.assertIn("task outcome", goal_resumes[-1] or "", "A thread a Goal call loads receives the task's instructions.")
+            self.assertEqual(goal_history["threadResumeModels"][-1], "gpt-6-sol", "A thread a Goal call loads runs the task's model.")
         finally:
             if turn.poll() is None:
                 release_marker.write_text("Release the active turn.\n", encoding="utf-8")

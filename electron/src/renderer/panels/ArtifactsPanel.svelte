@@ -7,6 +7,7 @@
   the conversation, which its split handle can't take; narrower than that, it lies over the
   conversation at up to 420 points. The selected tab shows its published preview, or Generating…
   while the turn that declared it runs, else Preview unavailable. A new tab keeps the selection.
+  Closing a tab only takes it off the strip until the sidebar is shown again after hiding.
   The list follows the store, so publishing refreshes its tab, and reopening reads it again.
 -->
 <script lang="ts">
@@ -23,6 +24,8 @@
   let artifacts = $state.raw<Artifact[]>([])
   let presented = $state(false)
   let dismissed = $state(false)
+  let closed = $state<string[]>([])
+  const tabs = $derived(artifacts.filter(item => !closed.includes(item.id)))
   let selectedID = $state<string | undefined>()
   let paneWidth = $state(defaultPaneWidth)
   let dragStart: number | undefined
@@ -33,12 +36,21 @@
 
   const geometry = $derived(paneGeometry(available, paneWidth))
   const showing = $derived(presented && artifacts.length > 0)
-  const selected = $derived(artifacts.find(item => item.id === selectedID) ?? artifacts[0])
+  const selected = $derived(tabs.find(item => item.id === selectedID) ?? tabs[0])
 
   const actions: ArtifactActions = {
+    close: () => {
+      if (tabs.length <= 1) return actions.hide()
+      const index = tabs.indexOf(selected)
+      // Read the neighbor before closing: tabs and selected follow the closed list.
+      const next = tabs[index + 1] ?? tabs[index - 1]
+      closed.push(selected.id)
+      selectedID = next.id
+    },
+    copy: location => { void window.playhouse.copyText(location) },
     select: id => { selectedID = id },
     hide: () => { presented = false; dismissed = true },
-    show: () => { presented = true },
+    show: () => { closed = []; presented = true },
     drag: translation => {
       const start = dragStart ?? geometry.width
       dragStart = start
@@ -47,7 +59,7 @@
     },
     dragEnd: () => { dragStart = undefined; resizing = false }
   }
-  const header = $derived(artifactHeaderTree(artifacts, selected?.id, actions))
+  const header = $derived(artifactHeaderTree(tabs, selected, actions))
   const handle = artifactHandleTree(actions)
   const show = showArtifactsTree(actions)
 

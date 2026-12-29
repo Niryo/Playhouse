@@ -2,21 +2,19 @@ import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { addCommentFromSelection, clickHighlightedText, orangePixels, paintedRanges, selectText, sendPendingComments } from './support/comments'
+import { addCommentFromSelection, clickHighlightedText, orangePixels, paintedRanges, selectText, waitForSelectionActionsPill } from './support/comments'
 import { expect, test } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
+import { chatScroll } from './support/chat'
 import { openTask, ordinaryMessages, returnToBoard } from './support/transcript'
 import { revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
-import { waitForStableFrame } from './support/transcript-live'
+import { waitForStableFrame, expectStaysAbsent } from './support/transcript-live'
 
 /**
  * Unsent conversation comments saved with the task draft (PlayhouseUITests+Cases15).
  *
  * Comments are added in the window through the selection pill and the comment popover, as the
- * native case adds them. The Electron composer can't send yet (Electron 09), so each send of the
- * pending comments goes through the CLI with the message the composer builds (commentPrompt),
- * after taking the comments off the draft as the composer's send does. The send button's enabled
- * state, which the native case also checks, belongs to that composer.
+ * native case adds them, and the composer's Send delivers them, as the native case sends them.
  */
 
 const CASE = 'test_conversation_persists_unsent_comments'
@@ -68,14 +66,13 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     expect(await waitForStableFrame(sourceView())).toBe(true)
     await expect.poll(async () => (await paintedRanges(sourceView())).comments, { timeout: 5_000, message: `The restored comment should be painted ${context}.` }).toBe(1)
     expect(await orangePixels(sourceView()), `The restored comment should highlight its text ${context}.`).toBeGreaterThan(orangeBefore + 5)
-    // OUTSTANDING (Electron 09): the native case also checks that the send button is enabled for a restored comment.
+    await expect(page.getByTestId('send-message-button'), `A restored comment should be sendable ${context}.`).toBeEnabled({ timeout: 5_000 })
     await expect(page.getByTestId('message-composer'), `The sent prompt must not return to the composer ${context}.`).toHaveText('')
   }
 
   await returnToBoard(page)
   await openTask(page, 'Other task')
-  await page.waitForTimeout(2_000)
-  await expect(chip(), 'Another task should not show these comments.').toHaveCount(0)
+  await expectStaysAbsent(chip(), 2_000, 'Another task should not show these comments.')
   await returnToBoard(page)
   await openTask(page, 'Unsent comments')
   await expectCommentRestored('after switching tasks')
@@ -88,8 +85,7 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   await expectCommentRestored('after relaunching')
   await attachScreenshot(page, CASE, 'Unsent comment restored after relaunch')
 
-  // Electron 09 composer: sent through the CLI.
-  sendPendingComments(playhouse, taskID)
+  await page.getByTestId('send-message-button').click()
   await expect.poll(() => record().status === 'Waiting Response' && ordinaryMessages(playhouse.cli('conversation', 'history', taskID).messages)
     .some((message: any) => message.role === 'user' && String(message.text ?? '').includes('Keep this unsent comment')), {
     timeout: 60_000, message: 'The restored comment should be sent and its turn should finish.'
@@ -168,7 +164,7 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   await expect.poll(async () => (await paintedRanges(latestReplyView())).comments, { timeout: 5_000 }).toBe(0)
   await expect.poll(() => orangePixels(latestReplyView()), { timeout: 5_000, message: "A discarded comment's highlight should go." })
     .toBeLessThanOrEqual(latestOrangeBefore + 5)
-  // OUTSTANDING (Electron 09): the native case also checks that the send button is disabled with no comment left to send.
+  await expect(page.getByTestId('send-message-button'), 'No comment is left to send.').toBeDisabled()
   await attachScreenshot(page, CASE, 'Unsent comments discarded from the chip badge')
   // The sent comment is not unsent, so it stays.
   await openSentCommentPopover()
@@ -188,8 +184,7 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     await expect(chip()).toContainText('1 comment', { timeout: 10_000 })
     await expect.poll(pendingCount, { timeout: 10_000 }).toBe(1)
     writeFileSync(holdMarker, 'hold\n')
-    // Electron 09 composer: sent through the CLI.
-    const { running } = sendPendingComments(playhouse, taskID, '', { background: true })
+    await page.getByTestId('send-message-button').click()
     await expect.poll(() => existsSync(turnActive), { timeout: 30_000, message: 'The turn carrying the comment should be running.' }).toBe(true)
     // Later turns, such as Playhouse's outcome reminder, are not held.
     rmSync(holdMarker, { force: true })
@@ -201,18 +196,22 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     await attachScreenshot(page, CASE, 'Sent comment gone from the composer while its reply runs')
     writeFileSync(turnRelease, 'release\n')
     await expect.poll(() => record().status, { timeout: 60_000, message: 'The held turn should finish once released.' }).toBe('Waiting Response')
-    await running!.finish(30_000)
-    await page.waitForTimeout(2_000)
-    await expect(chip(), 'The sent comment should not return to the chip when its turn ends.').toHaveCount(0)
+    await expectStaysAbsent(chip(), 2_000, 'The sent comment should not return to the chip when its turn ends.')
   } finally {
     for (const marker of [holdMarker, turnActive, turnRelease]) rmSync(marker, { force: true })
   }
 
   await returnToBoard(page)
+  // The standalone chat stays open on the board under the task.
+  await page.getByTestId('chat-sidebar-button').click()
+  await expect(page.getByTestId('chat-sidebar-button')).toHaveAttribute('data-accessibility-value', 'Shown')
+  await expect(chatScroll(page), 'The chat shows its own transcript.').toBeVisible({ timeout: 15_000 })
   await openTask(page, 'Unsent comments')
   expect(await scrollTranscriptUntilExists(page, sourceView())).toBe(true)
-  await page.waitForTimeout(3_000)
-  await expect(chip(), 'Reopening after the send should show no stale pending comment.').toHaveCount(0)
+  await expectStaysAbsent(chip(), 3_000, 'Reopening after the send should show no stale pending comment.')
   expect(pendingCount()).toBe(0)
   await attachScreenshot(page, CASE, 'Sent comment reopened without a pending duplicate')
+  // Selecting the task's text opens its own pill, and none in the chat below it.
+  await selectText(page, latestReplyView())
+  await waitForSelectionActionsPill(page)
 })

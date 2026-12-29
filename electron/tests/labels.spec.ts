@@ -1,6 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './support/board'
 import { expect, test, type Playhouse } from './support/playhouse'
+import { colorDistance, decodePNG, inkColor } from './support/pixels'
 
 /**
  * The board's labels (PlayhouseUITests+Cases37: labels): the Labels sheet, label tags beside an
@@ -16,11 +17,12 @@ const labelsByName = (playhouse: Playhouse) =>
   Object.fromEntries(playhouse.cli<Label[]>('label', 'list').map(label => [label.name, label])) as Record<string, Label>
 const labelIDs = (playhouse: Playhouse, id: string) => playhouse.cli<{ labelIDs: string[] }>('task', 'get', id).labelIDs
 
-/** A tag's computed text color, as `rgb(r, g, b)`. */
-const ink = (tag: Locator) => tag.evaluate(element => {
-  const text = element.querySelector('.ph-atom.text, span') ?? element
-  return getComputedStyle(text).color
-})
+/** The colour a tag is drawn in, from its pixels. */
+async function ink(tag: Locator) {
+  const color = inkColor(decodePNG(await tag.screenshot({ scale: 'css', animations: 'disabled' })))
+  expect(color, 'A tag is drawn in its label\'s color.').toBeDefined()
+  return color
+}
 
 async function clearField(page: Page, field: Locator) {
   await field.click()
@@ -50,7 +52,8 @@ test('test_task_labels_tag_cards_beside_their_epic', async ({ playhouse }) => {
   // The card's menu names its items without ellipses.
   await card.click({ button: 'right' })
   const menuTitles: Record<string, string> = {
-    'move-task-to-epic-menu-item': 'Add to Epic', 'edit-task-labels-menu-item': 'Labels', 'rename-task-menu-item': 'Rename', 'delete-task-menu-item': 'Delete'
+    'move-task-to-epic-menu-item': 'Add to Epic', 'edit-task-labels-menu-item': 'Labels', 'rename-task-menu-item': 'Rename',
+    'token-stats-task-menu-item': 'Token Stats', 'delete-task-menu-item': 'Delete'
   }
   for (const [id, title] of Object.entries(menuTitles)) {
     await expect(el(id), `The card's menu offers ${title}.`).toBeVisible({ timeout: 5_000 })
@@ -152,8 +155,8 @@ test('test_task_labels_tag_cards_beside_their_epic', async ({ playhouse }) => {
   await expect(otherLabel).toHaveAttribute('data-accessibility-value', labels.tests.color)
   await expect(secondLabel, 'Different labels have different colors.').toHaveAttribute('data-accessibility-value', labels.frontend.color)
   expect(labels.tests.color).not.toBe(labels.frontend.color)
-  expect(await ink(firstLabel), 'One label has one color on every card.').toBe(await ink(otherLabel))
-  expect(await ink(firstLabel), 'Different labels have different colors.').not.toBe(await ink(secondLabel))
+  expect(colorDistance(await ink(firstLabel), await ink(otherLabel)), 'One label has one color on every card.').toBeLessThanOrEqual(0.08)
+  expect(colorDistance(await ink(firstLabel), await ink(secondLabel)), 'Different labels have different colors.').toBeGreaterThan(0.15)
   await attachElementScreenshot(card, TAGS, 'card-with-its-epic-tag-and-two-labels')
   await attachElementScreenshot(otherCard, TAGS, 'other-card-with-the-tests-label-in-its-color')
   // Renaming the epic renames the tag on the card the board keeps, its labels still to its right.
@@ -215,8 +218,8 @@ test('test_labels_keep_board_wide_colors_and_names', async ({ playhouse }) => {
   await expect(secondTests).toHaveAttribute('data-accessibility-value', colors[0])
   await expect(firstDocs, 'Different labels have different colors.').toHaveAttribute('data-accessibility-value', colors[1])
   const testsInk = await ink(firstTests)
-  expect(await ink(secondTests)).toBe(testsInk)
-  expect(await ink(firstDocs)).not.toBe(testsInk)
+  expect(colorDistance(await ink(secondTests), testsInk)).toBeLessThanOrEqual(0.08)
+  expect(colorDistance(await ink(firstDocs), testsInk)).toBeGreaterThan(0.15)
   await attachElementScreenshot(el(`task-card-${first}`), COLORS, 'first-task-sharing-a-labels-color')
   await attachElementScreenshot(el(`task-card-${second}`), COLORS, 'second-task-sharing-a-labels-color')
 
@@ -226,7 +229,7 @@ test('test_labels_keep_board_wide_colors_and_names', async ({ playhouse }) => {
   expect(renamed.color, "Renaming keeps the label's color.").toBe(colors[0])
   await expect(firstTests, 'Every card shows the new name.').toHaveAttribute('aria-label', 'Label: unit tests', { timeout: 5_000 })
   await expect(secondTests).toHaveAttribute('aria-label', 'Label: unit tests', { timeout: 5_000 })
-  expect(await ink(secondTests), 'The renamed label keeps its color on the cards.').toBe(testsInk)
+  expect(colorDistance(await ink(secondTests), testsInk), 'The renamed label keeps its color on the cards.').toBeLessThanOrEqual(0.08)
   expect(playhouse.cliFailure('label', 'rename', ids[0], '--name', 'DOCS').code).toBe('invalid_argument')
   expect(playhouse.cli<Label>('label', 'get', ids[0]).name, 'A rejected rename leaves the name.').toBe('unit tests')
   await attachScreenshot(page, COLORS, 'a-renamed-label-on-both-cards')
@@ -238,7 +241,7 @@ test('test_labels_keep_board_wide_colors_and_names', async ({ playhouse }) => {
   await expect(secondTests, 'The deleted label leaves the card.').toHaveCount(0, { timeout: 5_000 })
   await expect(firstTests, "The task's other label stays.").toHaveAttribute('aria-label', 'Label: docs', { timeout: 5_000 })
   await expect(firstDocs).toHaveCount(0)
-  expect(await ink(firstTests), 'The remaining label keeps its color.').toBe(docsInk)
+  expect(colorDistance(await ink(firstTests), docsInk), 'The remaining label keeps its color.').toBeLessThanOrEqual(0.08)
   await attachScreenshot(page, COLORS, 'cards-after-deleting-a-label')
   expect(labelIDs(playhouse, first)).toEqual([ids[1]])
   expect(labelIDs(playhouse, second)).toEqual([])

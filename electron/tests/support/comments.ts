@@ -1,15 +1,12 @@
 import type { Locator, Page } from '@playwright/test'
-import type { Annotation } from '../../src/api'
-import { commentPrompt } from '../../src/renderer/conversation/comments'
 import { decodePNG, pixel, type Bitmap } from './pixels'
-import { expect, type Playhouse, type RunningCLI } from './playhouse'
+import { expect } from './playhouse'
 import { revealInConversation } from './transcript-history'
 
 /**
  * The native comment and side chat helpers (PlayhouseUITestSupport01/03/04: addCommentFromSelection,
  * waitForSelectionActionsPill, clickHighlightedText, sendSideChatMessage, orangePixelCount,
- * purplePixelCount) for the Electron transcript, plus the composer's comment serialization, which
- * the CLI sends until the Electron composer can (Electron 09).
+ * purplePixelCount) for the Electron transcript.
  */
 
 /** The element a message's comment sources are measured in: the reply itself or the user bubble inside its row. */
@@ -27,8 +24,9 @@ export async function paintedRanges(message: Locator): Promise<{ comments: numbe
   }
 }
 
-type Point = { x: number; y: number }
-type Span = { start: Point; end: Point; text: string; visible: boolean }
+export type Point = { x: number; y: number }
+/** `click` is a point on a glyph inside the visible transcript, where the reader clicks in the text. */
+type Span = { start: Point; end: Point; text: string; visible: boolean; click?: Point }
 
 /**
  * The phrase's first and last glyph inside the message's text (list markers left out, as the
@@ -87,7 +85,16 @@ async function span(message: Locator, phrase?: string): Promise<Span> {
     range.setEnd(end.node, end.offset)
     const view = root.closest('[data-testid="conversation-scroll-view"]')?.getBoundingClientRect()
     const inside = (rect: DOMRect) => !view || (rect.top >= view.top && rect.bottom <= view.bottom)
+    let click: { x: number; y: number } | undefined
+    for (let offset = from; offset < to && !click; offset++) {
+      if (!full[offset].trim()) continue
+      const rect = glyph(offset)
+      const middle = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+      const hit = document.elementFromPoint(middle.x, middle.y)
+      if (inside(rect) && hit && root.contains(hit) && !hit.closest('a, button')) click = middle
+    }
     return {
+      click,
       start: { x: first.left + 1, y: first.top + first.height / 2 },
       end: { x: last.right - 1, y: last.top + last.height / 2 },
       text: range.toString().trim(),
@@ -96,71 +103,47 @@ async function span(message: Locator, phrase?: string): Promise<Span> {
   }, phrase)
 }
 
-/** Sets the reader's selection over the phrase (or the whole text) and ends it as a mouse up would. */
-async function setSelection(message: Locator, phrase?: string) {
-  await commentText(message).evaluate((root, phrase) => {
-    const nodes: Text[] = []
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      // List markers aren't counted; a reply's comment hover card is laid over its text, not part of it.
-      acceptNode: node => node.parentElement?.closest('[data-md-marker], [data-testid="response-comment-hover-card"]')
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
-    })
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node as Text)
-    const full = nodes.map(node => node.data).join('')
-    const from = phrase ? full.indexOf(phrase) : full.search(/\S/)
-    const to = phrase ? from + phrase.length : full.trimEnd().length
-    // A start that falls on a node's end begins the next node instead, so it lies inside the
-    // text it selects rather than after the whitespace before it (outside any block).
-    const locate = (offset: number, start = false) => {
-      let remaining = offset
-      for (const node of nodes) {
-        if (start ? remaining < node.length : remaining <= node.length) return { node, offset: remaining }
-        remaining -= node.length
+/**
+ * Selects the phrase in a message's text as the reader does: a real mouse drag from its first glyph
+ * to its last (a double click with `doubleClick`, which selects one word), ending on mouse up, which
+ * shows the selection pill. Without a phrase, a click in the text and Select All select all of it,
+ * as the native cases click a message and press Command-A; with `drag` a drag across all of it does,
+ * for text a click would open something on. Returns the selected text.
+ */
+export async function selectText(page: Page, message: Locator, phrase?: string, options: { doubleClick?: boolean; drag?: boolean; scroll?: boolean } = {}): Promise<string> {
+  if (options.scroll !== false) await revealInConversation(page, message)
+  const selected = () => page.evaluate(() => window.getSelection()?.toString().trim() ?? '')
+  // The selection's text breaks lines between paragraphs, which the range's text nodes don't hold.
+  const bare = (text: string) => text.replace(/\s+/g, '')
+  let target = await span(message, phrase)
+  if (!phrase && !options.drag) {
+    await selectAllText(page, target.click)
+  } else {
+    // A drag can land a glyph off while the transcript still settles; the reader drags again.
+    for (let attempt = 0; attempt === 0 || (attempt < 3 && bare(await selected()) !== bare(target.text)); attempt++) {
+      target = await span(message, phrase)
+      expect(target.visible, `"${phrase ?? target.text}" should be in view to select it.`).toBe(true)
+      if (options.doubleClick) {
+        await page.mouse.dblclick((target.start.x + target.end.x) / 2, (target.start.y + target.end.y) / 2)
+      } else {
+        await page.mouse.move(target.start.x, target.start.y)
+        await page.mouse.down()
+        await page.mouse.move(target.end.x, target.end.y, { steps: 12 })
+        await page.mouse.up()
       }
-      const last = nodes[nodes.length - 1]
-      return { node: last, offset: last.length }
+      await page.waitForTimeout(100)
     }
-    const start = locate(from, true), end = locate(to)
-    const range = document.createRange()
-    range.setStart(start.node, start.offset)
-    range.setEnd(end.node, end.offset)
-    const selection = window.getSelection()!
-    selection.removeAllRanges()
-    selection.addRange(range)
-    root.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }))
-  }, phrase)
+  }
+  await expect.poll(async () => bare(await selected()), { timeout: 2_000, message: `The selection should cover exactly the chosen text: ${target.text}` })
+    .toBe(bare(target.text))
+  return selected()
 }
 
-/**
- * Selects the phrase in a message's text, or all of it without one, as the reader does: a real
- * mouse drag from its first glyph to its last (a double click with `doubleClick`, which selects
- * one word), ending on mouse up, which shows the selection pill. Where the drag can't make the
- * exact selection (an endpoint outside the visible transcript, or a drag that lands a glyph off),
- * the same range is set directly and ended with a mouse up. Returns the selected text.
- */
-export async function selectText(page: Page, message: Locator, phrase?: string, options: { doubleClick?: boolean; scroll?: boolean } = {}): Promise<string> {
-  if (options.scroll !== false) await revealInConversation(page, message)
-  const target = await span(message, phrase)
-  const selected = () => page.evaluate(() => window.getSelection()?.toString().trim() ?? '')
-  if (target.visible) {
-    if (options.doubleClick) {
-      await page.mouse.dblclick((target.start.x + target.end.x) / 2, (target.start.y + target.end.y) / 2)
-    } else {
-      await page.mouse.move(target.start.x, target.start.y)
-      await page.mouse.down()
-      await page.mouse.move(target.end.x, target.end.y, { steps: 12 })
-      await page.mouse.up()
-    }
-    await page.waitForTimeout(100)
-  }
-  // The selection's text breaks lines between paragraphs, which the range's text nodes don't hold.
-  const exact = async () => (await selected()).replace(/\s+/g, '') === target.text.replace(/\s+/g, '')
-  if (!target.visible || !(await exact())) {
-    await setSelection(message, phrase)
-    await page.waitForTimeout(100)
-  }
-  expect(await exact(), `The selection should cover exactly the chosen text: ${target.text}`).toBe(true)
-  return selected()
+/** Clicks in a selectable text and selects all of it with the keyboard (Command-A, or Control-A on Linux). */
+export async function selectAllText(page: Page, point: Point | undefined) {
+  expect(point, 'The text to select should have a line in view.').toBeTruthy()
+  await page.mouse.click(point!.x, point!.y)
+  await page.keyboard.press('ControlOrMeta+A')
 }
 
 /**
@@ -173,6 +156,7 @@ export async function waitForSelectionActionsPill(page: Page) {
   const sideChat = page.getByTestId('side-chat-hint-button')
   await expect(sideChat, 'The selection pill should show its Side chat button.').toBeVisible({ timeout: 8_000 })
   await expect(comment, 'The selection pill should show its Comment button beside Side chat.').toBeVisible({ timeout: 3_000 })
+  await expect(pill, 'Only the conversation being read shows a pill.').toHaveCount(1)
   await expect(sideChat).toHaveAttribute('aria-label', 'Side chat')
   await expect(comment).toHaveAttribute('aria-label', 'Comment')
   const [commentBox, sideChatBox] = [(await comment.boundingBox())!, (await sideChat.boundingBox())!]
@@ -311,27 +295,4 @@ export async function expectGrayBorderedUserBubble(bubble: Locator) {
     if (stroked(y, edge) && stroked(y, edge.map(x => image.width - 1 - x))) { bordered = true; break }
   }
   expect(bordered, 'The user bubble should have a thin light border on both sides of its gray fill.').toBe(true)
-}
-
-/** The unsent comments saved with a task's draft (task comments <id> list). */
-export function savedComments(playhouse: Playhouse, taskID: string): Annotation[] {
-  return playhouse.cli<{ comments: Annotation[] }>('task', 'comments', taskID, 'list').comments ?? []
-}
-
-/**
- * The composer's send of its unsent comments, through the CLI until the Electron composer sends
- * (Electron 09): the saved comments, in the order they were added, serialized with the freeform
- * text as the composer does, taken off the draft (`task comments --json []`, as the composer's
- * send takes them from the chip) and sent. Returns the message and, with `background`, the
- * running send.
- */
-export function sendPendingComments(playhouse: Playhouse, taskID: string, freeform = '', options: { background?: boolean } = {}):
-  { message: string; comments: Annotation[]; running?: RunningCLI } {
-  const comments = savedComments(playhouse, taskID)
-  expect(comments.length, 'There should be unsent comments to send.').toBeGreaterThan(0)
-  const message = commentPrompt(freeform, comments)
-  playhouse.cli('task', 'comments', taskID, '--json', '[]')
-  if (options.background) return { message, comments, running: playhouse.startCLI({}, 'conversation', 'send', taskID, '--message', message) }
-  playhouse.cli('conversation', 'send', taskID, '--message', message)
-  return { message, comments }
 }

@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import {
-  answerTurns, chatID, chatStatus, expectAutomaticMessageBubble, nudgeTurns, openChatSidebar, pageTexts, separatorShows, topOf
+  answerTurns, chatID, chatIsIdle, chatStatus, expectAutomaticMessageBubble, nudgeTurns, openChatSidebar, pageTexts, separatorShows, topOf,
+  typeAndSendInChat
 } from './support/chatTurns'
-import { noTurnIsRunning } from './support/transcript-history'
 import { transcriptContains, visibleText } from './support/transcript-live'
 
 const CASE = 'test_standalone_chat_missed_close_turn_gets_visible_nudge'
@@ -27,12 +27,10 @@ test('test_standalone_chat_missed_close_turn_gets_visible_nudge', async ({ playh
 
   // The turn answers but never runs close-turn: one visible nudge follows, which the
   // agent answers by running close-turn for that reply.
-  // Electron 09 composer: sent through the CLI.
-  const first = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', prompt)
-  await expect.poll(() => nudgeTurns(executable).length === 1 && noTurnIsRunning(playhouse), {
+  await typeAndSendInChat(page, prompt)
+  await expect.poll(async () => nudgeTurns(executable).length === 1 && await chatIsIdle(page, playhouse), {
     timeout: 30_000, message: 'A chat turn that skipped close-turn gets exactly one nudge, and the chat settles.'
   }).toBe(true)
-  await first.finish(30_000)
   const nudge = nudgeTurns(executable)[0]
   const nudgeText = String(nudge.userText ?? '')
   expect(nudgeText, 'The chat nudge asks for close-turn on the previous reply.').toContain(`chat page close-turn ${chat}`)
@@ -60,20 +58,18 @@ test('test_standalone_chat_missed_close_turn_gets_visible_nudge', async ({ playh
   expect(readFileSync(executable + '.history', 'utf8'), 'A nudge that got close-turn run leaves nothing for the fallback classifier.')
     .not.toContain('Classify the latest user message')
   expect(['In Progress', 'Waiting Response'], 'A chat nudge never sets a board status such as Blocked.').toContain(chatState())
-  expect(playhouse.cliFailure('task', 'outcome', chat, 'completed').code).toBe('invalid_argument')
+  expect(playhouse.cliFailure('task', 'outcome', chat, 'completed'), 'A chat reports no task outcome.').toMatchObject({ status: 2, code: 'invalid_argument' })
   await attachScreenshot(page, CASE, 'standalone-chat-close-turn-nudge-is-visible')
 
   // A second missed turn whose nudge goes unanswered: one nudge, no Blocked, and the
   // background classifier decides the page. The new page's session is seeded with its own
   // turn, never with the nudge or its reply.
-  // Electron 09 composer: sent through the CLI.
-  const second = playhouse.startCLI({}, 'conversation', 'send', chat, '--message', 'Tell me about volcanoes')
-  await expect.poll(() => {
-    if (nudgeTurns(executable).length !== 2 || !noTurnIsRunning(playhouse)) return false
+  await typeAndSendInChat(page, 'Tell me about volcanoes')
+  await expect.poll(async () => {
+    if (nudgeTurns(executable).length !== 2 || !(await chatIsIdle(page, playhouse))) return false
     const status = chatStatus(playhouse)
     return status?.missedPreviousPageSignal === false && status.activePage?.title === 'Volcanoes'
   }, { timeout: 45_000, message: 'An unanswered nudge leaves the page to the fallback classifier.' }).toBe(true)
-  await second.finish(30_000)
   expect(nudgeTurns(executable).at(-1)?.reportCommands?.length, 'This nudge goes unanswered.').toBe(0)
   const seeded = String(answerTurns(executable).find(turn => String(turn.userText ?? '').endsWith('Tell me about volcanoes'))?.userText ?? '')
   expect(seeded.includes(prompt) && seeded.includes(answer), "The new page's session is seeded with its own turn.").toBe(true)

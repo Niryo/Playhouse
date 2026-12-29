@@ -133,6 +133,32 @@ export async function openNewTaskConversation(page: Page) {
   await expect(page.getByTestId('create-task-button'), 'Direct creation should not show the New Task sheet.').toHaveCount(0)
 }
 
+/** chooseRepositorySuggestion: picks a repository in the conversation's picker, opening it when closed. */
+export async function chooseRepositorySuggestion(page: Page, name: string) {
+  if (!(await page.getByTestId('conversation-repository-search').count())) await page.getByTestId('add-conversation-repository-button').click()
+  await expect(page.getByTestId('conversation-repository-search'), 'The conversation picker should be open before choosing a repository.').toBeVisible({ timeout: 5_000 })
+  await searchInput(page).click()
+  await page.keyboard.type(name)
+  await page.getByTestId(`conversation-repository-suggestion-${name}`).click({ timeout: 10_000 })
+  await expect(page.getByTestId(`conversation-repository-badge-${name}`), 'The selected repository should appear in the conversation header.').toBeVisible({ timeout: 10_000 })
+}
+
+/**
+ * saveNewTaskPromptAndReturnToBoard: types the new task's prompt and goes Back at once, which must
+ * save it. The task is renamed first, so Back doesn't start naming it from the draft.
+ */
+export async function saveNewTaskPromptAndReturnToBoard(playhouse: Playhouse, page: Page, title: string, prompt: string): Promise<string> {
+  const taskID = playhouse.tasks()[0].id
+  playhouse.cli('task', 'rename', taskID, '--title', title)
+  await page.getByTestId('message-composer').click()
+  await page.keyboard.type(prompt)
+  await page.getByTestId('back-to-board-button').click()
+  await expect(page.getByTestId('board-title'), 'Returning to the board should preserve the automatically saved prompt.').toBeVisible({ timeout: 10_000 })
+  await expect.poll(() => playhouse.cli('task', 'get', taskID).savedPrompt, { timeout: 10_000, message: 'Going Back right after typing keeps the prompt.' }).toBe(prompt)
+  await expect(page.getByRole('button', { name: title, exact: true }), 'The created task should be visible with its deterministic test title.').toBeVisible({ timeout: 10_000 })
+  return taskID
+}
+
 /**
  * repositoryTitleHasColor: more than three of the heading's pixels in the appearance's title color,
  * orange in dark and indigo in light.
@@ -152,12 +178,9 @@ export async function titleHasColor(title: Locator, appearance: 'dark' | 'light'
   return matching > 3
 }
 
-/** Waits for the heading to take the appearance's color, returning to the window so it rereads settings. */
+/** Waits for the heading to take the appearance's color, which the open window follows by itself. */
 export async function expectTitleColor(page: Page, title: Locator, appearance: 'dark' | 'light', message: string) {
-  await expect.poll(async () => {
-    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-    return titleHasColor(title, appearance)
-  }, { timeout: 10_000, message }).toBe(true)
+  await expect.poll(() => titleHasColor(title, appearance), { timeout: 10_000, message }).toBe(true)
 }
 
 /** How many of a capture's pixels are drawn in the accent blue (the native accentPixels). */

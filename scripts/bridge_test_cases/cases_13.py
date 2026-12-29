@@ -490,7 +490,7 @@ class BridgeTestCases13:
         visible = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
         assistant = next(message for message in visible["messages"] if message["role"] == "assistant")
         self.assertEqual(assistant["modelID"], "claude-opus-5-5", "Changing the selected model must not rewrite prior turn attribution.")
-    # case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime.
+    # case-contract: test_thread_goal_lifecycle_persists_through_cli_xpc | CLI/XPC Goal set/get/pause/resume/clear persist the objective and lifecycle state across fresh connections and enable the Goals app-server feature; setting a first Goal on an Untitled task generates and persists its title from the objective before the Goal starts, while title failure uses the first eight objective words as fallback; setting the same active Goal preserves its timer generation, clearing then setting another Goal creates a new generation with a fresh baseline, setting a Goal moves the task to In Progress, and invalid blank objectives preserve the current Goal. The UI shows the generated title after reopening the task and restores saved Goals; the opt-in live Codex integration confirms native startup, verifies the first Goal retains its elapsed duration, restores a legacy completion without timing metadata, and confirms a second Goal timer begins near zero; renders each achieved summary as a conversation item that visibly moves with scrolling and is anchored to its completing turn, verifies a later user follow-up appears after the prior achievement through turn completion, and preserves both items and their ordering in the read-only Done archive. Native turn activation is owned by the retained GUI runtime. Resuming a paused Goal in a fresh Codex provider loads the thread with the task's instructions and model.
     def test_thread_goal_lifecycle_persists_through_cli_xpc(self):
         task_id = self.create_task(title="Untitled task", roots=[self.primary])["id"]
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
@@ -520,6 +520,16 @@ class BridgeTestCases13:
             self.assertEqual(self.assert_success(response)["status"], expected)
             reread, _ = self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)
             self.assertEqual(self.assert_success(reread)["objective"], goal_text)
+        # Resuming a paused Goal in a fresh provider is what loads the thread, and the turns the Goal
+        # then runs on its own use what it was loaded with: the task's instructions and model.
+        self.assert_success(self.call_cli("conversation", "goal", task_id, "pause", extra_environment=env)[0])
+        self.assert_success(self.call_cli("conversation", "model", task_id, "set", "gpt-6-sol")[0])
+        self.restart_provider(executable)
+        resumed, _ = self.call_cli("conversation", "goal", task_id, "resume", extra_environment=env)
+        self.assertEqual(self.assert_success(resumed)["status"], "active")
+        loaded = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
+        self.assertIn("task outcome", loaded["threadResumeDeveloperInstructions"][-1] or "", "A resumed Goal's thread loads with the task's instructions.")
+        self.assertEqual(loaded["threadResumeModels"][-1], "gpt-6-sol", "A resumed Goal's thread loads with the task's model.")
         generation_key = f"playhouse.codex.goal-generation.{task_id.upper()}"
         generation_before, _ = self.read_default(generation_key)
         same_goal, _ = self.call_cli("conversation", "goal", task_id, "set", "--text", goal_text, extra_environment=env)

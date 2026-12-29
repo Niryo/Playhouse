@@ -297,7 +297,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !self.agentIsAlive(agent) }, timeout: 15), "The finished run stops.")
         XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: run.path.deletingLastPathComponent().path) }, timeout: 10))
     }
-    // case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
+    // case-contract: test_claude_turn_held_elsewhere_at_restart_is_followed_later | A Claude Code turn whose reservation another process still holds when the next daemon starts (as a previous daemon that hasn't exited yet would) is left running by that daemon's startup scan: its agent and run folder stay and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. While it is held, a plain `conversation watch` ends at once, but one with --await-held-turn (as the window's send does once its daemon died) keeps waiting, so the window keeps the streamed output with no error. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn, the awaiting watch streams the rest of it, and the turn ends through the normal outcome path with no restart notice, shows the output from before the restart and the rest of the turn exactly once, and removes the finished run; an awaiting watch then ends at once.
     func test_claude_turn_held_elsewhere_at_restart_is_followed_later() throws {
         let executable = WorkspaceFixture.root.appendingPathComponent("claude-fixture-reattach").path
         claudeFixtureExecutable = executable
@@ -332,6 +332,9 @@ extension PlayhouseUITests {
         attachScreenshot(named: "claude-held-elsewhere-1-in-progress-while-held")
 
         holder.release()
+        // A read between the release and the tick (this window's own, say) leaves the turn to the tick.
+        _ = try runCLI(["conversation", "history", taskID], extraEnvironment: environment)
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment, timeout: 5), "A history read doesn't end a turn the next tick follows.")
         _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
         XCTAssertEqual(agentManifest(kind: "claude", service: environment)?.manifest["process"] as? NSDictionary, agent as NSDictionary, "The tick follows the same run.")
         touch(executable + ".reattach-release")
@@ -349,7 +352,7 @@ extension PlayhouseUITests {
         XCTAssertTrue(waitUntil({ !self.agentIsAlive(agent) }, timeout: 15), "The finished run stops.")
         XCTAssertTrue(waitUntil({ !FileManager.default.fileExists(atPath: run.path.deletingLastPathComponent().path) }, timeout: 10))
     }
-    // case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
+    // case-contract: test_codex_turn_held_elsewhere_at_restart_is_followed_later | A Codex turn whose reservation another process still holds when the next daemon starts is left to that process by the startup scan: the shared app-server keeps running the turn and the task stays In Progress, and a schedule tick while the reservation is still held leaves it alone too. Once the reservation is free, a history read leaves the task In Progress, and the next schedule tick follows the turn on the same app-server the scan already reconnected to, and the turn ends through the normal outcome path with no restart notice, showing the output from before the restart and the rest of the turn exactly once.
     func test_codex_turn_held_elsewhere_at_restart_is_followed_later() throws {
         let executable = WorkspaceFixture.root.appendingPathComponent("codex-fixture-reattach").path
         codexFixtureExecutable = executable
@@ -378,6 +381,9 @@ extension PlayhouseUITests {
         attachScreenshot(named: "codex-held-elsewhere-1-in-progress-while-held")
 
         holder.release()
+        // A read between the release and the tick (this window's own, say) leaves the turn to the tick.
+        _ = try runCLI(["conversation", "history", taskID], extraEnvironment: environment)
+        XCTAssertTrue(waitForStatus(taskID, "In Progress", environment: environment, timeout: 5), "A history read doesn't end a turn the next tick follows.")
         _ = try runCLI(["schedule", "tick"], extraEnvironment: environment)
         XCTAssertEqual(agentManifest(kind: "codex", service: environment)?.manifest["process"] as? NSDictionary, server as NSDictionary, "The tick follows the turn on the same app-server.")
         XCTAssertEqual(agentManifests().filter { $0.kind == "codex" && $0.manifest["serviceName"] as? String == environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] }.count, 1, "No second app-server is started.")

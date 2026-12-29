@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import type { IPty } from 'node-pty'
 import type { TerminalEvent, TerminalPane, TerminalSession } from '../api'
 import type { TerminalLaunch } from './bridge'
+import { desktopEnvironment } from './gtk-theme'
 
 type Spawn = typeof import('node-pty').spawn
 
@@ -118,7 +119,7 @@ export class Terminals {
 
   private start(session: Session, pane: Pane, launch: TerminalLaunch) {
     const environment: Record<string, string> = {}
-    for (const [name, value] of Object.entries(process.env)) {
+    for (const [name, value] of Object.entries(desktopEnvironment())) {
       // Electron's own switches would turn a node or electron the shell runs into something else.
       if (typeof value === 'string' && !name.startsWith('ELECTRON_')) environment[name] = value
     }

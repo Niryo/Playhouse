@@ -1,11 +1,11 @@
-import { attachScreenshot } from './support/board'
+import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 
 const CASE = 'test_task_title_is_selectable_and_matches_persisted_title'
 const cmd = process.platform === 'linux' ? 'Control' : 'Meta'
 
 // case-contract: test_task_title_is_selectable_and_matches_persisted_title | The conversation title has no copy button and its text is selectable: selecting and copying it places the task's exact persisted title on the pasteboard, including spaces, an ampersand and non-ASCII text, after a rename, and fresh CLI/XPC reads report the same title.
-test('test_task_title_is_selectable_and_matches_persisted_title', async ({ playhouse }) => {
+test('test_task_title_is_selectable_and_matches_persisted_title', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
@@ -39,5 +39,19 @@ test('test_task_title_is_selectable_and_matches_persisted_title', async ({ playh
     timeout: 5_000, message: 'Double-clicking the title\'s first word and copying should place that selected text on the pasteboard.'
   }).toBe('Café')
   await attachScreenshot(page, CASE, 'conversation-title-selected')
+  const text = await header.evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element)
+    const rect = range.getBoundingClientRect()
+    return { left: rect.left + 1, right: rect.right - 1, y: rect.top + rect.height / 2 }
+  })
+  await page.mouse.click(text.left, text.y)
+  await page.mouse.down()
+  await page.mouse.move(text.right, text.y, { steps: 16 })
+  await page.mouse.up()
+  await page.keyboard.press(`${cmd}+KeyC`)
+  await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(title)
+  await attachScreenshot(page, CASE, 'conversation-full-title-selected')
+  await attachElementScreenshot(header, CASE, 'selected-title-detail')
   expect(playhouse.cli('task', 'get', taskID).title, 'The copied title should match the persisted title.').toBe(title)
 })

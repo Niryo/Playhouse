@@ -514,10 +514,7 @@ test('test_optimized_context_steer_and_queued_follow_ups', async ({ playhouse })
     await el(page, 'chat-sidebar-button').click()
     const chatSidebar = el(page, 'chat-sidebar')
     await expect(chatSidebar).toBeVisible({ timeout: 10_000 })
-    // OUTSTANDING (Electron 10, parallel chats): the standalone chat sidebar (src/renderer/shell/ChatPanel.svelte)
-    // has no composer yet (it belongs to the parallel-chats port), so "The chat sidebar shows its
-    // composer." cannot be asserted; the CLI's rejection of context-mode set for the chat above
-    // keeps the intent that the standalone chat has no context mode.
+    await expect(el(chatSidebar, 'message-composer'), 'The chat sidebar shows its composer.').toBeVisible({ timeout: 15_000 })
     await expect(el(chatSidebar, OPTIMIZED), "The standalone chat's composer has no Optimized context button.").toHaveCount(0)
     await attachScreenshot(page, STEER, 'The standalone chat composer has no Optimized context button')
   } finally {

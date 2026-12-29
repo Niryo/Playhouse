@@ -341,6 +341,8 @@ test('test_codex_agent_image_published_during_active_turn', async ({ playhouse }
     await expect(page.getByTestId(`chat-image-${imageID}-0`), 'The image returned during the active turn should render in the transcript.')
       .toBeAttached({ timeout: 20_000 })
 
+    // The image arrives during the held turn. Wait for its answer before starting a new turn.
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 20_000 }).toBe(true)
     const followupText = 'Start a later turn after the generated image.'
     await sendFromComposer(page, followupText)
     const visibleImage = page.getByTestId(`chat-image-${imageID}-0`)
@@ -515,6 +517,7 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
     expect(await scrollTranscriptUntilExists(page, prompt), `The ${kind} prompt should be visible beside its compaction row.`).toBe(true)
     expect(await isVisibleIn(page, row), `The ${kind} row must remain visible beside the prompt.`).toBe(true)
     expect(await isVisibleIn(page, prompt), `The ${kind} prompt must be visible beside its compaction row.`).toBe(true)
+    for (const element of [row, prompt]) await element.click({ trial: true, timeout: 5_000 })
     const [rowFrame, promptFrame] = await Promise.all([renderedFrame(row), renderedFrame(prompt)])
     expect(rowFrame && promptFrame && rowFrame.y < promptFrame.y, `The visible ${kind} compaction row must precede its prompt.`).toBe(true)
   }
@@ -534,6 +537,7 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   const coldRow = compactionRow(page, 'Context compacted automatically')
   expect(await scrollTranscriptUntilExists(page, coldRow), 'The cold-resume compaction row should be present in the conversation.').toBe(true)
   expect(await isVisibleIn(page, coldRow), 'The compaction row must be visible before its screenshot.').toBe(true)
+  await coldRow.click({ trial: true, timeout: 5_000 })
   await expectRowBeforePrompt(coldRow, userMessageRow(coldTask, 'Resume after cache expiry.'), 'cold-resume')
   await attachScreenshot(page, CLAUDE_COMPACTION, 'Cold-resume compaction appears in the conversation')
   await attachElementScreenshot(coldRow, CLAUDE_COMPACTION, 'Cold-resume compaction timeline row')
@@ -558,6 +562,7 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   const switchRow = compactionRow(page, 'Context compacted automatically')
   expect(await scrollTranscriptUntilExists(page, switchRow), 'The model-switch compaction row should be present in the conversation.').toBe(true)
   expect(await isVisibleIn(page, switchRow), 'The compaction row must be visible before its screenshot.').toBe(true)
+  await switchRow.click({ trial: true, timeout: 5_000 })
   await expectRowBeforePrompt(switchRow, userMessageRow(switchTask, 'Switch models now.'), 'model-switch')
   await attachScreenshot(page, CLAUDE_COMPACTION, 'Model-switch compaction row in conversation')
   await attachElementScreenshot(switchRow, CLAUDE_COMPACTION, 'Model-switch compaction timeline row')
@@ -575,10 +580,17 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   expect(cacheMisses[0]?.cacheWriteTokens).toBe(250000)
   await openTask(page, 'Resume cache miss')
   await returnToBoard(page)
-  // OUTSTANDING (Electron 12, Token Stats): the native case opens Token Stats from the card's
-  // token counter (task-token-usage-counter-<id>) and checks token-stats-resume-cache-miss-0
-  // reads "resume cache miss", "cache read 0 tokens" and "250,000", with its screenshots; the
-  // cache miss is checked through `task token-usage` above.
+  await page.getByTestId(`task-token-usage-counter-${cacheTask}`).click()
+  const cacheMissStat = page.getByTestId('token-stats-resume-cache-miss-0')
+  await expect(cacheMissStat, 'Token Stats should expose the cold-resume cache miss.').toBeVisible({ timeout: 10_000 })
+  const cacheMissStatText = (await cacheMissStat.innerText()).toLowerCase()
+  expect(cacheMissStatText).toContain('resume cache miss')
+  expect(cacheMissStatText).toContain('cache read 0 tokens')
+  expect(cacheMissStatText, 'The full rewritten-token count should remain accessible.').toContain('250,000')
+  await attachScreenshot(page, CLAUDE_COMPACTION, 'Token Stats records a resume cache miss')
+  await attachElementScreenshot(cacheMissStat, CLAUDE_COMPACTION, 'Token Stats shows a resumed cache miss')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(cacheMissStat).toHaveCount(0, { timeout: 5_000 })
 
   playhouse.cli('settings', 'set-auto-compaction', '--enabled', 'true')
   const failureMarker = executable + '.compact-fail-without-result'
@@ -600,12 +612,17 @@ test('test_claude_cold_resume_and_model_switch_compaction', async ({ playhouse }
   const failedCompactionRow = compactionRow(page, 'Automatic context compaction failed')
   expect(await scrollTranscriptUntilExists(page, failedCompactionRow), 'The failed compaction row should be present in the conversation.').toBe(true)
   expect(await isVisibleIn(page, failedCompactionRow), 'The compaction row must be visible before its screenshot.').toBe(true)
+  await failedCompactionRow.click({ trial: true, timeout: 5_000 })
   await attachScreenshot(page, CLAUDE_COMPACTION, 'Failed Claude compaction row in conversation')
   await attachElementScreenshot(failedCompactionRow, CLAUDE_COMPACTION, 'Failed automatic compaction timeline row')
   await returnToBoard(page)
-  // OUTSTANDING (Electron 12, Token Stats): the native case opens Token Stats for the failed
-  // task and checks token-stats-compaction-0 reads "Compaction failed", with its screenshot; the
-  // failed event is checked through `task token-usage` above.
+  await page.getByTestId(`task-token-usage-counter-${failureTask}`).click()
+  const failedStat = page.getByTestId('token-stats-compaction-0')
+  await expect(failedStat).toBeVisible({ timeout: 10_000 })
+  await expect(failedStat).toContainText('Compaction failed')
+  await attachElementScreenshot(failedStat, CLAUDE_COMPACTION, 'Token Stats identifies a failed compaction')
+  await page.getByTestId('close-token-stats-button').click()
+  await expect(failedStat).toHaveCount(0, { timeout: 5_000 })
 
   cli(environment, 'conversation', 'send', failureTask, '--message', 'fill context to 180000 tokens 61 minutes ago')
   const hold = executable + '.compact-hold', ready = executable + '.compact-ready'
@@ -682,6 +699,7 @@ test('test_codex_context_compaction_native_and_model_switch', async ({ playhouse
     const switchRow = compactionRow(page, 'Model switch')
     expect(await scrollTranscriptUntilExists(page, switchRow), 'The model-switch compaction row should be present in the conversation.').toBe(true)
     expect(await isVisibleIn(page, switchRow), 'The compaction row must be visible before its screenshot.').toBe(true)
+  await switchRow.click({ trial: true, timeout: 5_000 })
     const switchPromptRow = promptRow('Switch to Luna.')
     expect(await scrollTranscriptUntilExists(page, switchPromptRow), 'The Codex model-switch prompt should be visible beside its compaction row.').toBe(true)
     expect(await isVisibleIn(page, switchRow), 'The Codex model-switch row must remain visible beside the prompt.').toBe(true)

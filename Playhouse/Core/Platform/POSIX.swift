@@ -144,6 +144,14 @@ package enum POSIX {
 
     // MARK: Files
 
+    /// `path` with every symbolic link resolved, `/private` included, which Foundation's
+    /// `resolvingSymlinksInPath` drops. Nil when nothing exists there.
+    package static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
     package static func isSymbolicLink(_ path: String) -> Bool {
         var metadata = stat()
         return lstat(path, &metadata) == 0 && metadata.st_mode & S_IFMT == S_IFLNK

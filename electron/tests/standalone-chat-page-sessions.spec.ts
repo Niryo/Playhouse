@@ -1,11 +1,13 @@
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import {
-  answerTurns, appendedSystemPrompt, chatID, chatScroll, openChatSidebar, pageMessages, scanChat, sendChat, separatorShows, turnEndingWith,
-  waitForActivePage
+  answerTurns, appendedSystemPrompt, chatID, chatScroll, openChatSidebar, pageMessages, scanChat, sendChatFromComposer, separatorShows, turnEndingWith,
+  turnsHolding, waitForActivePage
 } from './support/chatTurns'
+import { addCommentFromSelection, selectText } from './support/comments'
+import { revealInConversation } from './support/transcript-history'
 import { revealWholeTranscript } from './support/transcript'
-import { transcriptMessage } from './support/transcript-live'
+import { transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 
 const CASE = 'test_standalone_chat_page_sessions_isolate_context'
 
@@ -23,12 +25,12 @@ test('test_standalone_chat_page_sessions_isolate_context', async ({ playhouse })
   const chat = chatID(playhouse)
   const userText = (turn: Record<string, any>) => String(turn.userText ?? '')
 
-  // Electron 09 composer: sent through the CLI.
-  await sendChat(playhouse, executable, chat, 'Tell me about volcanoes')
+  const sendFromSidebar = (text: string) => sendChatFromComposer(page, playhouse, text, () => turnsHolding(executable, text))
+  await sendFromSidebar('Tell me about volcanoes')
   const volcanoes = await waitForActivePage(playhouse, 'Volcanoes')
-  await sendChat(playhouse, executable, chat, "Tell me about Saturn's rings")
+  await sendFromSidebar("Tell me about Saturn's rings")
   const saturn = await waitForActivePage(playhouse, 'Saturn Rings')
-  await sendChat(playhouse, executable, chat, 'One more thought about Saturn')
+  await sendFromSidebar('One more thought about Saturn')
   await waitForActivePage(playhouse, 'Saturn Rings')
 
   const first = turnEndingWith(executable, 'Tell me about volcanoes')
@@ -56,7 +58,7 @@ test('test_standalone_chat_page_sessions_isolate_context', async ({ playhouse })
   expect(thirdText, 'A page title is never written as a user line.').not.toContain('[Page:')
   expect(thirdText, "An earlier page's turns are never sent as context for a later page, only its title and ID.").not.toContain('Tell me about volcanoes')
 
-  await sendChat(playhouse, executable, chat, 'Another thought about Mars')
+  await sendFromSidebar('Another thought about Mars')
   await waitForActivePage(playhouse, 'Saturn Rings')
   const fourth = turnEndingWith(executable, 'Another thought about Mars')
   expect(fourth.sessionID, 'The same page keeps one session.').toBe(third.sessionID)
@@ -70,12 +72,19 @@ test('test_standalone_chat_page_sessions_isolate_context', async ({ playhouse })
   expect(volcanoMessage, "The earlier page's message should still be in the visible transcript.").toBeTruthy()
   const volcanoView = page.getByTestId(`user-message-${volcanoMessage.id}`)
   expect(await scanChat(page, async () => (await volcanoView.count()) > 0), "An earlier page's message stays visible after rotation.").toBe(true)
-  // Not ported: selecting the earlier page's message, adding a comment from the selection pill and
-  // sending it from the composer (the composer's pending-comment count and Send are Electron 09's),
-  // which maps the annotation to its page. The same turn is sent through the CLI with the page the
-  // annotation points at (--context-page), which the composer's mapping produces.
-  // Electron 09 composer: sent through the CLI.
-  await sendChat(playhouse, executable, chat, 'What did we say before?', '--context-page', volcanoesID)
+  // Driven through the visible select -> Add comment -> send flow, so the composer's own
+  // annotation-to-page mapping is what is exercised.
+  expect(await revealInConversation(page, volcanoView), "The earlier page's message should scroll fully into view before it is selected.").toBe(true)
+  await selectText(page, volcanoView, undefined, { scroll: false })
+  // The selection pill's Comment opens the comment popover; its arrow adds a comment on a user message.
+  await addCommentFromSelection(page, 'What did we say before?')
+  await expect(page.getByTestId('send-message-button'), 'A comment alone should be sendable.').toBeEnabled({ timeout: 5_000 })
+  await expect(page.getByTestId('pending-comment-count'), 'The arrow adds exactly one comment on a user message.').toContainText('1 comment', { timeout: 5_000 })
+  const annotatedBefore = turnsHolding(executable, 'What did we say before?')
+  await page.getByTestId('send-message-button').click()
+  await expect.poll(async () => turnsHolding(executable, 'What did we say before?') > annotatedBefore && await noTurnIsRunning(playhouse, page), {
+    timeout: 30_000, message: 'The annotated turn should finish.'
+  }).toBe(true)
   await waitForActivePage(playhouse, 'Saturn Rings')
   const annotated = answerTurns(executable).filter(turn => userText(turn).includes('What did we say before?')).at(-1)
   expect(annotated, 'The annotated turn never reached the provider.').toBeTruthy()
@@ -86,10 +95,10 @@ test('test_standalone_chat_page_sessions_isolate_context', async ({ playhouse })
 
   // A page whose answer is long: the next turn, in that page's fresh session, gets only a
   // shortened excerpt of the latest exchange, and loads the whole page with chat page read.
-  await sendChat(playhouse, executable, chat, 'Open a lava page long-answer-page:Lava-Flows')
+  await sendFromSidebar('Open a lava page long-answer-page:Lava-Flows')
   const lavaID: string = (await waitForActivePage(playhouse, 'Lava Flows')).id
   const recall = `recall-earlier-pages page-id:${lavaID}`
-  await sendChat(playhouse, executable, chat, recall)
+  await sendFromSidebar(recall)
   await waitForActivePage(playhouse, 'Lava Flows')
   const recalled = turnEndingWith(executable, recall)
   expect(recalled.resumed, "The new page's first turn starts that page's own session.").toBe(false)

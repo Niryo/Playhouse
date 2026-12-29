@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Prepares, on this Mac, what scripts/linux/build-electron-deb.sh packages in an arm64 Linux
+# Prepares, on this Mac, what scripts/linux/build-electron-deb.sh packages in a Linux
 # container, so the container downloads nothing:
-#   OUTPUT/runtime    Electron's linux-arm64 runtime, checked against the electron package's pinned checksum
+#   OUTPUT/runtime    Electron's linux-arm64 or test-only linux-x64 runtime, checked against the electron package's pinned checksum
 #   OUTPUT/headers    Electron's Node headers for building node-pty's addon, checked against their SHASUMS256.txt
 #   OUTPUT/app        electron/out (pnpm check and pnpm build from the working tree) and its package.json
 #   OUTPUT/node-pty   node-pty's JavaScript, its Unix source and node-addon-api's headers
-# Usage: scripts/linux/electron-deb-inputs.sh OUTPUT_DIR
+# Usage: scripts/linux/electron-deb-inputs.sh OUTPUT_DIR [amd64-test]
 set -euo pipefail
 output="$1"
 [[ -n "$output" && ! -e "$output" ]] || { echo "Usage: $0 NEW_OUTPUT_DIR" >&2; exit 2; }
@@ -20,7 +20,12 @@ pnpm=(corepack pnpm)
 PLAYHOUSE_TEST_BUILD=0 "${pnpm[@]}" build >&2
 
 version="$(node -p 'require("./node_modules/electron/package.json").version')"
-archive="electron-v$version-linux-arm64.zip"
+case "${2:-arm64}" in
+  arm64) runtime=arm64 ;;
+  amd64-test) runtime=x64 ;;
+  *) exit 2 ;;
+esac
+archive="electron-v$version-linux-$runtime.zip"
 checksum="$(node -p 'require("./node_modules/electron/checksums.json")[process.argv[1]]' "$archive")"
 [[ "$checksum" =~ ^[0-9a-f]{64}$ ]] || { echo "No pinned checksum for $archive" >&2; exit 1; }
 if [[ ! -s "$cache/$archive" ]] || ! echo "$checksum  $cache/$archive" | shasum -a 256 -c --quiet - 2>/dev/null; then

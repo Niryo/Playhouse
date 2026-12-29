@@ -103,6 +103,12 @@ def mcp_login(runtime, _session_state, message):
         "authorizationUrl": f"https://auth.example.test/codex/authorize?server={name}", "loginId": f"fixture-login-{name}"}})
 
 
+def thread_instructions(saved, thread_id):
+    """The instructions the thread was started with: another task's thread may have started since."""
+    started = [start["developerInstructions"] for start in saved.get("threadStarts", []) if start.get("threadID") == thread_id]
+    return started[-1] if started else saved.get("threadStartDeveloperInstructions")
+
+
 def goal_message(turn_id, suffix, phase, text):
     return {"id": f"{turn_id}-{suffix}", "type": "agentMessage", "phase": phase, "text": text}
 
@@ -112,7 +118,32 @@ def emit_goal_item(runtime, thread_id, turn_id, item):
         "threadId": thread_id, "turnId": turn_id, "item": item}})
 
 
+def complete_goal(runtime, _session_state):
+    """Like Codex, a Goal turn marks its Goal complete before it writes its answer and ends: the state
+    directory's `complete-goal` does the first and `finish-goal-turn` the second, on a Goal read."""
+    if not _session_state.goal_path.is_file():
+        return
+    goal = runtime.json.loads(_session_state.goal_path.read_text(encoding="utf-8"))
+    thread_id = goal["threadId"]
+    turn_id = _session_state.goal_turns.get(thread_id)
+    complete = _session_state.fixture_state_directory / "complete-goal"
+    finish = _session_state.fixture_state_directory / "finish-goal-turn"
+    if turn_id and complete.exists():
+        complete.unlink()
+        goal.update({"status": "complete", "timeUsedSeconds": 7})
+        _session_state.goal_path.write_text(runtime.json.dumps(goal), encoding="utf-8")
+        runtime.write({"jsonrpc": "2.0", "method": "thread/goal/updated", "params": {"threadId": thread_id, "goal": goal}})
+    elif turn_id and finish.exists():
+        finish.unlink()
+        final = goal_message(turn_id, "final", "final_answer", f"Goal work: {goal['objective']}")
+        emit_goal_item(runtime, thread_id, turn_id, final)
+        runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
+            "threadId": thread_id, "turn": {"id": _session_state.goal_turns.pop(thread_id), "status": "completed", "items": [final]}}})
+
+
 def get_goal(runtime, _session_state, message):
+    if "-single-server" in _session_state.mode:
+        complete_goal(runtime, _session_state)
     if _session_state.mode.endswith("-goal-continuation"):
         _scenarios.finish_goal_continuation(runtime, _session_state)
     _session_state.goal = runtime.json.loads(_session_state.goal_path.read_text(encoding="utf-8")) if _session_state.goal_path.is_file() else None
@@ -280,6 +311,7 @@ def resume_thread(runtime, _session_state, message):
         _session_state.history.setdefault("threadResumeDeveloperInstructions", []).append(
             message.get("params", {}).get("developerInstructions")
         )
+        _session_state.history.setdefault("threadResumeModels", []).append(message.get("params", {}).get("model"))
         _session_state.history_path.write_text(runtime.json.dumps(_session_state.history), encoding="utf-8")
     else:
         _session_state.history = _session_state.serial_history()
@@ -292,6 +324,7 @@ def resume_thread(runtime, _session_state, message):
         _session_state.history.setdefault("threadResumeDeveloperInstructions", []).append(
             message.get("params", {}).get("developerInstructions")
         )
+        _session_state.history.setdefault("threadResumeModels", []).append(message.get("params", {}).get("model"))
         _session_state.history_path.write_text(runtime.json.dumps(_session_state.history), encoding="utf-8")
     resumed_model = message.get("params", {}).get("model", "gpt-6-luna")
     # Codex ignores the requested model when it still has the thread open (a

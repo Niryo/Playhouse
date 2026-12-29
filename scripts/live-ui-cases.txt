@@ -1,0 +1,4 @@
+# The live-provider UI cases: the only ones scripts/test-ui.sh runs on the host. "codex" cases run with Codex only.
+all test_conversation_composer_rejects_blank_and_supports_live_turn_controls
+all test_task_worktree_preparation_serializes_auto_branch_claims
+codex test_thread_goal_lifecycle_persists_through_cli_xpc

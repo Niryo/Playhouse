@@ -5,9 +5,9 @@ import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './suppo
 import { expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
 import { clickStop, openTask, revealWholeTranscript, scrollView, transcriptRow, wheel } from './support/transcript'
-import { transcriptContains, transcriptMessage, until } from './support/transcript-live'
+import { transcriptContains, transcriptMessage, until, noTurnIsRunning } from './support/transcript-live'
 import { agentManifest, killDaemon, waitForStatus } from './support/transcript-resume'
-import { expandActivityDetails, expandLatestWorkedFor, noTurnIsRunning, scrollTranscriptUntilExists, waitForFile } from './support/transcript-tools'
+import { expandActivityDetails, expandLatestWorkedFor, scrollTranscriptUntilExists, waitForFile } from './support/transcript-tools'
 import { historyMessages, historyTexts, taskRecord, taskStatus } from './support/transcript-turns'
 
 /**
@@ -73,9 +73,17 @@ async function staysFalse(condition: () => Promise<boolean> | boolean, milliseco
   return !(await condition())
 }
 
-/** The rendered frame of the first match, or NaNs (which fail every comparison) while it isn't laid out. */
+/**
+ * The rendered frame of the first match. A streamed row can be redrawn between finding it and reading
+ * its frame, so a missing frame is read again; NaNs, which fail every comparison, if it stays missing.
+ */
 async function box(locator: Locator) {
-  return (await locator.first().boundingBox()) ?? { x: NaN, y: NaN, width: NaN, height: NaN }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const frame = await locator.first().boundingBox()
+    if (frame) return frame
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  return { x: NaN, y: NaN, width: NaN, height: NaN }
 }
 const maxY = (frame: { y: number; height: number }) => frame.y + frame.height
 
@@ -163,8 +171,7 @@ const cardMessage = (page: Page, taskID: string) => el(page, `task-status-messag
 
 /** transcriptScan: runs `found` from the top of the transcript to its end, as rows render only near the viewport. */
 async function transcriptScan(page: Page, found: () => Promise<boolean>): Promise<boolean> {
-  await scrollView(page).evaluate(element => { element.scrollTop = 0 })
-  await page.waitForTimeout(100)
+  await wheel(page, -40_000)
   for (let step = 0; step < 80; step++) {
     if (await found()) return true
     const before = await scrollView(page).evaluate(element => element.scrollTop)
@@ -173,7 +180,7 @@ async function transcriptScan(page: Page, found: () => Promise<boolean>): Promis
     if (after === before && await found()) return true
     if (after === before) return false
   }
-  return found()
+  throw Error('The scan did not reach the end of the transcript.')
 }
 
 /**
@@ -183,10 +190,10 @@ async function transcriptScan(page: Page, found: () => Promise<boolean>): Promis
 async function sendLaterTurnAndAssertNudgedCallInline(page: Page, playhouse: Playhouse, taskID: string, callID: string, visibleTexts: string[]) {
   const message = "Thanks, that's all."
   await sendFromComposer(page, message)
-  await expect.poll(() => {
+  await expect.poll(async () => {
     const messages = historyMessages(playhouse, taskID)
     const user = messages.map(entry => entry.role === 'user' && entry.text === message).lastIndexOf(true)
-    return user >= 0 && messages.slice(user + 1).some(entry => entry.role === 'assistant' && entry.phase === 'final_answer') && noTurnIsRunning(playhouse)
+    return user >= 0 && messages.slice(user + 1).some(entry => entry.role === 'assistant' && entry.phase === 'final_answer') && await noTurnIsRunning(playhouse, page)
   }, { timeout: 60_000, message: 'The later ordinary turn should finish with an answer.' }).toBe(true)
   await revealWholeTranscript(page)
   const input = el(page, `conversation-tool-call-command-${callID}`)
@@ -228,7 +235,11 @@ async function assertWorkStaysAboveSteer(page: Page, steer: string, state: strin
   const work = page.locator('[data-testid="codex-activity-disclosure"], [data-testid="codex-activity-thinking"]').first()
   await expect(bubble, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   await expect(work, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
-  expect(maxY(await box(work)), `The turn's work stays above the steered message ${state}.`).toBeLessThanOrEqual((await box(bubble)).y)
+  // A row the running turn replaces while it is measured has no frame.
+  await expect.poll(async () => {
+    const [done, steered] = [await work.boundingBox(), await bubble.boundingBox()]
+    return !!done && !!steered && done.y + done.height <= steered.y
+  }, { timeout: 5_000, message: `The turn's work stays above the steered message ${state}.` }).toBe(true)
 }
 
 /** assistantBubbles(labeled:): answers whose label is exactly `text`. */
@@ -262,10 +273,8 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     expect(untracked.todos).toHaveLength(0)
     playhouse.cli('task', 'todo', 'add', taskID, '--title', 'Write the fix', '--title', 'Run the checks', '--title', 'Update the docs')
     await openTask(page, 'Recovers once')
-    // OUTSTANDING (Electron 10, the conversation's todos panel): the native case checks that the
-    // task's open todos float beside the conversation (conversation-todos labelled
-    // "Todos, 0 of 3 done", then "2 of 3" and "3 of 3" below) and attaches element captures of the
-    // list ("Three open todos", "Every todo done"). The todos are still read through the CLI here.
+    const todoList = el(page, 'conversation-todos')
+    await expect(todoList, "The task's open todos float beside the conversation.").toHaveAttribute('aria-label', 'Todos, 0 of 3 done', { timeout: 15_000 })
     const staged = playhouse.cli('task', 'outcome', taskID, 'waiting-response')
     expect(staged.recorded, "Open todos don't hold back a waiting-response outcome.").toBe(true)
     expect((staged.todos as any[]).map(todo => todo.status), "A report returns the task's todos.").toEqual(['pending', 'pending', 'pending'])
@@ -275,6 +284,7 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     expect(unfinished.message).toContain('3 todos are still open: #1 Write the fix, #2 Run the checks, #3 Update the docs.')
     expect(unfinished.message).toContain('Complete each one that is done, cancel each one that no longer applies')
     await attachScreenshot(page, CASE, 'Open todos beside the conversation hold back a completed outcome')
+    await attachElementScreenshot(todoList, CASE, 'Three open todos')
     const legacy = playhouse.cli('task', 'outcome', taskID, 'in-progress')
     expect(legacy.recorded, 'in-progress is no longer an outcome, so nothing is staged for it.').toBe(false)
     expect(legacy.taskStatus).toBe('In Progress')
@@ -302,12 +312,15 @@ test('test_task_stopping_outcomes_and_single_recovery_prompt', async ({ playhous
     const inProgress = playhouse.cliFailure('task', 'outcome', taskID, 'completed')
     expect(inProgress.status).toBe(2)
     expect(inProgress.message, 'An in-progress todo is still open; completed and cancelled ones are not.').toContain('1 todo is still open: #2 Run the checks.')
+    await expect(todoList, 'The in-progress todo is the one left open.').toHaveAttribute('aria-label', 'Todos, 2 of 3 done', { timeout: 15_000 })
     playhouse.cli('task', 'todo', 'complete', taskID, '2')
+    await expect(todoList, 'Every todo shows as done.').toHaveAttribute('aria-label', 'Todos, 3 of 3 done', { timeout: 15_000 })
     const completed = playhouse.cli('task', 'outcome', taskID, 'completed')
     expect(completed.outcome).toBe('completed')
     expect(completed.recorded, 'Completed succeeds once every todo is completed or cancelled.').toBe(true)
     expect((completed.todos as any[]).map(todo => todo.status)).toEqual(['completed', 'completed', 'cancelled'])
     await attachScreenshot(page, CASE, 'Completed outcome accepted once every todo is done')
+    await attachElementScreenshot(todoList, CASE, 'Every todo done')
     expect(completed.taskStatus, 'The outcome is staged until the turn completes.').toBe('In Progress')
     releaseMarker(turn.release, 'Release the recovery turn.')
     const recovered = await turn.cli.finish()
@@ -870,22 +883,50 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
     }).toBe(true)
     expect(taskRecord(playhouse, taskID).status,
       'The parent task must remain active after Claude returns its result but before the background summary notification.').toBe('In Progress')
-    // OUTSTANDING (Electron 08, the agent report row): the native case checks that a status-only
-    // completion renders no agent-report-row-toolu_background_agent.
-    // OUTSTANDING (Electron 10, the read-only agent window): the native case opens the running
-    // agent's window from its row's arrow (subagent-conversation-panel) and checks its prompt
-    // "check something", its text "Checking the fixture README first." (assistant-message-msg_bg_sub_1-0),
-    // no "Fixture reminder", its tool call conversation-tool-call-toolu_bg_sub_read below that text,
-    // collapsed to "cat README.md" and expanded to its purpose "Read the fixture…", input and output
-    // "Fixture README", and no report yet ("Background check finished."), with the capture "Claude
-    // background agent work while running"; then, left open as the summary is released, the window
-    // shows the report (assistant-message-msg_bg_sub_2-0) once, below the tool call, captured as
-    // "Claude background agent window updated with its report", and Back (subagent-back-button) closes it.
+    const reportRow = el(page, 'agent-report-row-toolu_background_agent')
+    await expect(reportRow, 'A status-only completion must not render progress text as the agent result.').toHaveCount(0)
+    // The running agent's window shows its own work so far, read from its sidechain file.
+    await subagentRow.getByTestId('subagent-row-chevron').click()
+    const agentWindow = el(page, 'subagent-conversation-panel')
+    await expect(agentWindow, "The running agent's arrow should open its window.").toBeVisible({ timeout: 5_000 })
+    await expect(agentWindow, "The running agent's window should show the prompt it was given.").toContainText('check something', { timeout: 10_000 })
+    await expect(agentWindow, "The running agent's window should show its text.").toContainText('Checking the fixture README first.')
+    expect(await transcriptContains(page, 'Fixture reminder'), "Claude Code's own reminders are not part of the agent's work.").toBe(false)
+    await expect(agentWindow, "Claude Code's own reminders are not part of the agent's work.").not.toContainText('Fixture reminder')
+    const agentToolCall = agentWindow.getByTestId('conversation-tool-call-toolu_bg_sub_read')
+    await expect(agentToolCall, "The running agent's window should show its tool calls.").toBeVisible({ timeout: 5_000 })
+    await expect(agentWindow, 'The report is not shown before the agent finishes.').not.toContainText('Background check finished.')
+    expect(await transcriptContains(page, 'Background check finished.'), 'The report is not shown before the agent finishes.').toBe(false)
+    const agentText = agentWindow.getByTestId('assistant-message-msg_bg_sub_1-0')
+    await expect(agentText, "The agent's text renders as its own message.").toBeVisible()
+    expect((await box(agentToolCall)).y, "The agent's tool call sits after the text it followed.").toBeGreaterThanOrEqual(maxY(await box(agentText)) - 1)
+    // The agent's shell call collapses to its command; expanding shows its purpose, input and output.
+    await expect(agentWindow.getByTestId('conversation-tool-call-command-toolu_bg_sub_read'), 'The collapsed agent tool call shows the start of its command.')
+      .toContainText('cat README.md')
+    await agentWindow.getByTestId('conversation-tool-call-toggle-toolu_bg_sub_read').click()
+    const agentToolSummary = agentWindow.getByTestId('conversation-tool-call-summary-toolu_bg_sub_read')
+    await expect(agentToolSummary, "Expanding the agent's tool call shows its purpose.").toBeVisible({ timeout: 5_000 })
+    await expect(agentToolSummary).toHaveText(/^\s*Read the fixture/)
+    await expect(agentWindow.getByTestId('conversation-tool-call-input-toolu_bg_sub_read'), "The agent's tool call shows its input.").toContainText('cat README.md')
+    await expect(agentWindow.getByTestId('conversation-tool-call-output-toolu_bg_sub_read'), "The agent's tool call shows its output.").toContainText('Fixture README')
+    await attachScreenshot(page, CASE, 'Claude background agent work while running')
+    // The window left open on the running agent updates once it finishes, without reopening it.
     writeFileSync(summaryRelease, 'Release summary notification.\n')
+    const agentReport = agentWindow.getByTestId('assistant-message-msg_bg_sub_2-0')
+    await expect(agentReport, 'The open agent window should show the report once the agent finishes.').toBeVisible({ timeout: 15_000 })
+    await expect(agentWindow, 'The agent window stays open while it updates.').toBeVisible()
+    await expect(el(page, 'assistant-message-toolu_background_agent-report'),
+      'The report the agent already wrote as its last text is shown once, not added again.').toHaveCount(0)
+    expect(maxY(await box(agentToolCall)), "The report follows the agent's earlier work.").toBeLessThanOrEqual((await box(agentReport)).y + 1)
+    await attachScreenshot(page, CASE, 'Claude background agent window updated with its report')
+    await el(page, 'subagent-back-button').click()
+    await expect(agentWindow).toHaveCount(0, { timeout: 5_000 })
     // The suggestion chip that arrived under the agent's window doesn't leave the composer over the transcript.
     const transcriptScrollView = scrollView(page)
     await expect(el(page, 'prompt-suggestion-chip'), "The turn's suggested prompt shows once the window closes.").toBeVisible({ timeout: 30_000 })
     await expect(transcriptScrollView, 'The transcript takes pointer input again once the agent\'s window closes.').toBeVisible({ timeout: 5_000 })
+    // isHittable: a trial click fails while anything else would take the pointer at the transcript's middle.
+    await transcriptScrollView.click({ trial: true, timeout: 5_000 })
     expect((await box(el(page, 'chat-composer'))).y, 'The composer, suggestion included, sits below the transcript.')
       .toBeGreaterThanOrEqual(maxY(await box(transcriptScrollView)) - 1)
     // The fixture reports no outcome, so an outcome nudge turn follows at once; each turn that
@@ -897,15 +938,23 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
       // The final answer folds agent rows into a collapsed Worked for; expand only when it is collapsed.
       if (!(await subagentRow.count())) await expandActivityDetails(page, 2_000)
       return await finishedRow.count() > 0
-    }, { timeout: 15_000, message: 'The row must resolve to completed only once the real notification arrives, not the launch confirmation.' }).toBe(true)
-    // OUTSTANDING (Electron 08, the agent report row): the native case checks that the completed
-    // result appears once in the parent transcript as agent-report-row-toolu_background_agent
-    // labelled "Explore finished working", with an arrow (subagent-row-chevron) and not as the
-    // reply bubble assistant-message-claude-background-agent-result-toolu_background_agent, and
-    // captures "Claude background agent report row".
-    // OUTSTANDING (Electron 10, the read-only agent window): clicking that row's arrow opens the
-    // agent's window with its report "Background check finished.", its earlier text and its tool
-    // call, captured as "Claude background agent report opened", and Back closes it.
+    }, { timeout: 10_000, message: 'The row must resolve to completed only once the real notification arrives, not the launch confirmation.' }).toBe(true)
+    expect(await scrollTranscriptUntilExists(page, reportRow), 'The completed background-agent result should appear in the parent conversation transcript.').toBe(true)
+    await expect(reportRow, 'The result should appear exactly once in the parent conversation.').toHaveCount(1)
+    await expect(reportRow, "The result should appear as the agent's row, not as a reply bubble.").toHaveAttribute('aria-label', /Explore finished working/)
+    await expect(el(page, 'assistant-message-claude-background-agent-result-toolu_background_agent'),
+      "The agent's report should not render as a parent reply bubble.").toHaveCount(0)
+    const reportChevron = reportRow.getByTestId('subagent-row-chevron')
+    await expect(reportChevron, "The agent's row should show an arrow that opens it.").toBeVisible()
+    await attachScreenshot(page, CASE, 'Claude background agent report row')
+    await reportChevron.click()
+    await expect(agentWindow, "The agent row's arrow should open the agent's window.").toBeVisible({ timeout: 5_000 })
+    await expect(agentWindow, "The agent window should show the agent's report.").toContainText('Background check finished.', { timeout: 10_000 })
+    await expect(agentWindow, "The finished agent's window keeps its earlier work.").toContainText('Checking the fixture README first.')
+    await expect(agentWindow.getByTestId('conversation-tool-call-toolu_bg_sub_read'), "The finished agent's window keeps its tool calls.").toBeVisible()
+    await attachScreenshot(page, CASE, 'Claude background agent report opened')
+    await el(page, 'subagent-back-button').click()
+    await expect(agentWindow).toHaveCount(0, { timeout: 5_000 })
 
     const history = playhouse.cliWith(claudeEnvironment, 'conversation', 'history', taskID)
     const activity = (history.activities as any[]).find(entry => entry.childThreadID === 'toolu_background_agent')
@@ -927,8 +976,9 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
 
     ;({ app, page } = await relaunch(playhouse, app, fixture.parent))
     await openTask(page, 'Claude background agent')
-    // OUTSTANDING (Electron 08, the agent report row): the native case checks that the reopened
-    // conversation still shows agent-report-row-toolu_background_agent exactly once.
+    const restoredReport = el(page, 'agent-report-row-toolu_background_agent')
+    expect(await scrollTranscriptUntilExists(page, restoredReport), 'The result should remain visible after reopening the conversation.').toBe(true)
+    await expect(restoredReport, 'Reopening should not duplicate the result message.').toHaveCount(1)
 
     await el(page, 'back-to-board-button').click()
     await expect(el(page, 'board-title')).toBeVisible({ timeout: 5_000 })
@@ -951,8 +1001,7 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
       }
       return await failedAgentRowWithFailure.count() > 0
     }, { timeout: 15_000, message: 'The failed agent row never appeared.' }).toBe(true)
-    // OUTSTANDING (Electron 08, the agent report row): the native case checks that a failed agent's
-    // summary renders no agent-report-row-toolu_background_agent; the CLI check below covers its history.
+    await expect(el(page, 'agent-report-row-toolu_background_agent'), 'A failed agent summary must not appear as a successful assistant result.').toHaveCount(0)
     await expect(el(page, 'pause-response-button')).toHaveCount(0, { timeout: 20_000 })
     // The time the send took is read from the daemon's own record of when its turns ended.
     expect(sendSettledSeconds(playhouse, failedTaskID),
@@ -1226,9 +1275,8 @@ test('test_claude_nudged_turn_work_stays_in_conversation', async ({ playhouse })
   for (const text of nudgedCommentary) {
     await expect.poll(() => transcriptContains(page, text), { timeout: 10_000, message: `Worked for should list the nudged turn's commentary: ${text}` }).toBe(true)
   }
-  // OUTSTANDING (Electron 08, the agent report row): the native case checks that the background
-  // suite's report from the woken turn renders as its agent row (agent-report-row-toolu_nudged_suite);
-  // the history check above keeps its subagent_report message.
+  expect(await scrollTranscriptUntilExists(page, el(page, 'agent-report-row-toolu_nudged_suite')),
+    "The background suite's report from the woken turn should render as its agent row.").toBe(true)
   await attachScreenshot(page, CASE, 'Claude nudged turn Worked for shows its call and agent report')
   const pageRead = playhouse.cliWith(claudeEnvironment, 'conversation', 'history', taskID, '--limit', '3')
   expect((pageRead.messages as any[] ?? []).map(message => message.text ?? ''), "A paged read should end on the nudged turn's work.")

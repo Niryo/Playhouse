@@ -2,7 +2,7 @@ import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import {
   activePage, answerTurns, appendedSystemPrompt, chatID, chatStatus, expectAutomaticMessageBubble, nudgeTurns, openChatSidebar, pageTexts,
-  sendChat, topOf
+  sendChatFromComposer, topOf, turnsHolding
 } from './support/chatTurns'
 import { transcriptContains, visibleText } from './support/transcript-live'
 import { activityDetails, disclosure, expandActivityDetails } from './support/transcript-tools'
@@ -21,14 +21,14 @@ test('test_standalone_chat_answer_stays_final_around_close_turn', async ({ playh
   page.on('pageerror', error => console.error(error))
   await openChatSidebar(page)
   const chat = chatID(playhouse)
+  const send = (text: string) => sendChatFromComposer(page, playhouse, text, () => turnsHolding(executable, text))
 
   const intent = 'Let me check the newer release first.'
   const answer = 'Confirmed: 2.1.309 registers the new model and 2.1.308 does not.'
   const closing = 'Tell me if you want the upgrade command.'
   const prompt = 'Summarize the release notes.'
 
-  // Electron 09 composer: sent through the CLI.
-  await sendChat(playhouse, executable, chat, prompt)
+  await send(prompt)
   await expect(page.getByTestId('codex-worked-duration'), 'The settled chat turn should show its Worked for summary.').toBeAttached({ timeout: 20_000 })
   await expect(disclosure(page).first()).toContainText('Worked for')
 
@@ -72,8 +72,7 @@ test('test_standalone_chat_answer_stays_final_around_close_turn', async ({ playh
   // close-turn first, then the reply: one visible final answer, filed, and no nudge.
   const closeFirstPrompt = 'Name the largest moon of Jupiter.'
   const closeFirstAnswer = 'Ganymede is the largest moon of Jupiter.'
-  // Electron 09 composer: sent through the CLI.
-  await sendChat(playhouse, executable, chat, closeFirstPrompt)
+  await send(closeFirstPrompt)
   await expect(visibleText(page, closeFirstAnswer), 'The reply written after close-turn is the visible response.').toBeAttached({ timeout: 10_000 })
   expect(turnMessages(closeFirstPrompt), 'The close-turn-first turn holds exactly one final answer.')
     .toEqual([`user||${closeFirstPrompt}`, `assistant|final_answer|${closeFirstAnswer}`])
@@ -89,8 +88,7 @@ test('test_standalone_chat_answer_stays_final_around_close_turn', async ({ playh
   const noticeAnswer = 'Titan is the largest moon of Saturn.'
   const noticeReply = 'I already answered above.'
   const noticeText = '[Your previous response had no visible output. Please continue and produce a user-visible response.]'
-  // Electron 09 composer: sent through the CLI.
-  await sendChat(playhouse, executable, chat, noticePrompt)
+  await send(noticePrompt)
   await expect(visibleText(page, noticeAnswer), 'The answer stays visible.').toBeAttached({ timeout: 10_000 })
   await expect(visibleText(page, noticeReply), 'The reply after the notice is visible as its own message.').toBeAttached({ timeout: 5_000 })
   const noticeBubble = await expectAutomaticMessageBubble(page, playhouse, chat, noticeText, 'Claude Code')

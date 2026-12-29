@@ -11,12 +11,14 @@
   import type { PluginUIActions } from './host'
   import PluginSection from './PluginSection.svelte'
   import PluginSlot from './PluginSlot.svelte'
-  import { sectionPlugins } from './registry.svelte'
+  import { entryPlugins, pluginRegistry, sectionPlugins } from './registry.svelte'
 
   let { props, actions = {}, add = () => {} }: {
     props?: (plugin: PluginRecord) => Record<string, unknown> | undefined; actions?: PluginUIActions; add?: (placement: string) => void
   } = $props()
   const plugins = $derived(sectionPlugins('mainSidebarBottom').filter(plugin => !plugin.builtIn))
+  // Mounted only when it draws something, so an empty slot adds no sidebar gap under Agents info.
+  const placeholder = $derived(pluginRegistry.addMode || entryPlugins('mainSidebarBottom').length > 0)
 </script>
 
 <!-- The sections stack with only their own 12-point top padding between them, not the sidebar's gap. -->
@@ -27,9 +29,9 @@
     {/each}
   </div>
 {/if}
-<div class="placeholder"><PluginSlot placement="mainSidebarBottom" {actions} {add} /></div>
+{#if placeholder}<div class="placeholder"><PluginSlot placement="mainSidebarBottom" {actions} {add} /></div>{/if}
 
 <style>
   .sections { display: flex; flex-direction: column; }
-  .placeholder:not(:empty) { padding-top: 12px; }
+  .placeholder { padding-top: 12px; }
 </style>

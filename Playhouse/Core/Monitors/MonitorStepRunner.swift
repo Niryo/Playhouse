@@ -225,7 +225,6 @@ struct MonitorStepRunner: Sendable {
             _ = await AgentRunHost.waitForChildExitCode(process.pid)
             throw error
         }
-        // Explicit isolation selects the runtime overload. Swift 6.4's inline handler can abort on macOS 26.
         if let openCodePrompt {
             let result: Result<Bool, Error>
             do {
@@ -235,7 +234,9 @@ struct MonitorStepRunner: Sendable {
                                                       password: openCodePrompt.password, prompt: openCodePrompt.text,
                                                       model: isStop ? nil : configuration.model,
                                                       effort: isStop ? nil : configuration.effort)
-                }, onCancel: { Self.kill(process) }, isolation: nil)
+                }, onCancel: {
+                    Self.kill(process)
+                }, isolation: #isolation)
                 if isStop {
                     guard let decision = try? JSONDecoder().decode(Stop.self, from: Data(answer.utf8)) else {
                         throw Failure.invalidStop
@@ -254,7 +255,9 @@ struct MonitorStepRunner: Sendable {
         }
         let status = await withTaskCancellationHandler(operation: {
             await AgentRunHost.waitForChildExitCode(process.pid)
-        }, onCancel: { Self.kill(process) }, isolation: nil)
+        }, onCancel: {
+            Self.kill(process)
+        }, isolation: #isolation)
         try await recordProcess(nil)
         try Task.checkCancellation()
 

@@ -555,6 +555,7 @@ then the installed ones by id; a disabled or invalid plugin offers none.
 | `plugin.stateChanged` | `{pluginID, key, value}` | One of the plugin's saved values changed; targeted at that plugin |
 | `app.launched` | `{}` | Once per app launch, as the plugin first mounts. The window claims each plugin's launch once (`PluginLaunch.claim`); a launch no listener heard is kept, and the first listener the plugin adds later hears it |
 | `agent.finished` | `{runID, status, result, error, context}` | Only in a background half: an agent the plugin started with `agent.run` ended (see "Background halves"); targeted at that plugin |
+| `plugin.timer` | `{}` | The first schedule tick of each minute. Only in a background half. |
 
 An event may be targeted at one plugin (`PluginEvent.pluginID`): it wakes only
 that plugin's service and its mounted runtimes, so a state change or an agent's
@@ -602,9 +603,14 @@ may have only these:
 ```
 
 A service can subscribe to `plugin.timer` for a background check without an open page.
-The daemon sends an empty payload on the first schedule tick of each minute.
-It does not replay missed minutes or start the daemon. A daemon restart can repeat a minute.
+The daemon sends an empty payload on the first schedule tick of each minute. It does not
+replay missed minutes, and a daemon restart can repeat one. A plugin whose last timer run is
+still going skips that minute (`plugin.event.dropped` with reason `previous-timer-running`).
 For a longer interval, save the last interval in plugin state and skip repeats.
+An enabled plugin that lists the timer counts as scheduled work, so `SchedulerAgent` keeps the
+login item registered and the timer fires with the app closed, once the user allows Playhouse in
+Login Items if macOS asks. Only services hear the timer: it isn't a domain event, so no monitor
+or mounted UI does, even when `plugin event plugin.timer` sends it by hand.
 
 Each name must be one of `PluginEvent.names` and listed once. The same
 `index.js` holds both halves. `Playhouse.service.on(name, handler)` registers a

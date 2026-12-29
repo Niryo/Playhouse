@@ -4,7 +4,10 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { alertNamed, attachElementScreenshot, attachScreenshot, dragToDone, expectTaskIn } from './support/board'
 import { git } from './support/git'
+import { attachRegionScreenshot } from './support/chatPages'
+import { addCommentFromSelection, selectText } from './support/comments'
 import { conversationTurnLock, isLockHeld } from './support/locks'
+import { attachSettings, closeSettings, openSettings, settingsPage } from './support/settings'
 import { decodePNG, pixel } from './support/pixels'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
 import { openTask, scrollValue } from './support/transcript'
@@ -139,25 +142,6 @@ async function trailingAccentPixels(locator: Locator): Promise<number> {
 }
 
 /**
- * saveUnsentComment: an unsent review comment on the newest answer, saved with the draft.
- * OUTSTANDING (Electron 10, unsent review comments): the native case selects the answer's text
- * and adds the comment through the selection pill's Comment button (beside Side chat) and the
- * comment popover (comment-popover, comment-input-field with "Add an optional comment…",
- * add-comment-button "Add comment", no discard-comment-button, no side chat bubble). The Electron
- * transcript has no selection pill or comment popover yet, so the comment is saved through the
- * CLI the popover writes.
- */
-function saveUnsentComment(playhouse: Playhouse, taskID: string, comment: string) {
-  const messages: any[] = playhouse.cli('conversation', 'history', taskID)?.messages ?? []
-  const answer = [...messages].reverse().find(message => message.role === 'assistant' && typeof message.text === 'string' && message.text)
-  expect(answer, "History holds the agent's answer to comment on.").toBeTruthy()
-  playhouse.cli('task', 'comments', taskID, '--json', JSON.stringify([{
-    id: randomUUID().toUpperCase(), messageID: answer.id, blockID: 0, startOffset: 0, endBlockID: 0,
-    endOffset: Math.min(4, answer.text.length), text: answer.text.slice(0, 4), comment, pending: true
-  }]))
-}
-
-/**
  * completeCurrentTaskWithFixtureAnswers through the window: sends the prompt from the composer,
  * answers the Codex fixture's questions in the question form, runs `whileTurnHeld` while the
  * fixture holds the turn, reports the completed outcome, releases the turn and waits for Review
@@ -178,6 +162,7 @@ async function completeWithQuestionForm(playhouse: Playhouse, page: Page, title:
     await page.getByTestId('send-message-button').click()
     await expect(page.getByTestId('ai-question-form-title'), 'The fixture turn asks its questions.').toBeVisible({ timeout: 30_000 })
     await page.getByTestId('ai-question-option-color-Blue').click()
+    await expect(page.getByTestId('ai-question-option-color-Blue'), 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
     // The TextField atom carries its identifier on the label around its input.
     await page.getByTestId('ai-question-answer-token').locator('input').fill('fixture-secret')
     await page.getByTestId('submit-ai-answers-button').click()
@@ -279,7 +264,9 @@ test('test_prompt_suggestion_claude_native', async ({ playhouse }) => {
   // An unsent comment on the answer waits for the typed send too.
   const answer = page.locator('[data-testid^="assistant-message-"]').last()
   await expect(answer, "The agent's answer shows.").toBeVisible({ timeout: 10_000 })
-  saveUnsentComment(playhouse, taskID, promptSuggestionComment)
+  // answerText.click(); typeKey("a", .command): the answer's whole text, then the selection pill's Comment.
+  await selectText(page, answer)
+  await addCommentFromSelection(page, promptSuggestionComment)
   await expect.poll(() => pendingCommentCount(playhouse, taskID), { timeout: 10_000, message: 'The comment is saved as unsent.' }).toBe(1)
   expect(await chip.count(), 'The chip stays while a comment is unsent.').toBe(1)
   await attachScreenshot(page, CLAUDE_NATIVE, 'The chip stays with typed text and an unsent comment')
@@ -330,9 +317,71 @@ test('test_prompt_suggestion_claude_native', async ({ playhouse }) => {
   writeFileSync(executable + '.launch-release', '')
   await expect.poll(() => playhouse.claudePrompts(executable).some(prompt => prompt.includes(promptSuggestionDraft)),
     { timeout: 30_000, message: 'The typed send reaches Claude.' }).toBe(true)
-  // OUTSTANDING (Electron 10, review comments): the native case also checks that the typed send
-  // carries the comment the suggestion left unsent and that the comment is then no longer pending.
-  // The Electron composer doesn't attach review comments to a send until the comments feature lands.
+  await expect.poll(() => playhouse.claudePrompts(executable).some(prompt => prompt.includes(promptSuggestionDraft) && prompt.includes(promptSuggestionComment)),
+    { timeout: 30_000, message: 'The typed send carries the comment the suggestion left unsent.' }).toBe(true)
+  await expect.poll(() => pendingCommentCount(playhouse, taskID), { timeout: 10_000, message: 'The typed send sends the comment.' }).toBe(0)
+})
+
+const EDIT = 'test_prompt_suggestion_edit_into_draft'
+// case-contract: test_prompt_suggestion_edit_into_draft | `conversation suggestion --edit` puts the task's suggested next prompt in the composer draft without sending it: with no draft the task's saved prompt becomes the suggestion's text as an unsent draft, no turn starts and the suggestion stays. With a typed draft `--edit` fails with draft_exists and leaves the draft as it was, and `--edit --replace-draft` replaces the draft's text with the suggestion and keeps its image. With no suggestion `--edit` fails with no_suggestion, and an unknown task is rejected. Editing is Playhouse-owned and provider neutral (the suggestion and the draft are stored the same way for every provider), so one representative provider (Claude) covers it. In the visible UI the chip has an edit button beside its send arrow. With an empty composer clicking it puts the suggestion in the composer without sending it, and the draft is saved. With typed text it first asks whether to replace the draft: Keep Draft leaves the typed text, and Replace puts the suggestion in the composer and saves it as the draft. Nothing is sent until the user changes the text and sends it, which sends the edited text as the user's message.
+test('test_prompt_suggestion_edit_into_draft', async ({ playhouse }) => {
+  test.setTimeout(240_000)
+  const executable = playhouse.claudeFixture('claude-fixture-ui-suggestion-edit')
+  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
+  const { page } = await launch(playhouse)
+  const taskID = await openTaskAndSend(playhouse, page, 'Edit a suggestion', 'claude', 'Tell me a very short dog story.')
+  const chip = await waitForSuggestionChip(page, nativePromptSuggestion)
+  const edit = page.getByTestId('prompt-suggestion-edit-button')
+  await expect(edit, 'The chip has an edit button beside its send arrow.').toBeVisible({ timeout: 5_000 })
+  await expect(edit).toHaveAttribute('aria-label', 'Edit suggested prompt')
+  const [chipFrame, editFrame] = [(await chip.boundingBox())!, (await edit.boundingBox())!]
+  expect(Math.abs((editFrame.y + editFrame.height / 2) - (chipFrame.y + chipFrame.height / 2)), 'The edit button sits in the chip\'s row.').toBeLessThan(4)
+  expect(editFrame.x, 'The edit button follows the send arrow.').toBeGreaterThanOrEqual(chipFrame.x + chipFrame.width - 2)
+  await attachScreenshot(page, EDIT, 'Suggestion chip with its edit button')
+  await attachRegionScreenshot(page, EDIT, [chip, edit], 'Send arrow and edit button in the suggestion chip')
+
+  // With an empty composer, editing puts the suggestion there at once and sends nothing.
+  const savedPrompt = () => taskRecord(playhouse, taskID).savedPrompt
+  const confirmation = alertNamed(page, 'Replace your draft?')
+  const promptsBefore = playhouse.claudePrompts(executable).length
+  await edit.click()
+  await expect.poll(() => composerText(page), { timeout: 5_000, message: 'Editing puts the suggestion in the empty composer.' }).toBe(nativePromptSuggestion)
+  expect(await confirmation.count(), 'An empty composer is filled without asking.').toBe(0)
+  await expect.poll(savedPrompt, { timeout: 10_000, message: 'The edited suggestion is saved as the draft.' }).toBe(nativePromptSuggestion)
+  expect(await chip.count(), 'The chip stays until the next send.').toBe(1)
+  expect(playhouse.claudePrompts(executable).length, 'Editing the suggestion sends nothing.').toBe(promptsBefore)
+  await attachScreenshot(page, EDIT, 'The suggestion in the composer, ready to edit')
+
+  // Typed text is replaced only after the user confirms.
+  await replaceComposerText(page, promptSuggestionDraft)
+  await expect.poll(savedPrompt, { timeout: 10_000, message: 'The typed text is saved as the draft before the edit.' }).toBe(promptSuggestionDraft)
+  await edit.click()
+  await expect(confirmation, 'Editing over typed text asks before replacing it.').toBeVisible({ timeout: 5_000 })
+  await attachScreenshot(page, EDIT, 'Replace your draft? confirmation')
+  await attachElementScreenshot(confirmation, EDIT, 'Replace draft confirmation choices')
+  await page.getByTestId('keep-draft-for-suggestion-button').click()
+  await expect(confirmation).toHaveCount(0, { timeout: 5_000 })
+  expect(await composerText(page), 'Keep Draft leaves the typed text.').toBe(promptSuggestionDraft)
+  await sleep(1_000)
+  expect(savedPrompt(), 'Keep Draft leaves the saved draft.').toBe(promptSuggestionDraft)
+  await edit.click()
+  await expect(confirmation).toBeVisible({ timeout: 5_000 })
+  await page.getByTestId('replace-draft-with-suggestion-button').click()
+  await expect.poll(() => composerText(page), { timeout: 5_000, message: 'Replace puts the suggestion in the composer.' }).toBe(nativePromptSuggestion)
+  await expect.poll(savedPrompt, { timeout: 10_000, message: 'The replaced draft is saved.' }).toBe(nativePromptSuggestion)
+  await attachScreenshot(page, EDIT, 'Replace puts the suggestion in the composer')
+  expect(playhouse.claudePrompts(executable).length, 'Replacing the draft sends nothing.').toBe(promptsBefore)
+
+  // The user changes the suggestion and sends it themselves.
+  const edited = nativePromptSuggestion + ' and report any failures'
+  await replaceComposerText(page, edited)
+  await page.getByTestId('send-message-button').click()
+  await expect.poll(() => playhouse.claudePrompts(executable).slice(promptsBefore).some(prompt => prompt.endsWith(edited)),
+    { timeout: 30_000, message: 'Sending sends the edited suggestion.' }).toBe(true)
+  await expect.poll(() => historyTexts(playhouse, taskID).includes(edited), { timeout: 30_000, message: "The edited text is the user's next message." }).toBe(true)
+  const sent = page.locator('[data-testid^="user-message-"]').filter({ hasText: edited }).first()
+  await expect(sent, "The edited suggestion shows as the user's message bubble.").toBeVisible({ timeout: 15_000 })
+  await attachScreenshot(page, EDIT, "The edited suggestion sent as the user's message")
 })
 
 const MISSING = 'test_prompt_suggestion_codex_missing_updates'
@@ -445,12 +494,17 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   expect(storedSuggestion(playhouse, taskID)).toBeNull()
   await attachScreenshot(page, DISABLED, 'Dismissed suggestion stays hidden after reopen')
 
-  // OUTSTANDING (Electron 12, workspace settings): the native case turns suggestions off and back
-  // on through Workspace Settings' prompt-suggestions-toggle (aria-checked, close-workspace-settings
-  // and their screenshots). Electron's Settings has no workspace settings yet, so the same stored
-  // setting is changed through the CLI the toggle writes.
-  playhouse.cli('settings', 'set-prompt-suggestions', 'off')
-  await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'Suggestions are off in the settings the CLI reads.' }).toBe(false)
+  // Command-comma opens Workspace Settings over the conversation (the app menu's Settings item).
+  const settings = await openSettings(app, page)
+  const toggle = settingsPage(settings).getByTestId('prompt-suggestions-toggle')
+  await expect(toggle, 'Settings should expose the prompt suggestions toggle.').toBeVisible({ timeout: 5_000 })
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  await toggle.click()
+  await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'The toggle turns suggestions off in the settings the CLI reads.' }).toBe(false)
+  await expect(toggle).toHaveAttribute('aria-checked', 'false', { timeout: 5_000 })
+  await attachSettings(app, settings, DISABLED, 'Workspace Settings with suggested next prompts turned off')
+  await attachSettings(app, settings, DISABLED, 'Suggested next prompt toggle turned off', toggle)
+  await closeSettings(app, settings)
 
   await sendFromComposer(page, 'Another short story.')
   await expect.poll(() => historyTexts(playhouse, taskID).some(text => text.includes('Another short story.')), { timeout: 30_000 }).toBe(true)
@@ -467,9 +521,16 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   expect(storedSuggestion(playhouse, taskID), 'Recovery respects the off switch.').toBeNull()
   await attachScreenshot(page, DISABLED, 'No recovered suggestion while suggestions are off')
 
-  // Back on (through the CLI, see above): the next turn's suggestion shows again.
-  playhouse.cli('settings', 'set-prompt-suggestions', 'on')
-  await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'Suggestions are back on in the settings the CLI reads.' }).toBe(true)
+  // Back on through the same toggle: the next turn's suggestion shows again.
+  const reopenedSettings = await openSettings(app, page)
+  const reopened = settingsPage(reopenedSettings).getByTestId('prompt-suggestions-toggle')
+  await expect(reopened).toBeVisible({ timeout: 5_000 })
+  await expect(reopened, 'The toggle reopens showing suggestions off.').toHaveAttribute('aria-checked', 'false')
+  await reopened.click()
+  await expect.poll(() => storedSetting(), { timeout: 10_000, message: 'The toggle turns suggestions back on in the settings the CLI reads.' }).toBe(true)
+  await expect(reopened).toHaveAttribute('aria-checked', 'true', { timeout: 5_000 })
+  await attachSettings(app, reopenedSettings, DISABLED, 'Suggested next prompt toggle turned back on', reopened)
+  await closeSettings(app, reopenedSettings)
   await back(page)
   await openTask(page, 'Dismissed suggestion')
   const recovered = await waitForSuggestionChip(page, generatedPromptSuggestion)
@@ -531,9 +592,8 @@ test('test_done_task_accepts_follow_up_conversation', async ({ playhouse }) => {
   await expect(hint, 'The icon and text form a single accessible hint.').toHaveCount(1)
   const hintText = `${(await hint.getAttribute('aria-label')) ?? ''} ${(await hint.textContent()) ?? ''}`
   expect(hintText.includes('a follow-up reopens this task in a fresh worktree from main'), `The hint names the merge target: ${hintText}`).toBe(true)
-  // OUTSTANDING (Electron 11, the workspace changes panel): the native case checks that a Done
-  // task's changes load as no changes (workspace-changes-empty) with no Git error for its removed
-  // worktree (workspace-changes-error); the Electron task view has no changes panel yet.
+  await expect(page.getByTestId('workspace-changes-empty'), "A Done task's changes load as no changes.").toBeVisible({ timeout: 10_000 })
+  await expect(page.getByTestId('workspace-changes-error'), 'A Done task shows no Git error for its removed worktree.').toHaveCount(0)
   await expect(page.getByTestId('archived-conversation-read-only'), "A Done task's conversation is no longer read only.").toHaveCount(0)
   await expect(composer(page), 'A Done task keeps its composer for follow-up questions.').toBeVisible({ timeout: 10_000 })
   const providerMenu = page.getByTestId('conversation-provider-menu')

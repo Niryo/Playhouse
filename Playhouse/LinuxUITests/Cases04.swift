@@ -808,7 +808,7 @@ extension LinuxUIFixture {
         let bubble = try assertAutomaticMessageBubble(taskID: taskID, containing: "Merge conflicts:")
         try attach("Green's conflict fix turn shown as an automatic Playhouse message", elementID: bubble.id ?? "")
     }
-    // case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task.
+    // case-contract: test_task_pr_merge_mode_merges_green_pull_request | Merge mode (a `task pr autopilot --merge` pass, which the pull-request-mode plugin runs for its Merge tasks) does everything autopilot does (it reads review threads, and red pull requests take the same autopilot fix path covered by the autopilot case) and also merges each linked pull request once it is green: with checks still running, or no checks reported yet on a freshly pushed head, it merges nothing and the task stays in Review; once checks pass (or the head has had no checks past the registration grace, as in a repository without CI) with no unresolved threads and GitHub reporting it mergeable, it merges the PR through GitHub CLI, pinned to the head commit it saw green, with the first merge method the repository allows (squash when allowed, otherwise a merge commit), exactly once; the PR reads as merged, the task stays in Review for the user to complete, and the card shows the merged completion action. A head that still has no checks after the registration grace is merged all the same. A merge GitHub refuses (for example a required review) moves the task to Waiting Response with GitHub's reason instead of retrying. Independent event monitors match direct and externally confirmed merges by task and target branch, once per PR across repeated status refreshes. A plugin service receives the same merge payload, and the mounted task card plugin hears only the event for its own task. The merged checkmark then moves the task to Done on the merge its card shows, without asking GitHub again, while an ordinary move asks and is refused when GitHub answers that the pull request is unmerged.
     func test_task_pr_merge_mode_merges_green_pull_request() throws {
         let source = #"""
 Playhouse.service.on("task.pullRequestMerged", function (event) {
@@ -946,6 +946,21 @@ Playhouse.render(h(MergeLabel));
             let state = try self.pluginState("merge-observer")
             return [taskID, refusedID].allSatisfy { (state[$0] as? [String: Any])?["targetBranch"] as? String == "main" }
         }
+
+        // The merged checkmark completes the task on the merge its card shows: GitHub's answer changes
+        // first, so a move that asked again would be refused.
+        let mergedRecord = try unwrap((try taskRecord(id: taskID)?["repositoryWorktrees"] as? [[String: Any]])?.first, "the merged repository")
+        let mergedWorktree = URL(fileURLWithPath: try unwrap(mergedRecord["worktreePath"] as? String, "the merged worktree"), isDirectory: true)
+        let hasUncommittedChanges = !(try runGitOutput(mergedWorktree, "status", "--porcelain")).isEmpty
+        try (try String(contentsOf: stateURL, encoding: .utf8)).replacingOccurrences(of: "811=merged", with: "811=unmerged")
+            .write(to: stateURL, atomically: true, encoding: .utf8)
+        try click(waitFor("task-complete-merged-pr-\(taskID)"))
+        if hasUncommittedChanges { try click(waitFor("discard-changes-confirm-button", timeout: .seconds(10))) }
+        try waitUntil(timeout: .seconds(15), "Completing the merged pull request moves the task to Done without asking GitHub again.") {
+            (try? self.taskRecord(id: taskID)?["status"] as? String) == "Done"
+        }
+        try waitForAbsence("task-complete-merged-pr-\(taskID)", timeout: .seconds(10))
+        try attach("The merged checkmark moved the task to Done")
         try monitorsPopover()
         for monitor in [direct, external] {
             _ = try waitFor("monitor-unread-\(monitor)", containing: "1")

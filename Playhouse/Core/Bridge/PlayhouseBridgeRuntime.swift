@@ -43,8 +43,13 @@ package final class PlayhouseBridgeRuntime {
     /// Commands after which the scheduler agent is rechecked. The tick the agent itself runs and
     /// the schedule reads change nothing on macOS, where removing the login item from inside its
     /// own tick would end that tick; the Linux timer has always rechecked after every one.
-    static func changesSchedules(_ command: String) -> Bool {
-        if ["task.delete", "task.move", "epic.delete"].contains(command) { return true }
+    static func changesSchedules(_ request: BridgeRequest) -> Bool {
+        let command = request.command
+        // An installed or enabled plugin may hear `plugin.timer`. The app's launch covers plugins
+        // that changed on disk while it was closed.
+        if ["task.delete", "task.move", "epic.delete", "plugin.enable", "plugin.disable", "plugin.save",
+            "plugin.discard", "plugin.restore", "plugin.delete", "plugin.refresh"].contains(command) { return true }
+        if command == "plugin.event" { return request.arguments["name"]?.string == PluginEvent.appLaunched }
         guard command.hasPrefix("schedule.") else { return false }
         #if os(Linux)
         return true
@@ -53,38 +58,52 @@ package final class PlayhouseBridgeRuntime {
         #endif
     }
 
-    /// Calls `changed` after writes to the store this request names, from any process, at most
-    /// once per 150 milliseconds (the store's own change signal, which the native views observe).
-    /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
-    /// native Monitors sidebar observes). The returned signal stops when it is released.
-    /// Store writes for a live plugin surface's props, as `events.subscribe` hears them.
-    static func observePluginSurfaceStore(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> StoreChangeSignal? {
+    /// Store writes for a live plugin surface's props.
+    static func observePluginSurfaceStore(_ request: BridgeRequest, changed: @escaping @Sendable () -> Void) -> [StoreChangeSignal] {
         observeStoreChanges(request, changed: changed)
     }
 
+    /// The commands that save a value a window draws in the preferences. `plugin.refresh` and the
+    /// plugin authoring commands only bump the plugins revision, which a window polls.
+    private static let preferenceCommands: Set<String> = [
+        "settings.set-auto-compaction", "settings.set-token-usage-color-max", "settings.set-cpu-usage-color-max",
+        "settings.set-status-sounds", "settings.set-prompt-suggestions", "settings.set-default-provider",
+        "settings.set-appearance", "settings.set-parent", "settings.clear-parent", "settings.set-last-repositories",
+        "settings.set-prompt", "settings.reset-prompt", "task.pr.mode.set",
+        "plugin.mode", "plugin.enable", "plugin.disable", "plugin.state.set"
+    ]
+
+    /// Calls `changed` after writes to the store this request names, from any process, at most
+    /// once per 150 milliseconds (the store's own change signal, which the native views observe).
+    /// With `monitors`, it follows the monitors' own signal instead (`MonitorChanges`, which the
+    /// native Monitors sidebar observes); with `settings`, a changed setting counts too. The
+    /// returned signals stop when they are released.
     private static func observeStoreChanges(
-        _ request: BridgeRequest, monitors: Bool = false, changed: @escaping @Sendable () -> Void
-    ) -> StoreChangeSignal? {
+        _ request: BridgeRequest, monitors: Bool = false, settings: Bool = false, changed: @escaping @Sendable () -> Void
+    ) -> [StoreChangeSignal] {
         #if DEBUG
         let dataDirectory = request.dataDirectory
         #else
         let dataDirectory: String? = nil
         #endif
-        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return nil }
-        // The container posts to the store's resolved path, so observe the same name.
-        let signal = monitors ? MonitorChanges.signal(for: storeURL)
-            : StoreChangeSignal(storeURL: storeURL.resolvingSymlinksInPath())
+        guard let storeURL = try? PlayhouseStore.storeURL(dataDirectory: dataDirectory) else { return [] }
+        // The container posts to the store's resolved path, so observe the same names.
+        let resolved = storeURL.resolvingSymlinksInPath()
+        let signals = monitors ? [MonitorChanges.signal(for: storeURL)]
+            : [StoreChangeSignal(storeURL: resolved)] + (settings ? [WorkspaceSettings.changeSignal(storeURL: resolved)] : [])
         let coalescer = StoreChangeCoalescer()
-        // The signal calls back on the main queue, which alone reads and writes `pending`.
-        signal.observe {
-            guard !coalescer.pending else { return }
-            coalescer.pending = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-                coalescer.pending = false
-                changed()
+        // The signals call back on the main queue, which alone reads and writes `pending`.
+        for signal in signals {
+            signal.observe {
+                guard !coalescer.pending else { return }
+                coalescer.pending = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
+                    coalescer.pending = false
+                    changed()
+                }
             }
         }
-        return signal
+        return signals
     }
 
     private final class StoreChangeCoalescer: @unchecked Sendable {
@@ -134,13 +153,14 @@ package final class PlayhouseBridgeRuntime {
             }
             // A subscriber that draws the board from the bridge (the Electron window) also hears
             // store writes no domain event names, such as a progress report or a status message,
-            // as the native views observe the store. A burst of writes is one `store_changed`.
+            // or a changed setting, as the native views observe the store and the preferences.
+            // A burst of writes is one `store_changed`.
             let storeChanges = request.arguments["storeChanges"]?.bool == true
-                ? Self.observeStoreChanges(request) { continuation.yield(("store_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, settings: true) { continuation.yield(("store_changed", .null)) } : []
             // And with `monitorChanges`, a `monitors_changed` after each burst of monitor changes
             // (a run, a notification, an edit), so the Monitors popover rereads its list only then.
             let monitorChanges = request.arguments["monitorChanges"]?.bool == true
-                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : nil
+                ? Self.observeStoreChanges(request, monitors: true) { continuation.yield(("monitors_changed", .null)) } : []
             defer {
                 forward?.cancel()
                 withExtendedLifetime(storeChanges) {}
@@ -186,16 +206,24 @@ package final class PlayhouseBridgeRuntime {
             // Linux Foundation caches preference suites in this process. Refresh
             // values written by other Playhouse processes before using the suite.
             _ = preferences.synchronize()
-            // Nor do the app's copies reload on their own, so a request that changes a preference
-            // signals the app to reload them (cfprefsd shares every write on macOS).
-            let preferencesBefore = preferences.dictionaryRepresentation()
+            #endif
+            // A request that changes a preference signals it, so a `storeChanges` window rereads
+            // it. Linux apps also reload their own copies then, so there every request counts;
+            // cfprefsd shares every write on macOS, where only a command that saves one compares.
+            #if os(Linux)
+            let signalsPreferences = true
+            #else
+            let signalsPreferences = Self.preferenceCommands.contains(request.command)
+            #endif
+            let preferencesBefore = signalsPreferences ? preferences.dictionaryRepresentation() : [:]
             defer {
+                #if os(Linux)
                 _ = preferences.synchronize()
-                if !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
-                    WorkspaceSettings.changeSignal(storeURL: container.storeURL).post()
+                #endif
+                if signalsPreferences, !WorkspaceSettings.samePreferences(preferencesBefore, preferences.dictionaryRepresentation()) {
+                    WorkspaceSettings.changeSignal(storeURL: container.storeURL.resolvingSymlinksInPath()).post()
                 }
             }
-            #endif
             let taskManager = BoardTaskManager(modelContext: context, worktreeRoot: worktreeRoot, preferences: preferences)
             let settings = WorkspaceSettingsManager(defaults: preferences)
             let workspaces = WorkspaceManager(taskManager: taskManager, settingsManager: settings)
@@ -447,10 +475,14 @@ package final class PlayhouseBridgeRuntime {
                 // The login item that runs schedules and monitors while the app is closed, as this
                 // daemon's platform services see it; a window shows the Login Items notice from it.
                 // Linux reads it with systemctl, so it's read once, off the main actor.
-                let status = try await PlayhouseBackgroundOperation.run { Platform.services.schedulerAgentStatus }
+                let disabledPlugins = settings.disabledPluginIDs
+                let (status, hasWork) = try await PlayhouseBackgroundOperation.run {
+                    (Platform.services.schedulerAgentStatus, SchedulerAgent.scheduledWork(in: container, disabledPlugins: disabledPlugins))
+                }
                 result = .object([
                     "status": .string(SchedulerAgent.name(of: status)),
-                    "needsLoginItemsApproval": .boolean(SchedulerAgent.needsApproval(status))
+                    "needsLoginItemsApproval": .boolean(SchedulerAgent.needsApproval(status)),
+                    "hasScheduledWork": hasWork.map(BridgeValue.boolean) ?? .null
                 ])
             case "schedule.set":
                 let taskID = try request.requiredUUID("taskID")
@@ -505,7 +537,7 @@ package final class PlayhouseBridgeRuntime {
                         throw BridgeCommandError(code: "invalid_argument", message: "schedule tick takes no --now outside the test harness.")
                     }
                     let tickTime = now ?? .now
-                    PluginServiceHost.tick(at: tickTime)
+                    PluginServiceHost.tick(at: tickTime, store: container.storeURL)
                     // A turn the startup scan had to leave (another process still held it, or
                     // its task couldn't be read) is followed here once it can be, so its task
                     // doesn't stay In Progress with nothing driving it.
@@ -593,7 +625,8 @@ package final class PlayhouseBridgeRuntime {
                         taskID,
                         to: status,
                         allowUnmergedPullRequests: request.arguments["allowUnmergedPullRequests"]?.bool ?? false,
-                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false
+                        allowDiscardingUncommittedChanges: request.arguments["allowDiscardingUncommittedChanges"]?.bool ?? false,
+                        skipMergeVerification: request.arguments["skipMergeVerification"]?.bool ?? false
                     ))
                     // A move to Done may satisfy a task dependency.
                     let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
@@ -848,7 +881,8 @@ package final class PlayhouseBridgeRuntime {
                         _ = try taskManager.conversationSubject(taskID)
                         if request.command == "conversation.artifact.begin" {
                             return try Self.value(artifacts.begin(
-                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format")
+                                taskID: taskID, title: request.requiredString("title"), format: request.requiredString("format"),
+                                sourceURL: request.arguments["sourceURL"]?.string
                             ))
                         }
                         return try Self.value(await artifacts.publish(
@@ -1002,6 +1036,9 @@ package final class PlayhouseBridgeRuntime {
                 result = .object(fields)
             case "plugin.list", "plugin.refresh":
                 let library = try pluginLibrary()
+                // Read with the state it describes: a change during the scan then has a newer revision,
+                // so a window that got the older state reads again.
+                let revision = request.command == "plugin.refresh" ? settings.bumpPluginsRevision() : settings.pluginsRevision
                 let disabled = settings.disabledPluginIDs
                 let signatures = request.arguments["includeSourceSignatures"]?.bool == true
                 let installed = await Task.detached {
@@ -1013,7 +1050,6 @@ package final class PlayhouseBridgeRuntime {
                         return plugin
                     }
                 }.value
-                let revision = request.command == "plugin.refresh" ? settings.bumpPluginsRevision() : settings.pluginsRevision
                 let states = settings.pluginStates
                 // The built-ins first, then the installed plugins by id, each with its saved state.
                 let plugins = (BuiltInPlugins.records(disabled: disabled) + installed).map { plugin in
@@ -1679,10 +1715,10 @@ package final class PlayhouseBridgeRuntime {
                 throw BridgeCommandError(code: "unknown_command", message: "Unknown command '\(request.command)'. Run 'playhouse help' to list commands.")
             }
             // The scheduler agent (the user-session timer, the macOS login item) runs only while an
-            // active schedule exists, so recheck it after anything that can add, pause or remove
-            // one, including deleting or archiving its task. The native board also rechecks when it
+            // active schedule, monitor or plugin timer exists, so recheck it after anything that can
+            // add, pause or remove one, including deleting or archiving its task. The native board also rechecks when it
             // shows; this keeps a schedule set from the Electron window or the CLI registered.
-            if Self.changesSchedules(request.command) {
+            if Self.changesSchedules(request) {
                 PlayhouseDiagnostics.record("scheduler.agent.sync", fields: ["command": request.command])
                 await SchedulerAgent.sync(store: container)
             }

@@ -79,12 +79,13 @@ export async function createPullRequests(task: Task, alert: Alerter) {
 /**
  * PluginThrottle: a probe runs at once, or, while one runs or the last started within the cooldown
  * (20 seconds; tests shorten it with PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS), exactly once more
- * when it allows, with the latest call's task. Polls wait three minutes while checks run.
+ * when it allows, with the latest call's task. Polls wait three minutes while checks run
+ * (PLAYHOUSE_E2E_PR_AUTOPILOT_POLL_SECONDS in tests, as the autopilot's own passes do).
  */
 let cooldown = 20_000
+let pollInterval = 180_000
 const cooldownRead = window.playhouse.windowInfo()
-  .then(info => { cooldown = info.prCheckCooldownSeconds * 1000 }, () => undefined)
-const pollInterval = 180_000
+  .then(info => { cooldown = info.prCheckCooldownSeconds * 1000; pollInterval = info.prPollSeconds * 1000 }, () => undefined)
 type Call = { task: Task; current: () => Task | undefined; alert: Alerter }
 const latestCalls: Record<string, Call> = {}
 const trailingTimers: Record<string, ReturnType<typeof setTimeout>> = {}

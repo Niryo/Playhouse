@@ -508,8 +508,9 @@ enum TranscriptBenchmark {
             return url
         }
 
+        /// The composer on screen: the board's hidden conversation panel keeps one too, not editable.
         private func composer(in view: NSView) -> ChatEditorTextView? {
-            if let editor = view as? ChatEditorTextView { return editor }
+            if let editor = view as? ChatEditorTextView, editor.isEditable { return editor }
             for child in view.subviews {
                 if let editor = composer(in: child) { return editor }
             }

@@ -70,7 +70,7 @@ export function conversationRevision(playhouse: Playhouse, taskID: string): numb
   return playhouse.cli('conversation', 'runtime').conversationRevisions?.[taskID] ?? 0
 }
 
-/** noTurnIsRunning: the daemon runs no provider thread (Electron has no pause button yet). */
+/** noTurnIsRunning: the daemon runs no provider thread and the composer shows no Stop button. */
 export async function noTurnIsRunning(playhouse: Playhouse, page: Page): Promise<boolean> {
   const runtime = playhouse.cli('conversation', 'runtime')
   return (runtime.activeThreadIDs ?? []).length === 0 && await page.getByTestId('pause-response-button').count() === 0
@@ -188,4 +188,9 @@ export function rawCLI(playhouse: Playhouse, ...args: string[]): { status: numbe
   let response: Record<string, any> = {}
   try { response = JSON.parse(result.stdout.trim().split('\n').pop() ?? '') } catch {}
   return { status: result.status, response }
+}
+
+/** XCTAssertFalse(waitUntil(exists)): the element stays absent for the whole period, not just at its end. */
+export async function expectStaysAbsent(element: Locator, ms: number, message: string) {
+  expect(await until(async () => await element.count() > 0, ms), message).toBe(false)
 }
