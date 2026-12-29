@@ -9,6 +9,7 @@ import { accentMean, accentShare, decodePNG, pixelAt } from './support/pixels'
 import { clickStop, openTask, returnToBoard, revealWholeTranscript, wheel } from './support/transcript'
 import { closeSettings, openSettings, showFolderChooser, showSettingsSurfaces } from './support/settings'
 import { openCatalog } from './support/catalog'
+import { expectConversationFillsPanel } from './support/conversationLayout'
 import { openNewTaskConversation } from './support/repositories'
 import { openSkillsPage, selectKind } from './support/skills'
 import { openRulesPage } from './support/rules'
@@ -168,6 +169,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await expect(page.getByTestId('message-composer')).toBeVisible()
     await settle(page)
     await capture('task-conversation', theme)
+    await expectConversationFillsPanel(page, `The empty conversation in ${theme}`, 'empty')
     // The task's repository popover.
     const repository = page.getByTestId('conversation-repository-badge-primary')
     await expect(repository).toBeVisible({ timeout: 10_000 })
@@ -480,6 +482,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(question, 'The structured question waits for its answer.').toBeVisible({ timeout: 20_000 })
   await settle(page)
   await capture('transcript', 'dark')
+  await expectConversationFillsPanel(page, 'The transcript', 'messages')
   // The short message's bubble spans the transcript's 620-point message column.
   const bubble = page.locator('[data-testid^="user-message-"][aria-label="Ask a structured question."]')
   await expect(bubble, "The question's bubble shows.").toBeVisible({ timeout: 10_000 })
@@ -507,6 +510,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(firstMessage, 'The transcript shows its first message at the top.').toBeInViewport({ timeout: 10_000 })
   await settle(page)
   await capture('transcript-history', 'dark')
+  await expectConversationFillsPanel(page, 'The whole transcript', 'messages')
   await returnToBoard(page)
 
   // The composer while a turn runs, with its Stop button.
@@ -520,6 +524,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     { timeout: 20_000, message: 'The held turn shows Stop.' }).toBe(true)
   await settle(page)
   await capture('running-turn', 'dark')
+  await expectConversationFillsPanel(page, 'The running turn', 'messages')
   await crop(stop, 'element-stop-button')
   const glyph = brightCentroid(await stop.screenshot({ scale: 'css' }))
   expect(glyph, 'The Stop button draws its glyph.').toBeTruthy()
@@ -535,6 +540,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await openNewTaskConversation(page)
   await settle(page)
   await capture('new-task', 'dark')
+  await expectConversationFillsPanel(page, 'New Task', 'empty')
   // The provider, the model and Send sit at the toolbar's trailing edge.
   const composerColumn = (await page.getByTestId('chat-composer').boundingBox())!
   const sendFrame = (await page.getByTestId('send-message-button').boundingBox())!

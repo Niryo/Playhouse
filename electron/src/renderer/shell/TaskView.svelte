@@ -100,6 +100,8 @@
   /** emptyConversationRepositoryNames: the task's repositories, else its roots that are repositories. */
   const repositoryNames = $derived(task?.worktrees.length ? task.worktrees.map(record => folderName(record.repositoryPath))
     : restoringPaths.length ? restoringPaths.map(folderName) : gitRoots.map(folderName))
+  /** showsEmptyConversationAddRepositoryPrompt: with no repository selected, the empty state offers to add one. */
+  const addsRepository = $derived(!repositoryNames.length && task?.status !== 'Done')
   /** safetyNotice: the task's roots that aren't one of its repository worktrees, in root order. */
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
   // The todo list's room beside the transcript: the rows move right only as far as they must.
@@ -439,6 +441,8 @@
       {@render emptyConversation()}
     {/if}
   </div>
+  <!-- The line between the conversation and the composer (conversationPanelBody's panelRule). -->
+  <div class="composer-rule" data-testid="conversation-composer-rule"></div>
   {#if embedded && failure}<span class="workspace-error" role="alert">{failure}</span>{/if}
   {#if workspaceError}
     <span class="workspace-error" data-testid="codex-chat-error" role="alert"><PHIcon name="exclamationmark.triangle.fill" size={11} />{workspaceError}</span>
@@ -475,7 +479,9 @@
   <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
     <!-- emptyConversationPlaceholder: the repositories' names as its heading, then the add prompt or the provider's. -->
     <h2 class="repository-title" data-testid="empty-conversation-repository-title" aria-label={repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}>{repositoryNames.length ? repositoryNames.join(' · ') : 'No repository selected'}</h2>
-    {#if !repositoryNames.length && task?.status !== 'Done'}
+    <div class="empty-space above"></div>
+    <div class="empty-prompt" class:add={addsRepository}>
+    {#if addsRepository}
       <button type="button" class="add-repository" data-testid="empty-conversation-add-repository-button" aria-label="Add repository"
         title="Add a repository" onclick={showRepositoryPicker}><PHIcon name="plus" size={18} color="var(--ph-color-accent)" /></button>
       <span class="add-caption" data-testid="empty-conversation-add-repository-caption">Add repositories to the task's context</span>
@@ -483,6 +489,8 @@
       <PHIcon name="bubble.left.and.bubble.right" size={30} color="var(--ph-color-theme-accent)" label="Conversation" />
       <span data-testid="model-prompt" aria-label={`Send a message to ${assistant || provider}.`}>Send a message to {assistant || provider}.</span>
     {/if}
+    </div>
+    <div class="empty-space"></div>
   </div>
 {/snippet}
 
@@ -528,8 +536,9 @@
   .terminal-handle > :global(*) { flex: 1 1 auto; }
   .main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
   .covered { display: contents; }
+  /* The line under it is the shadow, which the margin gives its point of room (panelRule). */
   .conversation-header {
-    display: flex; align-items: center; gap: 12px; padding: 15px 26px; flex-shrink: 0;
+    margin-bottom: 1px; display: flex; align-items: center; gap: 12px; padding: 15px 26px; flex-shrink: 0;
     background: color-mix(in srgb, var(--ph-color-window) 96%, transparent);
     box-shadow: 0 1px 0 light-dark(rgb(0 0 0 / 0.07), rgb(255 255 255 / 0.07));
   }
@@ -547,10 +556,16 @@
   @keyframes title-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .title-spinner { animation: none; } }
   .title-text { user-select: text; -webkit-user-select: text; cursor: text; }
-  .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 38px 30px; }
+  /* emptyConversationPlaceholder: at least 280 points, the room left split evenly above and below the prompt.
+     Its 38-point padding adds to the transcript's 24. */
+  .empty { min-height: 280px; margin: 62px 30px; display: flex; flex-direction: column; align-items: center; }
+  .empty-space { flex: 1 0 0; min-height: 28px; }
+  .empty-space.above { min-height: 58px; }
+  .empty-prompt { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .empty-prompt.add { gap: 12px; }
   .working-folders { display: flex; justify-content: center; padding: 12px 28px 0; }
   .working-folders-line { width: 100%; max-width: 820px; font: 10px var(--ph-font-system); color: var(--ph-color-secondary); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; user-select: text; }
-  .repository-title { color: light-dark(#2E4FAD, var(--ph-color-orange)); margin: 0 0 46px; font: 700 30px var(--ph-font-system); text-align: center; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .repository-title { color: light-dark(#2E4FAD, var(--ph-color-orange)); margin: 0; font: 700 30px var(--ph-font-system); text-align: center; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .add-repository {
     display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 50%; cursor: default;
     background: color-mix(in srgb, var(--ph-color-accent) 14%, transparent); border: 1px solid color-mix(in srgb, var(--ph-color-accent) 22%, transparent);
@@ -569,5 +584,6 @@
   .failure { font-size: 12px; color: var(--ph-control-red); }
   .history { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
+  .composer-rule { height: 1px; flex-shrink: 0; background: color-mix(in srgb, var(--ph-color-primary) 7%, transparent); }
   button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>
