@@ -97,8 +97,7 @@ struct NativeChatEditor: NSViewRepresentable {
                 if coordinator?.parent.height != height { coordinator?.parent.height = height }
             }
         }
-        context.coordinator.diagnosticTaskID = context.environment.diagnosticTaskID
-        context.coordinator.diagnosticComposerID = context.environment.diagnosticComposerID
+        context.coordinator.identify(in: context.environment)
         context.coordinator.record("created", editor: editor)
         return scroll
     }
@@ -110,6 +109,8 @@ struct NativeChatEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: ChatEditorScrollView, context: Context) {
         context.coordinator.parent = self
+        // An editor warmed up before its task opened is reused for that task.
+        context.coordinator.identify(in: context.environment)
         guard let editor = scroll.documentView as? ChatEditorTextView else { return }
         // Hidden behind other content (the standalone chat behind an open task), the editor gives
         // up the keyboard and neither autofocus nor a focus request moves it back until it shows.
@@ -194,6 +195,16 @@ struct NativeChatEditor: NSViewRepresentable {
         var diagnosticComposerID: UUID?
         private var lastUpdateState: [Bool]?
         private var hidden = false
+
+        /// The task and composer the diagnostics name.
+        func identify(in environment: EnvironmentValues) {
+            if diagnosticTaskID != environment.diagnosticTaskID || diagnosticComposerID != environment.diagnosticComposerID {
+                // The next task logs its first state even when it matches the last one's.
+                lastUpdateState = nil
+            }
+            diagnosticTaskID = environment.diagnosticTaskID
+            diagnosticComposerID = environment.diagnosticComposerID
+        }
 
         func observeUpdate(_ editor: ChatEditorTextView, hidden: Bool, replacesText: Bool, differs: Bool) {
             guard diagnosticComposerID != nil else { return }

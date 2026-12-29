@@ -19,7 +19,10 @@ package struct PluginEvent: Equatable, Sendable {
     /// first mounted, so it can refresh what an earlier launch left.
     package static let appLaunched = PlayhouseEventName.appLaunched
 
-    package static let names = PlayhouseEventName.names
+    /// The first schedule tick of a minute: `{}`. Only a background half that lists it
+    /// hears it; it isn't a domain event, so monitors and mounted UIs never do.
+    package static let timer = "plugin.timer"
+    package static let names = PlayhouseEventName.names + [timer]
 
     package var name: String
     package var payload: [String: PluginValue] = [:]

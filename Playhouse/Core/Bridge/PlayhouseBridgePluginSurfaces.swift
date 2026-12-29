@@ -348,7 +348,8 @@ extension PlayhouseBridgeRuntime {
             case "plugin.surface.emit":
                 let session = try PluginSurfaceSessions.session(request)
                 let name = try request.requiredString("name")
-                guard PluginEvent.names.contains(name) else {
+                // `plugin.timer` is for services alone, so a surface takes only domain events.
+                guard PlayhouseEventName.names.contains(name) else {
                     throw BridgeCommandError(code: "invalid_argument", message: "Unknown app event \(name).")
                 }
                 let payload = request.arguments["payload"]?.object.map { PluginValue(bridge: .object($0)).object ?? [:] } ?? [:]
