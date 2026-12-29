@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { expect, test } from './support/playhouse'
+import { expect, test, sizeWindow } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
-import { claudeHistoryTurns, clickHighlightedText, openSideChatOnReply, sendSideChatMessage, shownText } from './support/sideChats'
+import { expectChatControls, claudeHistoryTurns, clickHighlightedText, openSideChatOnReply, sendSideChatMessage, shownText } from './support/sideChats'
 import { waitForStableFrame } from './support/transcript-live'
 
 /**
@@ -61,6 +61,7 @@ test('test_side_chat_forks_claude_conversation_read_only', async ({ playhouse })
 
   const sourceSession = String(taskBefore.claudeSessionID ?? '')
   expect(sourceSession).not.toBe('')
+  await expectChatControls(page, true)
   const answer = await sendSideChatMessage(page, 'What does this mean?', 1, `forked from ${sourceSession}`)
   expect(await shownText(answer), "The side chat should answer with the task conversation's context.").toContain('which asked: Explain the design of the parser.')
   await expect.poll(async () => {
@@ -74,6 +75,13 @@ test('test_side_chat_forks_claude_conversation_read_only', async ({ playhouse })
     "The side chat's messages should use 14-point text.").toBe('14px')
   expect(await page.getByTestId('side-chat-assistant-message-1').locator('[data-md-block]').first().evaluate(element => getComputedStyle(element).fontSize),
     "The side chat's answers should use 14-point text.").toBe('14px')
+  await expectChatControls(page)
+  const originalSize = await page.evaluate((): [number, number] => [innerWidth, innerHeight])
+  await sizeWindow(app, page, [980, 720])
+  await expectChatControls(page)
+  await attachScreenshot(page, CASE, 'Side chat at minimum width')
+  await sizeWindow(app, page, originalSize)
+  await expectChatControls(page)
   await attachScreenshot(page, CASE, "Side chat answer with the task's context")
   // The bubble's own model picker: another model for the side chat, not for the task.
   const taskModelBefore = JSON.stringify(playhouse.cli('conversation', 'model', opened.taskID))
@@ -222,6 +230,7 @@ test('test_side_chat_forks_claude_conversation_read_only', async ({ playhouse })
   // Clicking its text, now side-chatted, reopens the bubble with the saved exchanges.
   await clickHighlightedText(page, opened.reply)
   await expect(page.getByTestId('side-chat-bubble'), 'Clicking side-chatted text should reopen its bubble.').toBeVisible({ timeout: 8_000 })
+  await expectChatControls(page)
   await expect(page.getByTestId('side-chat-user-message-0')).toHaveText('What does this mean?')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('side-chat-bubble')).toHaveCount(0, { timeout: 5_000 })

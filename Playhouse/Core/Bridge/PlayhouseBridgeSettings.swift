@@ -31,7 +31,10 @@ extension PlayhouseBridgeRuntime {
             return .object(["prompts": .array(SystemPromptKind.allCases.map { Self.systemPromptValue($0, manager: manager) })])
         case "settings.set-prompt":
             let kind = try WorkspaceSettingsManager.systemPromptKind(request.requiredString("prompt"))
-            try manager.setSystemPrompt(kind, text: request.requiredString("text"))
+            guard let text = request.arguments["text"]?.string else {
+                throw BridgeCommandError(code: "invalid_argument", message: "Missing required argument: text.")
+            }
+            try manager.setSystemPrompt(kind, text: text)
             return Self.systemPromptValue(kind, manager: manager)
         case "settings.reset-prompt":
             let kind = try WorkspaceSettingsManager.systemPromptKind(request.requiredString("prompt"))

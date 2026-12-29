@@ -216,6 +216,11 @@ class BridgeTestCases01:
         second_pid = self.assert_success(self.call_cli("status", extra_environment=environment)[0])["processID"]
         self.assertNotEqual(second_pid, first_pid)
         self.assertTrue(self.process_is_running(second_pid))
+        records = recovered.get("repositoryWorktrees", [])
+        changed = (Path(records[0]["worktreePath"]) if records else self.primary) / "after-restart.txt"
+        changed.write_text("Changed after daemon exit", encoding="utf-8")
+        inventory = self.assert_success(self.call_cli("task", "changes", "list", task["id"], extra_environment=environment)[0])
+        self.assertIn(changed.name, [entry["path"] for entry in inventory["unviewed"]])
         runtime = self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])
         self.assertTrue(runtime["activeThreadIDs"], "The fresh daemon owns the reattached turn.")
 

@@ -238,3 +238,25 @@ export function claudeHistoryTurns(executable: string): Record<string, any>[] {
   if (!existsSync(path)) return []
   try { return JSON.parse(readFileSync(path, 'utf8')).turns ?? [] } catch { return [] }
 }
+
+/** Test actual hit targets, including clipping by ancestors and overlays. */
+export async function expectChatControls(page: Page, focused = false) {
+  const bubble = page.getByTestId('side-chat-bubble')
+  if (focused) await expect(bubble.getByTestId('side-chat-input')).toBeFocused()
+  expect(await waitForStableFrame(bubble)).toBe(true)
+  await expect(bubble).toBeInViewport({ ratio: 1 })
+  for (const id of ['side-chat-send-button', 'side-chat-copy-selection', 'side-chat-model-picker-menu']) {
+    const target = bubble.getByTestId(id)
+    await expect(target).toBeInViewport({ ratio: 1 })
+    expect(await target.evaluate(node => {
+      const r = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+    })).toBe(true)
+  }
+  expect(await bubble.evaluate(node => {
+    const frame = node.getBoundingClientRect(), copy = node.querySelector('button')!.getBoundingClientRect()
+    const arrow = getComputedStyle(node.parentElement!, '::before')
+    return frame.right - copy.right < 24 && parseFloat(arrow.width) > 0 && parseFloat(arrow.left) > 0 &&
+      parseFloat(arrow.left) < frame.width && !!node.querySelector('.header > [data-icon]')
+  })).toBe(true)
+}

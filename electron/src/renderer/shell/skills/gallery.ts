@@ -164,10 +164,7 @@ function rowNode(b: TreeBuilder, model: PageModel, row: Row, on: GalleryActions)
   return act(b, 'Popover', { isPresented: false, arrowEdge: 'leading', width: 200, inset: 12, hover: true }, [
     // As in the native gallery, the highlight changes behind the mounted press area.
     b.node('Overlay', { behind: true, group: false, opacity: row.enabled ? 1 : 0.45 }, present([
-      b.node('Stack', { axis: 'h', spacing: 8, group: true, testID: prefix + 'skill-row-' + name, fillWidth: true, paddingX: 12, paddingY: 6 }, children),
-      selected && b.node('Stack', { fillWidth: true, fillHeight: true, passThrough: true, decorative: true }, [
-        b.node('Stack', { fill: 'accent', fillOpacity: 0.12, fillWidth: true, fillHeight: true })
-      ])
+      b.node('Stack', { axis: 'h', spacing: 8, group: true, fill: 'accent', fillOpacity: selected ? 0.12 : 0, testID: prefix + 'skill-row-' + name, fillWidth: true, paddingX: 12, paddingY: 6 }, children),
     ])),
     hint(b, model, row)
   ], { onDismiss: () => {} })

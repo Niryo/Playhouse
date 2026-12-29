@@ -145,6 +145,8 @@ class BridgeTestCases18:
         for arguments in (["task-title", "--text", "   "], ["task-title", "--text", "x" * 8001], ["unknown", "--text", "Anything"]):
             rejected, _ = self.call_cli("settings", "set-prompt", *arguments, expected_status=2)
             self.assert_failure(rejected, "invalid_argument")
+            if arguments[0] == "task-title":
+                self.assertEqual(rejected["error"]["message"], "A system prompt must contain 1 to 8,000 characters. Reset it to go back to the default.")
         self.assert_failure(self.call_cli("settings", "reset-prompt", "unknown", expected_status=2)[0], "invalid_argument")
         self.assertEqual(prompts()["task-title"]["text"], custom_title, "A rejected prompt leaves the stored one alone.")
 

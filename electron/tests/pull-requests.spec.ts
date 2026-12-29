@@ -1233,6 +1233,21 @@ test('test_task_pr_status_detects_branch_pull_requests_and_switched_branches', a
   for (const number of [611, 614, 612, 613]) listedOrder.push((await prLink(number).boundingBox())!.y)
   expect(listedOrder, `Open PRs come first, then the past ones, each oldest first: ${listedOrder}`).toEqual([...listedOrder].sort((a, b) => a - b))
   await attachScreenshot(page, DETECT, 'two-open-prs-every-pr-listed-open-ones-first')
+  const checkStatuses = async () => {
+    const ends = await page.getByTestId(`task-pr-list-${taskID}`).locator('a').evaluateAll(links =>
+      links.map(link => {
+        const status = link.querySelectorAll('[data-atom="Text"]')[2]
+        const edge = link.closest('.ph-popover')!.getBoundingClientRect().right
+        return { inset: edge - status.getBoundingClientRect().right, clipped: status.scrollWidth > status.clientWidth }
+      }))
+    expect(ends.length).toBeGreaterThan(1)
+    for (const { inset, clipped } of ends) {
+      expect(clipped).toBe(false)
+      expect(inset).toBeGreaterThan(0)
+      expect(Math.abs(inset - ends[0].inset)).toBeLessThanOrEqual(1)
+    }
+  }
+  await checkStatuses()
   await attachElementScreenshot(page.getByTestId(`task-pr-list-${taskID}`), DETECT, 'the-pull-request-list-open-ones-above-the-past-ones')
   await page.keyboard.press('Escape')
   await expect(prLink(614), 'Escape closes the list.').toHaveCount(0, { timeout: 5_000 })
@@ -1256,6 +1271,7 @@ test('test_task_pr_status_detects_branch_pull_requests_and_switched_branches', a
   await listButton.scrollIntoViewIfNeeded()
   await listButton.click()
   await expect(prLink(611), 'The list keeps the merged PR, read as merged.').toHaveAttribute('data-accessibility-value', 'merged', { timeout: 15_000 })
+  await checkStatuses()
   await attachScreenshot(page, DETECT, 'renewed-worktree-merged-pr-listed-sibling-on-the-card')
   await page.keyboard.press('Escape')
   await expect(prLink(611), 'Escape closes the list.').toHaveCount(0, { timeout: 5_000 })

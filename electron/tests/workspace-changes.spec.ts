@@ -541,6 +541,7 @@ test('test_task_workspace_changes_over_limit_show_notice', async ({ playhouse })
 const PARALLEL = 'test_task_changes_reads_in_parallel_keep_the_daemon_responsive'
 // case-contract: test_task_changes_reads_in_parallel_keep_the_daemon_responsive | Four times as many change reads at once as the machine has CPUs, as a window opening several task views together sends, all complete with the same full list of the task's changes across its repositories, and the bridge then still answers other requests at once, so an open task view still gets its list of changes.
 test('test_task_changes_reads_in_parallel_keep_the_daemon_responsive', async ({ playhouse }) => {
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // Four repositories make each read several Git runs long, so the reads overlap.
   const changed = repository(playhouse, 'parallel-changes', { 'shared.txt': 'Shared baseline.\n' })
   write(changed, 'shared.txt', 'Shared working version.\n')
@@ -566,6 +567,7 @@ test('test_task_changes_reads_in_parallel_keep_the_daemon_responsive', async ({ 
   await expect(page.getByTestId('workspace-change-unviewed-shared.txt'), 'The window still gets its change list after the parallel reads.')
     .toBeVisible({ timeout: 10_000 })
   expect(playhouse.cli('status')).toBeTruthy()
+  await expect(page.getByTestId('conversation-provider-menu')).toHaveAttribute('aria-label', 'Provider: Codex')
   await attachScreenshot(page, PARALLEL, 'Changes still listed after parallel change reads')
   await attachElementScreenshot(page.getByTestId('task-sidebar'), PARALLEL, 'The sidebar lists the change')
 })

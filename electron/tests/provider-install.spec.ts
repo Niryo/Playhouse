@@ -144,6 +144,7 @@ test('test_provider_install_from_composer', async ({ playhouse }) => {
     'The New Task conversation shows its first turn\'s message without being reopened.').toBeAttached()
   expect(existsSync(join(directory, 'codex.history')), 'The installed Codex ran the turn.').toBe(true)
   await expect(page.getByTestId('conversation-status'), 'The window follows the installed Codex\'s turn.').toHaveText('Review', { timeout: 15_000 })
+  await expect(page.getByTestId('model-picker-menu')).toHaveAttribute('aria-label', /GPT-6 Luna/, { timeout: 15000 })
   await attachScreenshot(page, CASE, 'installed-codex-answers-the-turn')
 
   // A new task whose default provider is missing starts on the installed one, and the saved default stays.

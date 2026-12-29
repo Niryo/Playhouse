@@ -23,5 +23,5 @@
   }
   .field:focus { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .field[readonly] { color: var(--ph-color-secondary); }
-  .area { min-height: 58px; resize: vertical; font-size: 12px; }
+  .area { min-height: 84px; resize: none; font-size: 12px; }
 </style>

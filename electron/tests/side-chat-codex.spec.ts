@@ -1,8 +1,10 @@
 import { join } from 'node:path'
 import { attachScreenshot } from './support/board'
-import { expect, test } from './support/playhouse'
+import { expect, test, sizeWindow } from './support/playhouse'
 import { useDefaultParent } from './support/panels'
-import { openSideChatOnReply, sendSideChatMessage, shownText } from './support/sideChats'
+import { openTask } from './support/transcript'
+import { relaunch } from './support/transcript-resume'
+import { clickHighlightedText, expectChatControls, openSideChatOnReply, sendSideChatMessage, shownText } from './support/sideChats'
 
 /**
  * A side chat on a Codex task's reply (SideChatBubble over CommentLayer). As the native case, the
@@ -25,10 +27,18 @@ test('test_side_chat_forks_codex_conversation_read_only', async ({ playhouse }) 
   const sourceThread = String(taskBefore.codexThreadID ?? '')
   expect(sourceThread).not.toBe('')
   const historyBefore = playhouse.cli('conversation', 'history', opened.taskID).messages as any[]
+  await expectChatControls(page, true)
   const answer = await sendSideChatMessage(page, 'What does this mean?', 1, `forked from ${sourceThread}: What does this mean?`)
   expect((await shownText(answer)).startsWith('Side chat about "'), 'The answer should quote the selected text.').toBe(true)
   const selected = (await page.getByTestId('side-chat-selected-text').boundingBox())!
   expect((await answer.boundingBox())!.y, 'The answer should appear below the selected text.').toBeGreaterThan(selected.y + selected.height)
+  await expectChatControls(page)
+  const originalSize = await page.evaluate((): [number, number] => [innerWidth, innerHeight])
+  await sizeWindow(app, page, [980, 720])
+  await expectChatControls(page)
+  await attachScreenshot(page, CASE, 'Side chat at minimum width')
+  await sizeWindow(app, page, originalSize)
+  await expectChatControls(page)
   await attachScreenshot(page, CASE, 'Codex side chat answer below the selected text')
   await sendSideChatMessage(page, 'And the second point?', 3, 'Side chat follow-up 2 on fork-')
   const created = await sendSideChatMessage(page, 'Please create a task for this.', 5, 'Created task ')
@@ -51,4 +61,14 @@ test('test_side_chat_forks_codex_conversation_read_only', async ({ playhouse }) 
   const historyAfter = playhouse.cli('conversation', 'history', opened.taskID).messages as any[]
   expect(historyAfter.map(message => message.text), "The side chat's messages must not reach the task's conversation.")
     .toEqual(historyBefore.map(message => message.text))
+  const restarted = await relaunch(playhouse, app)
+  await openTask(restarted.page, 'Codex side chat')
+  const reply = restarted.page.getByTestId(`assistant-message-${opened.replyID}`)
+  await expect(reply).toBeVisible({ timeout: 10000 })
+  await expect(async () => {
+    await clickHighlightedText(restarted.page, reply)
+    await expect(restarted.page.getByTestId('side-chat-user-message-0')).toHaveText('What does this mean?', { timeout: 2000 })
+  }).toPass({ timeout: 15000 })
+  await expectChatControls(restarted.page, true)
+  await attachScreenshot(restarted.page, CASE, 'Codex side chat reopened after relaunch')
 })

@@ -158,6 +158,13 @@ test('test_mentions_menu_lists_expands_and_remembers_recent', async ({ playhouse
   await attachScreenshot(page, CASE, 'Mention menu listing skills, MCP servers and agents under kind headers')
   await attachElementScreenshot(menu(page), CASE, 'Mention menu, full list')
 
+  await page.keyboard.type('mention-skill')
+  await page.getByTestId('mention-item-mention-skill').click()
+  await expect(composer(page).locator('.mention')).toHaveText('@mention-skill')
+  await page.keyboard.type('@file.txt @unknown ')
+  await expect(composer(page).locator('.mention')).toHaveCount(1)
+  await page.keyboard.press('ControlOrMeta+a')
+  await page.keyboard.type('@')
   await page.keyboard.type('rev')
   await expect.poll(async () => (await menuRows(page))[0] === 'reviewer' && await highlighted(page) === 'reviewer',
     { timeout: 5_000, message: 'Typing after @ filters, handle prefixes first, and highlights the first match.' }).toBe(true)
@@ -195,6 +202,15 @@ test('test_mentions_menu_lists_expands_and_remembers_recent', async ({ playhouse
   await page.keyboard.press('Backspace')
   await page.keyboard.type('report back.')
   await attachScreenshot(page, CASE, 'Composer with mentions typed')
+  await expect(page.getByTestId('message-composer-scroll-view').locator('.mention')).toHaveText(['@reviewer', '@mention-repo', '@docs-server'])
+  expect(await composer(page).locator('.mention').first().evaluate(mark => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ph-color-accent)'
+    mark.parentElement!.appendChild(probe)
+    const accent = getComputedStyle(probe).color
+    probe.remove()
+    return getComputedStyle(mark).color === accent && accent !== getComputedStyle(mark.parentElement!).color
+  })).toBe(true)
   await attachElementScreenshot(page.getByTestId('message-composer-scroll-view'), CASE, 'Composer mentions close up')
 
   const typed = '@reviewer check @mention-repo and @docs-server then report back.'
@@ -218,6 +234,15 @@ test('test_mentions_menu_lists_expands_and_remembers_recent', async ({ playhouse
   await expect(bubbles, 'The live message and the one persisted with its mention block are one bubble.').toHaveCount(1, { timeout: 10_000 })
   expect(playhouse.cli('task', 'get', taskID).savedPrompt, "The task's saved prompt keeps the typed text.").toBe(typed)
   await attachScreenshot(page, CASE, 'Sent message with its mentions')
+  await expect(bubbles.first().locator('.mention')).toHaveText(['@reviewer', '@mention-repo', '@docs-server'])
+  expect(await bubbles.first().locator('.mention').first().evaluate(mark => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--ph-color-accent)'
+    mark.parentElement!.appendChild(probe)
+    const accent = getComputedStyle(probe).color
+    probe.remove()
+    return getComputedStyle(mark).color === accent && accent !== getComputedStyle(mark.parentElement!).color
+  })).toBe(true)
   await attachElementScreenshot(bubbles.first(), CASE, 'Sent message close up')
 
   const recentIDs = mentionList(playhouse, taskID).recentIDs

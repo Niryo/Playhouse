@@ -360,12 +360,14 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
   await sendFromComposer(page, 'Hold until the daemon dies.')
   await waitForFile(ready, 30_000, 'The turn should be running before the daemon dies.')
   expect(playhouse.cli('task', 'get', taskID).status).toBe('In Progress')
+  const checkout = playhouse.cli('task', 'get', taskID).repositoryWorktrees?.[0]?.worktreePath ?? playhouse.repository('primary')
   const firstPID = daemonPID(playhouse)
   expect(firstPID, 'The daemon runs the turn.').toBeTruthy()
   const server = agentManifest(playhouse, 'codex')?.manifest.process
   expect(server, 'The turn runs on a shared Codex app-server.').toBeTruthy()
 
   process.kill(firstPID!, 'SIGKILL')
+  writeFileSync(join(checkout, 'after-restart.txt'), 'Changed after daemon exit')
   // The window starts the fresh daemon itself while it reconnects, and follows the turn. Its
   // start is read from the socket's log, which starts no daemon (no CLI call until then).
   let secondPID: number | undefined
@@ -381,6 +383,8 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
   const recovered = playhouse.cli('task', 'get', taskID)
   expect(recovered.status).toBe('In Progress')
   expect(String(recovered.statusMessage ?? '')).not.toContain('closed while')
+  await expect(page.getByTestId('workspace-change-unviewed-after-restart.txt')).toBeVisible({ timeout: 15000 })
+  await expect(page.getByTestId('workspace-changes-error')).toHaveCount(0)
   await attachScreenshot(page, CASE, 'daemon-death-turn-survives')
 
   // Stop the reattached turn, then run and stop a new one on the fresh daemon.

@@ -155,6 +155,7 @@ test('test_opencode_turn_survives_daemon_restart', async ({ playhouse }) => {
     expect(await until(() => !openCodeServerTurns(playhouse).has(session), 15_000), 'The finished turn leaves no turn on its server.').toBe(true)
     expect(await until(() => !processIsAlive(agent), 30_000), 'The idle OpenCode server stops.').toBe(true)
     expect(await until(() => openCodeAgentManifest(playhouse) === undefined, 10_000), "The stopped server's manifest is removed.").toBe(true)
+    await expect(page.getByTestId('model-picker-menu')).toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 15000 })
     await attachScreenshot(page, RESTART, 'opencode-12-after-restart')
   } finally {
     writeFileSync(executable + '.hold-release', '')
@@ -203,6 +204,7 @@ test('test_opencode_turn_held_elsewhere_at_restart_is_followed_later', async ({ 
     if (await disclosure(page).count()) expect(await expandActivityDetails(page), "The settled turn's work opens.").toBe(true)
     expect(await transcriptMessages(page, 'Released the OpenCode turn.'), 'The answer given after the tick appears once in the window.').toBe(1)
     expect(await transcriptMessages(page, 'Holding the OpenCode turn.'), "What OpenCode wrote before the restart isn't shown again.").toBeLessThanOrEqual(1)
+    await expect(page.getByTestId('model-picker-menu')).toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 15000 })
     await attachScreenshot(page, HELD, 'opencode-held-elsewhere-2-followed-and-settled')
     const texts = historyTexts(playhouse, taskID)
     expect(texts.filter(text => text === 'Released the OpenCode turn.').length, JSON.stringify(texts)).toBe(1)

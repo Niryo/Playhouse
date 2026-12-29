@@ -163,16 +163,15 @@ export function pullRequestControls(b: TreeBuilder, task: Task, state: PullReque
     const trouble = problem(link)
     // Keyed by URL: two repositories' pull requests can share a number.
     return b.keyed(`task-pr-link-${link.url}${inList ? '-listed' : ''}`, 'Link', {
-      url: link.url, emphasis: 5, testID: `task-pr-link-${id}-${link.number}`, label: `#${link.number}`,
+      url: link.url, width: inList ? 256 : undefined, emphasis: inList ? undefined : 2, testID: `task-pr-link-${id}-${link.number}`, label: `#${link.number}`,
       value: link.closed ? 'closed' : item.health ?? 'unknown',
       help: displayName(link) + (description ? ` · ${description}` : '') + (trouble ? ` · ${trouble}` : ''),
       minWidth: 30, minHeight: inList ? 22 : 30
-    }, [b.node('Stack', { axis: 'h', spacing: 8 }, [
+    }, [b.node('Stack', { axis: 'h', width: inList ? 256 : undefined, spacing: 8 }, [
       b.node('Text', { text: `#${link.number}`, size: inList ? 12 : 10, weight: 'semibold', design: 'monospaced', color }),
       ...(inList ? [
-        b.node('Text', { text: displayName(link), size: 12, color: 'primary', lineLimit: 1 }),
-        b.node('Spacer'),
-        b.node('Text', { text: description, size: 11, color: 'secondary', lineLimit: 1 })
+        b.node('Text', { text: displayName(link), fillWidth: true, frameAlign: 'leading', size: 12, color: 'primary', lineLimit: 1 }),
+        b.node('Text', { text: description, fixedSize: true, size: 11, color: 'secondary', lineLimit: 1 })
       ] : [])
     ])])
   }
@@ -183,7 +182,7 @@ export function pullRequestControls(b: TreeBuilder, task: Task, state: PullReque
       const title = pastOnly ? `${listed.length} past` : `${listed.length} PRs`
       nodes.push(b.node('Popover', { isPresented: state.listOpen, arrowEdge: 'bottom', width: 280, inset: 12, testID: `task-pr-list-popover-${id}` }, [
         b.node('Button', {
-          style: 'borderless', emphasis: 10, testID: `task-pr-list-button-${id}`,
+          style: 'borderless', emphasis: 3, testID: `task-pr-list-button-${id}`,
           label: pastOnly ? `${title}. Show past pull requests` : `${title}. Show pull requests`, value: pastOnly ? 'past' : 'all',
           help: pastOnly ? "Show the task's merged, closed and earlier pull requests" : "Show the task's pull requests", height: 30, minWidth: 30
         }, [b.node('Text', { text: title, size: 10, weight: 'semibold', color: pastOnly ? 'purple' : 'accent', lineLimit: 1 })],
@@ -201,15 +200,15 @@ export function pullRequestControls(b: TreeBuilder, task: Task, state: PullReque
   if (task.status !== 'Backlog') {
     const create = repositories.length ? createButton(task) : undefined
     if (create) {
-      controls.push(b.keyed(`task-create-pr-${id}`, 'Button', {
-        style: 'borderless', emphasis: 10, disabled: state.creating, testID: `task-create-pr-${id}`, label: create.label, help: create.help, width: 30, height: 30
+      controls.push(b.node('Stack', { axis: 'h', width: 30, height: 30 }, [b.keyed(`task-create-pr-${id}`, 'Button', {
+        style: 'borderless', emphasis: 3, disabled: state.creating, testID: `task-create-pr-${id}`, label: create.label, help: create.help
       }, [state.creating ? b.node('Spinner', { size: 'mini' }) : b.node('Text', { text: create.title, size: 10, weight: 'semibold' })],
-      event => { if (event === 'onPress') actions.create() }, ['onPress']))
+      event => { if (event === 'onPress') actions.create() }, ['onPress'])]))
     }
     if (allMerged(task, state.states)) {
       // The capsule hugs the small check and the 30 pt slot centers it.
       controls.push(b.keyed(`task-complete-merged-pr-slot-${id}`, 'Stack', { axis: 'h', width: 30, height: 30 }, [b.keyed(`task-complete-merged-pr-${id}`, 'Button', {
-        style: 'borderless', emphasis: 10, overhang: true, testID: `task-complete-merged-pr-${id}`,
+        style: 'borderless', emphasis: 3, overhang: true, testID: `task-complete-merged-pr-${id}`,
         label: 'Green checkmark. Complete task, all linked pull requests merged', help: 'Complete task: all linked pull requests have merged'
       }, [b.node('Icon', { name: 'checkmark', size: 11, weight: 'bold', color: 'green' })], event => { if (event === 'onPress') actions.complete() }, ['onPress'])]))
     } else {
@@ -232,8 +231,8 @@ export function pluginRow(b: TreeBuilder, task: Task, inline: boolean, pill: Plu
   // SwiftUI's Spacer stretches the native row to the card's width; this one says so, keeping the
   // controls at the trailing edge.
   return b.keyed(`task-card-plugins-${task.id}`, 'Stack', { axis: 'h', spacing: 8, minHeight: inline ? undefined : 30, fillWidth: inline ? undefined : true, frameAlign: inline ? undefined : 'trailing', testID: `task-card-plugins-${task.id}`, group: false }, [
-    ...(inline ? [] : [b.node('Spacer', { minLength: 8 })]),
+    ...(inline || installed ? [] : [b.node('Spacer', { minLength: 8 })]),
     // The installed plugins' entry buttons and inline surfaces follow the built-ins (PluginSlot, PluginInlineSlot).
-    b.keyed(`task-card-plugin-controls-${task.id}`, 'Stack', { axis: 'h', spacing: 5 }, [pill, controls, ...(installed ? [b.slot('plugins', true)] : [])])
+    b.keyed(`task-card-plugin-controls-${task.id}`, 'Stack', { axis: 'h', spacing: 5, fillWidth: installed, fillOpacity: installed ? 0 : undefined }, [pill, controls, ...(installed ? [b.slot('plugins', true)] : [])])
   ])
 }

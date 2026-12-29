@@ -169,7 +169,7 @@ export function chipsTree(task: Task, state: {
   const hidden = all.slice(limit)
   const settingsFor = (paths: string[], anchor: PluginNode) => state.editingPath !== undefined && paths.includes(state.editingPath) && state.settings
     // Keyed popovers stay mounted (and keep focus) while their content changes size.
-    ? b.keyed(`conversation-repository-settings-popover-${paths.join('|')}`, 'Popover', { isPresented: true, arrowEdge: 'bottom', inset: 0 }, [anchor, state.settings(b)],
+    ? b.keyed(`conversation-repository-settings-popover-${paths.join('|')}`, 'Popover', { isPresented: true, arrowEdge: 'bottom', inset: 0, collisionPadding: 14 }, [anchor, state.settings(b)],
       event => { if (event === 'onDismiss') actions.dismissSettings() }, ['onDismiss'])
     : anchor
 
@@ -398,7 +398,7 @@ export function settingsTree(b: TreeBuilder, state: SettingsState, actions: Sett
         rowTitle(title),
         b.node('Overlay', { align: 'trailing' }, [
           b.node('Stack', { fill: 'primary', fillOpacity: 0.06, cornerRadius: 7, stroke: 'accent', strokeOpacity: 0.8, strokeWidth: 1.5, paddingY: 6, paddingLeading: 9, paddingTrailing: 34 }, [
-            b.keyed(identifier, 'TextField', { text: value, placeholder, autoFocus: true, style: 'plain', size: 13, focusRequest: 1, testID: identifier }, [], (event, text) => {
+            b.keyed(identifier, 'TextField', { text: value, placeholder, width: 360 - 2 * 18 - 96 - 12 - 9 - 34, height: 26, autoFocus: true, style: 'plain', size: 13, focusRequest: 1, testID: identifier }, [], (event, text) => {
               if (event === 'onChange') actions.change(field, text ?? '')
               else if (event === 'onSubmit') actions.save(field)
               else if (event === 'onEscape') actions.cancel()
@@ -415,13 +415,12 @@ export function settingsTree(b: TreeBuilder, state: SettingsState, actions: Sett
     const shown = value || placeholder
     return b.node('Stack', { axis: 'h', spacing: 12, minHeight: 34 }, [
       rowTitle(title),
-      b.node('Stack', { axis: 'h', spacing: 3, paddingY: 6 }, [
+      b.node('Stack', { axis: 'h', spacing: 3, fillWidth: true, frameAlign: 'leading', paddingY: 6 }, [
         b.node('Text', { text: shown, size: 13, weight: 'medium', lineLimit: 1, truncation: 'middle', testID: `${identifier}-value`, label: shown, passThrough: true }),
         ...(editable ? [b.node('Button', { testID: `${identifier}-edit`, label: `Edit ${title}`, help: `Edit ${title}` }, [
           b.node('Stack', { width: 22, height: 24 }, [b.node('Icon', { asset: 'EditPencil', color: 'secondary', width: 14, height: 14 })])
         ], event => { if (event === 'onPress') actions.beginEdit(field) }, ['onPress'])] : [])
-      ]),
-      b.node('Spacer', { minLength: 0 })
+      ])
     ])
   }
   const details: PluginNode[] = [

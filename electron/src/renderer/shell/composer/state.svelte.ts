@@ -235,13 +235,18 @@ export class ComposerState {
     if (this.provider === 'opencode') return name && name !== 'Default' ? `OpenCode · ${name.split('/').pop()}` : 'OpenCode'
     return this.providerName
   }
-  get selectedModel(): ModelOption | undefined { return this.models.find(model => model.id === this.modelID) }
+  get selectedModel(): ModelOption | undefined {
+    if (this.provider === 'opencode' && (!this.modelID || this.modelID === 'default')) {
+      return this.models.find(model => model.isDefault)
+    }
+    return this.models.find(model => model.id === this.modelID)
+  }
   get modelName(): string {
-    const name = this.selectedModel?.name ?? this.modelID ?? 'Default'
+    const name = this.selectedModel?.name ?? (this.modelID === 'default' ? 'Default' : this.modelID) ?? 'Default'
     return this.provider === 'claude' && name === 'sonnet' ? 'Sonnet' : name
   }
   get offeredEfforts(): Effort[] {
-    const model = this.models.find(option => option.id === (this.pickerOpen ? this.pickerModel : this.modelID))
+    const model = this.pickerOpen && this.pickerModel !== this.modelID ? this.models.find(option => option.id === this.pickerModel) : this.selectedModel
     return model?.supportedEfforts?.length ? model.supportedEfforts : allEfforts
   }
   /** installedProviders. */
@@ -265,8 +270,9 @@ export class ComposerState {
     const id = this.taskID
     // The cached list can wait for the launch's catalog refresh, so it loads on its own and never
     // holds back (or later overrides) the saved model, effort and context mode.
-    void call<ModelOption[]>({ op: 'models.cached', taskID: id, provider: this.provider }).then(cached => {
-      if (!this.disposed && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
+    const openingProvider = this.provider
+    const catalog = call<ModelOption[]>({ op: 'models.cached', taskID: id, provider: openingProvider }).then(cached => {
+      if (!this.disposed && openingProvider === this.provider && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
     })
     const [model, effort, context] = await Promise.all([
       call<string | null>({ op: 'model.get', taskID: id }),
@@ -281,6 +287,16 @@ export class ComposerState {
     void this.loadSuggestion()
     void this.loadGoalSupport().then(() => { if (this.supportsGoals && !this.isNew) void this.loadGoal() })
     await this.loadInstalls(true)
+    void catalog.then(() => {
+      if (!this.disposed && openingProvider === this.provider && this.provider === 'opencode' &&
+          this.installedProviders.includes(this.provider) && !this.selectedModel) void this.refreshNames()
+    })
+  }
+
+  private async refreshNames() {
+    const provider = this.provider
+    const result = await call<ModelOption[]>({ op: 'models', taskID: this.taskID })
+    if (!this.disposed && provider === this.provider && result.ok && result.value.length) this.models = result.value
   }
 
   /**
@@ -311,6 +327,7 @@ export class ComposerState {
     if (this.disposed) return
     if (!result.ok) { this.error = `Couldn't install ${product}: ${result.message}`; return }
     if (provider !== this.provider && this.canSwitchProvider(false)) await this.switchProvider(provider)
+    else if (provider === this.provider) void this.refreshNames()
   }
 
   dispose() {
@@ -631,7 +648,7 @@ export class ComposerState {
       if (saved.ok && saved.value && provider === this.provider) this.modelID = saved.value
     }
     if (untouchedModel) this.pickerModel = this.modelID
-    const offered = this.models.find(model => model.id === this.modelID)?.supportedEfforts
+    const offered = this.selectedModel?.supportedEfforts
     if (offered?.length && !offered.includes(this.effort)) {
       this.effort = offered.includes('medium') ? 'medium' : offered[0]
       if (untouchedEffort) this.pickerEffort = this.effort

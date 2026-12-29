@@ -44,6 +44,7 @@ test('test_opencode_answers_questions_and_side_chat_stays_read_only', async ({ p
   await expect(page.getByTestId('conversation-user-input-request'), "OpenCode's question appears in the conversation.").toBeVisible({ timeout: 20_000 })
   await expect(page.getByText('Which color should the fixture use?', { exact: true }).first()).toBeVisible({ timeout: 5_000 })
   expect(await transcriptContains(page, 'Playhouse denied it'), 'A question is not an approval Playhouse denied.').toBe(false)
+  await expect(page.getByTestId('model-picker-menu')).toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 15000 })
   await attachScreenshot(page, CASE, 'opencode-4-question')
   await page.getByTestId('ai-question-option-question-1-Blue').click()
   await expect(page.getByTestId('ai-question-option-question-1-Blue'), 'Clicking Blue selects it.').toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })

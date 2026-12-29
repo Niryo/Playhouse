@@ -42,6 +42,8 @@ test('test_rules_create_update_and_delete_on_disk', async ({ playhouse }) => {
   await expect(page.getByTestId('new-rule-error'), 'Empty instructions are rejected in the panel.').toBeVisible({ timeout: 5_000 })
   expect(existsSync(sharedFile), 'A rejected rule writes nothing.').toBe(false)
   await attachScreenshot(page, MANAGE, 'New Rule rejects empty instructions')
+  await expect(page.getByTestId('new-rule-body')).toHaveCSS('resize', 'none')
+  expect((await page.getByTestId('new-rule-body').boundingBox())!.width).toBeGreaterThan((await page.getByTestId('new-rule-panel').boundingBox())!.width * 0.75)
   await page.getByTestId('new-rule-body').fill('Answer briefly.')
   await page.getByTestId('new-rule-create').click()
   await expect(page.getByTestId('new-rule-panel'), 'Creating closes the panel.').toHaveCount(0, { timeout: 10_000 })
@@ -136,6 +138,19 @@ test('test_rules_create_update_and_delete_on_disk', async ({ playhouse }) => {
   await page.keyboard.type('Typed into a read-only file.')
   await expect(managedEditor, "The managed CLAUDE.md can't be edited.").toHaveValue('# Company policy\n')
   await expect(page.getByTestId('rule-editor-panel').getByText('Your organization manages this file, so it is read-only.')).toBeVisible()
+  const pathBox = (await page.getByTestId('rule-editor-location').boundingBox())!
+  const tabBox = (await page.getByTestId('rule-editor-tab-picker').boundingBox())!
+  expect(pathBox.x + pathBox.width).toBeLessThanOrEqual(tabBox.x)
+  expect(await page.getByTestId('rule-editor-location').evaluate(path => path.scrollWidth <= path.clientWidth)).toBe(true)
+  const documentBox = (await page.getByTestId('rule-editor').boundingBox())!
+  const editorPanel = (await page.getByTestId('rule-editor-panel').boundingBox())!
+  expect(documentBox.width).toBeGreaterThan(editorPanel.width * 0.75)
+  expect(documentBox.height).toBeGreaterThan(editorPanel.height * 0.45)
+  // A managed path can occupy many lines. Measure unused space below its last line.
+  const gap = documentBox.y - Math.max(pathBox.y + pathBox.height, tabBox.y + tabBox.height)
+  expect(gap).toBeGreaterThanOrEqual(0)
+  expect(gap).toBeLessThanOrEqual(32)
+  expect(await page.getByTestId('rule-editor').evaluate(area => getComputedStyle(area.parentElement!).boxShadow)).toContain('inset')
   await attachScreenshot(page, MANAGE, 'The managed CLAUDE.md opens read-only')
   await page.getByTestId('rule-editor-cancel').click()
   await expect(page.getByTestId('rule-editor-panel')).toHaveCount(0, { timeout: 5_000 })

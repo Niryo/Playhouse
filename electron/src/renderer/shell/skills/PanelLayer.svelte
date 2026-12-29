@@ -16,4 +16,6 @@
 <style>
   .dim { position: absolute; inset: 0; z-index: 2; background: rgb(0 0 0 / 0.18); }
   .layer { position: absolute; inset: 20px 20px 0; z-index: 3; display: flex; flex-direction: column; min-height: 0; }
+  .layer :global([data-testid="new-skill-private"]) { flex-direction: row-reverse; }
+  .layer :global(.text) { overflow-wrap: anywhere; }
 </style>

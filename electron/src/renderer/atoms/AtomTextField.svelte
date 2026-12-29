@@ -121,6 +121,7 @@
     min-height: calc(var(--min-lines) * round(up, 1.193em, 1px) + 8px);
     max-height: calc(var(--max-lines) * round(up, 1.193em, 1px) + 8px);
   }
+  .multiline { background: light-dark(#fff, rgb(0 0 0 / 0.22)); }
   .plain { background: none; box-shadow: none; border-radius: 0; }
   .plain:focus-within { box-shadow: none; }
   .plain input, .plain textarea { padding: 0; }

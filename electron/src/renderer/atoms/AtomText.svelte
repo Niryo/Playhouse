@@ -152,7 +152,7 @@
 
 <style>
   .text {
-    display: block; white-space: pre-wrap; overflow-wrap: break-word; line-height: var(--ph-line-height);
+    display: block; white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--ph-line-height);
     user-select: none; -webkit-user-select: none; cursor: default;
     margin-left: var(--ph-glyph-nudge); margin-right: calc(-1 * var(--ph-glyph-nudge));
   }

@@ -1,3 +1,5 @@
+import { unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { conversationTurnLock, holdLock } from './support/locks'
@@ -234,6 +236,7 @@ const BUTTONS = 'test_conversation_repository_picker_add_and_replace_buttons'
 // case-contract: test_conversation_repository_picker_add_and_replace_buttons | Each repository row in the header's Add repository picker adds the repository alongside the selected ones when the row or its plus button is clicked, and its Replace button removes every selected repository and attaches only that one; the task repository API reaches the same add and replace results, adding an attached repository again gives it another worktree on its own branch, and the saved repository selection follows. The catalog's shared Overlay atom contains both actions and reveals them on hover; the UI keeps them visible over the row and buttons and hides them on exit. Both buttons sit clear of the list's overlay scroller and each shows a hover highlight while the pointer is on it. From the keyboard, Up and Down highlight a row and show its buttons without the pointer, Right highlights its Replace button and then its Add button, Left steps back, and Return replaces while Replace is highlighted and adds otherwise. Right and Left reach the first row's buttons as soon as the picker lists rows, before any Up or Down.
 test('test_conversation_repository_picker_add_and_replace_buttons', async ({ playhouse }) => {
   test.setTimeout(240_000)
+  playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   const fixture = repositoryFixture(playhouse)
   const page = await launch(playhouse, fixture)
   const el = (id: string) => page.getByTestId(id)
@@ -341,6 +344,10 @@ test('test_conversation_repository_picker_add_and_replace_buttons', async ({ pla
   await expect(el('conversation-repository-badge-primary'), 'Return on Add keeps the other selected repositories.').toBeVisible()
   await expect.poll(() => new Set(attachedPaths(playhouse, taskID)), { timeout: 10_000, message: 'Return on Add should attach changes alongside primary.' })
     .toEqual(new Set([fixture.primary, fixture.changes]))
+  const records = playhouse.cli<{ repositoryWorktrees: { repositoryPath: string; worktreePath: string }[] }>('task', 'get', taskID)
+  const checkout = records.repositoryWorktrees.find(record => record.repositoryPath === fixture.changes)!.worktreePath
+  const files = Array.from({ length: 7 }, (_, i) => join(checkout, `picker-${i}.txt`))
+  for (const path of files) writeFileSync(path, 'Changed in picker fixture', { flag: 'wx' })
 
   // The row itself adds alongside.
   await search(page, 'secondary')
@@ -396,7 +403,10 @@ test('test_conversation_repository_picker_add_and_replace_buttons', async ({ pla
   await expect(el('conversation-repository-badge-secondary')).toBeVisible({ timeout: 10_000 })
   await expect(el('conversation-repository-badge-primary'), 'Adding keeps the other selected repositories.').toBeVisible()
   expect(new Set(attachedPaths(playhouse, taskID))).toEqual(new Set([fixture.primary, fixture.changes, fixture.secondary]))
+  await expect(page.locator('[data-testid^="workspace-change-unviewed-picker-"]')).toHaveCount(7, { timeout: 15000 })
+  await expect(page.getByTestId('conversation-provider-menu')).toHaveAttribute('aria-label', 'Provider: Codex')
   await attachScreenshot(page, BUTTONS, 'clicking-the-row-added-secondary-alongside-primary')
+  for (const path of files) unlinkSync(path)
 
   // Adding an attached repository again gives it another worktree, which shares the repository's one chip.
   const again = playhouse.cli('task', 'repository', 'add', taskID, '--repo', fixture.secondary).repositoryWorktrees as Record<string, any>[]

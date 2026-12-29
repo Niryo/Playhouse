@@ -107,6 +107,10 @@ test('test_slash_commands_menu_lists_commands_and_items', async ({ playhouse }) 
   expect(Math.abs(slashRowHeight - mentionRowBox.height), "Both menus' rows are the same height.").toBeLessThanOrEqual(1)
   expect(Math.abs(slashRowWidth - mentionRowBox.width), "The command menu sits in the mention menu's panel, as wide as it.").toBeLessThanOrEqual(1)
   await expect(mentionMenu, "The menu's Stack draws its border and still casts its shadow.").toHaveCSS('box-shadow', /inset.*, rgba\(0, 0, 0, 0\.22\) 0px 6px 30\.2px 0px/)
+  expect(await page.locator('[data-testid^="mention-item-"]').evaluateAll(rows => rows.some(row => {
+    const title = row.querySelector('[data-atom="Text"]')
+    return title && title.scrollWidth > title.clientWidth
+  }))).toBe(false)
   await attachScreenshot(page, CASE, 'The mention menu, the design the command menu shares')
   await clearComposer(page)
   await expect(mentionMenu).toHaveCount(0, { timeout: 5_000 })
@@ -202,6 +206,10 @@ test('test_slash_commands_menu_lists_commands_and_items', async ({ playhouse }) 
   // /plugin: Create Plugin, then the user's plugins with edit, delete and a settings gear.
   await page.keyboard.type('/plugin')
   const create = el('slash-item-create-plugin')
+  expect(await page.locator('[data-testid^="slash-item-"]').evaluateAll(rows => rows.some(row => {
+    const title = row.querySelector('[data-atom="Text"]')
+    return title && title.scrollWidth > title.clientWidth
+  }))).toBe(false)
   await expect(create, 'Typing /plugin offers Create Plugin.').toBeVisible({ timeout: 10_000 })
   await expect(el('slash-item-plugin-slash-panel'), "and lists the user's plugins.").toBeVisible()
   await expect(el('slash-item-plugin-slash-doomed')).toBeVisible()

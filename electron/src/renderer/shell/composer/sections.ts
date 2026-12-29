@@ -224,7 +224,7 @@ function menuRow(b: TreeBuilder, props: Record<string, unknown>, icon: string, t
   return b.node('Button', { style: 'plain', fillWidth: true, selected: highlighted, ...props }, [
     b.node('Stack', { axis: 'h', spacing: 10, minHeight: 32, paddingX: 12, cornerRadius: 9, fill: 'primary', fillOpacity: highlighted ? 0.09 : 0, fillWidth: true, opacity: disabled ? 0.6 : 1 }, [
       b.node('Icon', { name: icon, size: 13, color: 'secondary', width: 18 }),
-      b.node('Text', { text: title, size: 13, lineLimit: 1 }),
+      b.node('Text', { text: title, size: 13, layoutPriority: 1, lineLimit: 1 }),
       ...(detail ? [b.node('Text', { text: detail, size: 13, color: disabled ? 'tertiary' : 'secondary', lineLimit: 1 })] : []),
       b.node('Spacer')
     ])
@@ -270,7 +270,7 @@ function itemRowWithButtons(b: TreeBuilder, item: SlashItem, icon: string, highl
     b.node('Button', { style: 'plain', fillWidth: true, selected: highlighted, testID: `slash-item-${item.id}`, label: item.title, value: item.detail, help: item.help ?? item.title, disabled: item.disabled }, [
       b.node('Stack', { axis: 'h', spacing: 10, minHeight: 32, paddingLeading: 12, fillWidth: true, opacity: item.disabled ? 0.6 : 1 }, [
         b.node('Icon', { name: icon, size: 13, color: 'secondary', width: 18 }),
-        b.node('Text', { text: item.title, size: 13, lineLimit: 1 }),
+        b.node('Text', { text: item.title, size: 13, layoutPriority: 1, lineLimit: 1 }),
         ...(item.detail ? [b.node('Text', { text: item.detail, size: 13, color: 'secondary', lineLimit: 1 })] : []),
         b.node('Spacer')
       ])

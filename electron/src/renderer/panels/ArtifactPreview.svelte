@@ -73,6 +73,7 @@
     return () => { cancelled = true }
   })
 
+  let interacting = $state(false)
   let video: HTMLVideoElement | undefined = $state()
   onMount(() => () => {
     // AVPlayerView's dismantle: a closed preview stops playing.
@@ -98,7 +99,9 @@
     {/if}
   {:else}
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} src={url} controls preload="auto" aria-label={artifact.title} onerror={() => { failed = true }} class:hidden={failed}></video>
+    <video bind:this={video} src={url} controls={interacting} tabindex="0"
+      onpointerenter={() => interacting = true} onpointerleave={() => interacting = document.activeElement === video}
+      onfocus={() => interacting = true} onblur={() => interacting = video?.matches(':hover') ?? false} preload="auto" aria-label={artifact.title} onerror={() => { failed = true }} class:hidden={failed}></video>
     {#if failed}<span class="unavailable">Preview unavailable</span>{/if}
   {/if}
 </div>
@@ -108,9 +111,9 @@
   iframe { width: 100%; height: 100%; border: none; background: white; }
   .pages {
     align-self: stretch; width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 8px 0;
-    box-sizing: border-box; background: light-dark(#d6d6d6, #3a3a3a);
+    box-sizing: border-box; background: var(--ph-color-window); justify-content: safe center;
   }
-  .pages :global(canvas) { background: white; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); }
+  .pages :global(canvas) { flex-shrink: 0; background: white; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); }
   video { width: 100%; height: 100%; background: black; object-fit: contain; }
   .hidden { display: none; }
   .unavailable { font-size: 13px; color: var(--ph-color-secondary); }

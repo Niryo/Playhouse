@@ -54,6 +54,13 @@
     const left = Math.min(Math.max(midX - panelWidth / 2, 8), Math.max(8, width - panelWidth - 8))
     const above = bounds.top - comments.selection.raise - 10 - floatingHeight
     const top = above >= 8 || bounds.bottom + 10 + floatingHeight > height ? Math.max(8, above) : bounds.bottom + 10
+    if (comments.action === 'sideChat') {
+      const frame = container.getBoundingClientRect()
+      const anchor = frame.left + midX
+      const x = Math.max(8, Math.min(anchor - panelWidth / 2, window.innerWidth - panelWidth - 8))
+      const y = Math.max(8, Math.min(frame.top + top, window.innerHeight - floatingHeight - 8))
+      return { left: x, top: y, arrow: Math.max(20, Math.min(anchor - x, panelWidth - 20)), below: y >= frame.top + bounds.bottom }
+    }
     return { left, top }
   }
 
@@ -136,7 +143,7 @@
   {:else if comments.selection && comments.action === 'sideChat'}
     {@const at = placement(480)}
     {#if at}
-      <div class="floating" bind:this={floating} bind:offsetHeight={floatingHeight} bind:offsetWidth={floatingWidth} style:left="{at.left}px" style:top="{at.top}px">
+      <div class="floating chat" class:below={at.below} style:--arrow="{at.arrow}px" bind:this={floating} bind:offsetHeight={floatingHeight} bind:offsetWidth={floatingWidth} style:left="{at.left}px" style:top="{at.top}px">
         <SideChatBubble {comments} selection={comments.selection} />
       </div>
     {/if}
@@ -146,6 +153,10 @@
 <style>
   .layer { position: absolute; inset: 0; pointer-events: none; z-index: 20; }
   .pill, .floating { position: absolute; pointer-events: auto; }
+  .chat { position: fixed; z-index: 30; }
+  .chat::before { content: ''; position: absolute; left: var(--arrow); bottom: -6px; width: 12px; height: 12px;
+    transform: translateX(-50%) rotate(45deg); background: var(--ph-color-window); }
+  .chat.below::before { bottom: auto; top: -6px; }
   .pill {
     display: flex; align-items: center; height: 30px; box-sizing: border-box; border-radius: 15px;
     background: color-mix(in srgb, var(--ph-color-panel) 88%, transparent); backdrop-filter: blur(20px);

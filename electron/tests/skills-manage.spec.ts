@@ -189,6 +189,9 @@ test('test_skills_select_many_and_delete_together', async ({ playhouse }) => {
 
   await pressAndHold(page, 'repo-one')
   await expect(selectionCount(page), 'Pressing and holding a skill starts selecting.').toBeVisible({ timeout: 5_000 })
+  const selectedColor = await element('skill-row-repo-one').evaluate(row => getComputedStyle(row).backgroundColor)
+  expect(selectedColor).not.toBe(await element('skill-row-repo-keep').evaluate(row => getComputedStyle(row).backgroundColor))
+  expect(selectedColor).not.toBe('rgba(0, 0, 0, 0)')
   await expect(selectionCount(page), 'The pressed skill is selected.').toHaveText('1 selected')
   await expect(element('skill-select-repo-one'), "The pressed skill's checkbox is checked.").toHaveAttribute('aria-label', 'Selected')
   await expect(element('skill-select-repo-keep')).toHaveAttribute('aria-label', 'Not selected')

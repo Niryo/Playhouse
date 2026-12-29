@@ -226,6 +226,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await openTask(page, reviewTitle)
     await expect(page.getByTestId('message-composer')).toBeVisible()
     await settle(page)
+    const sidebar = (await page.getByTestId('task-sidebar').boundingBox())!
+    const changesTitle = (await page.getByTestId('workspace-changes-title').boundingBox())!
+    expect(Math.abs(changesTitle.y + changesTitle.height / 2 - 104)).toBeLessThan(3)
+    const emptyChanges = (await page.getByTestId('workspace-changes-empty').boundingBox())!
+    expect(Math.abs(emptyChanges.x + emptyChanges.width / 2 - sidebar.x - sidebar.width / 2)).toBeLessThan(2)
+    expect(Math.abs(emptyChanges.y + emptyChanges.height / 2 - 493)).toBeLessThan(5)
     await capture('task-conversation', theme)
     await expectConversationFillsPanel(page, `The empty conversation in ${theme}`, 'empty')
     // The task's repository popover.
@@ -235,6 +241,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const branchFrom = page.getByTestId('conversation-repository-branch-from-value')
     await expect(branchFrom, 'The repository popover shows the branch it starts from.').toHaveAttribute('aria-label', 'main', { timeout: 10_000 })
     await settle(page)
+    await expect(page.getByTestId('conversation-repository-branch-value')).toHaveAttribute('data-shown-text', 'auto')
+    if (!linux) {
+      const settingsBounds = (await branchFrom.locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " ph-popover ")][1]').boundingBox())!
+      expect(Math.abs(settingsBounds.x - 1307)).toBeLessThan(3)
+      expect(Math.abs(settingsBounds.y - 96)).toBeLessThan(3)
+    }
     await capture('repository-popover', theme)
     await page.keyboard.press('Escape')
     await expect(branchFrom).toHaveCount(0, { timeout: 5_000 })
@@ -334,6 +346,15 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   // A Backlog card, whose Send arrow keeps its place without heightening its time row; the
   // Waiting Response card, opaque over its column's tint; and the Codex account, shortened in the middle.
   await crop(page.getByTestId(`task-card-${initial.document}`), 'element-backlog-card')
+  if (!linux) {
+    const waiting = (await page.getByTestId(`task-card-${ids.wording}`).boundingBox())!
+    const date = (await page.getByTestId(`task-created-time-${ids.wording}`).boundingBox())!
+    expect(waiting.width).toBe(236)
+    expect(Math.abs(date.y + date.height / 2 - waiting.y - 65)).toBeLessThan(1)
+    const chatRow = (await page.getByTestId('chat-sidebar-button').boundingBox())!
+    expect(chatRow.height).toBe(34)
+    expect(Math.abs(chatRow.y + chatRow.height / 2 - 157)).toBeLessThan(2)
+  }
   await crop(page.getByTestId(`task-card-${ids.wording}`), 'element-waiting-card')
   const account = page.getByTestId('agents-info-codex-account')
   await expect(account).toHaveAttribute('aria-label', 'codex-fixture@example.com Plus', { timeout: 30_000 })
@@ -472,6 +493,14 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await openSchedules()
   await expect(page.getByTestId('scheduled-tasks-empty')).toBeVisible({ timeout: 10_000 })
   await settle(page)
+  const scheduledEntry = (await entry.boundingBox())!, schedulePane = (await schedules.boundingBox())!
+  expect(scheduledEntry.y + scheduledEntry.height / 2).toBeGreaterThan(schedulePane.y)
+  expect(scheduledEntry.y + scheduledEntry.height / 2).toBeLessThan(schedulePane.y + schedulePane.height)
+  if (!linux) {
+    const emptyTitle = (await schedules.getByText('No scheduled tasks', { exact: true }).boundingBox())!
+    expect(Math.abs(emptyTitle.y + emptyTitle.height / 2 - 188)).toBeLessThan(3)
+    expect(Math.abs(schedulePane.y + schedulePane.height - 427)).toBeLessThan(3)
+  }
   await capture('scheduled-popover-empty', 'dark')
   // Its lower corners and the window beside its arrow show what lies under it, never black.
   const popover = page.locator('.ph-popover').filter({ has: schedules })

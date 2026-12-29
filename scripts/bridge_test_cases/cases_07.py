@@ -849,6 +849,15 @@ class BridgeTestCases07:
         response, _ = self.call_cli("task", "repository", "add", task_id, "--repo", self.secondary)
         added = self.assert_success(response)
         self.assertEqual([item["repositoryPath"] for item in added["repositoryWorktrees"]], [str(self.primary), str(self.secondary)])
+        checkout = Path(added["repositoryWorktrees"][1]["worktreePath"])
+        paths = {f"picker-{i}.txt" for i in range(7)}
+        for path in paths:
+            with (checkout / path).open("x", encoding="utf-8") as file:
+                file.write("Changed in picker fixture")
+        inventory = self.assert_success(self.call_cli("task", "changes", "list", task_id)[0])
+        self.assertEqual({entry["path"] for entry in inventory["unviewed"]}, paths)
+        for path in paths:
+            (checkout / path).unlink()
         # Adding an attached repository again gives it another worktree on its own branch.
         response, _ = self.call_cli("task", "repository", "add", task_id, "--repo", self.secondary)
         again = self.assert_success(response)["repositoryWorktrees"]

@@ -35,5 +35,5 @@
     justify-content: var(--ph-frame-justify, flex-start); user-select: none; -webkit-user-select: none; cursor: default;
   }
   .slot { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; }
-  .title { min-width: 0; line-height: var(--ph-line-height); }
+  .title { min-width: 0; overflow-wrap: anywhere; line-height: var(--ph-line-height); }
 </style>

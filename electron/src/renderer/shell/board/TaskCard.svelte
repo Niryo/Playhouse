@@ -99,7 +99,7 @@
     <!-- A card is rebuilt in its new column when its task moves; its plugins keep running and hear the move. -->
     <PluginSlot placement="taskItem" taskID={task.id} actions={pluginHandlers.actions} axis="h"
       open={plugin => pluginHandlers.open(plugin, task)} add={pluginHandlers.add} />
-    <PluginInlineSlot placement="taskItem" taskID={task.id} actions={pluginHandlers.actions} keepAliveScope={task.id} />
+    <div class="installed"><PluginInlineSlot placement="taskItem" taskID={task.id} actions={pluginHandlers.actions} keepAliveScope={task.id} /></div>
   {/if}
 {/snippet}
 
@@ -110,4 +110,17 @@
 <style>
   .card-host { --ph-text-wrap: balance; }
   .card-host { display: flex; flex-direction: column; align-self: stretch; }
+  /* Share available width equally until a short tag reaches its intrinsic width. */
+  .card-host :global([data-testid^="task-label-tag-"]), .card-host :global([data-testid^="task-epic-tag-"]) {
+    flex: 1 1 0; max-width: max-content;
+  }
+  .installed:empty { display: none; }
+  .card-host :global(.stack):has(> .installed) { flex-wrap: wrap; justify-content: flex-end; }
+  .installed { flex: 1 1 32px; min-width: 0; overflow-wrap: anywhere; }
+  .installed :global(.stack), .installed :global(.frame) { max-width: 100%; box-sizing: border-box; }
+  .installed :global(.text) { min-width: 0; overflow-wrap: anywhere; }
+  .card-host :global(.ph-pill-row .capsule) { padding-inline: 6px; }
+  .card-host :global(.stack:has(> [data-testid^="task-created-time-"]):has(.ph-pill-row) > [data-testid^="task-created-time-"]) { display: none; }
+  .card-host :global(.stack:has(> .pill-picker)), .card-host :global(.stack:has(> [data-testid^="task-card-plugins-"])) { flex-shrink: 0; }
+  .card-host :global(.stack:has(> .pill-picker) + .stack) { flex-shrink: 0; }
 </style>
