@@ -33,7 +33,7 @@
   import { needsSuggestionsFolder, requestSuggestionsFolder } from '../suggestionsFolder.svelte'
   import { skillsFocus, type SkillsFocus } from '../../plugins/host'
 
-  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions, commentPages, folderPrompt = false, pluginEditor = false }: {
+  let { task, isNew, transcript, active = true, scheduleHint, scheduled, removed, fail, showRepositoryPicker, openSkills, assistantLabel, pluginActions, commentPages, folderPrompt = false, pluginEditor = false, savesOnClose = false }: {
     task: Task; isNew: boolean; transcript: TranscriptStore | undefined; active?: boolean; scheduleHint?: 'recurring'
     /** The provider and model the empty conversation names ("Codex · Luna"). */
     assistantLabel?: (label: string) => void
@@ -47,6 +47,8 @@
     folderPrompt?: boolean
     /** A plugin editor's composer isn't offered OpenCode, which doesn't get Playhouse's plugin skill (isProviderOffered). */
     pluginEditor?: boolean
+    /** Closing the view saves the draft: the pane beside a plugin page closes with no Back to save it. */
+    savesOnClose?: boolean
   } = $props()
   /** isProviderOffered: ConversationManager.canRun, every provider but OpenCode for a plugin editor. */
   const offered = (id: string) => !pluginEditor || id !== 'opencode'
@@ -262,7 +264,11 @@
     }, 2000)
     return () => clearInterval(poll)
   })
-  onDestroy(() => { disposed = true; c.dispose() })
+  onDestroy(() => {
+    disposed = true
+    if (savesOnClose) void c.flush().catch(error => console.error('The draft could not be saved.', error))
+    c.dispose()
+  })
   $effect(() => {
     const label = c.assistantLabel
     untrack(() => assistantLabel?.(label))
@@ -533,6 +539,12 @@
 <style>
   .column { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 820px; padding: 14px 28px 22px; margin: 0 auto; }
   .box { position: relative; }
+  /* ComposerToolbarLayout: the actions and the controls share one row only while both fit at their
+     natural widths; otherwise the controls move to a row of their own. */
+  .box :global([data-testid="composer-toolbar"]) { flex-wrap: wrap; row-gap: 10px !important; }
+  .box :global([data-testid="composer-toolbar"] > *) { flex-shrink: 0; max-width: 100%; }
+  .box :global([data-testid="composer-toolbar"] > :last-child) { margin-left: auto; }
+  .box :global([data-testid="composer-toolbar"] [data-atom="Text"]) { overflow-wrap: normal; word-break: normal; min-width: min-content; }
   .menu { position: absolute; bottom: 100%; left: 14px; padding-bottom: 8px; z-index: 5; }
   .comment-chips { display: flex; gap: 8px; }
   .comment-chip {

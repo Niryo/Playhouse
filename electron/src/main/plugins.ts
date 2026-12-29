@@ -116,11 +116,11 @@ export function pluginActionRequest(action: PluginAction): [string, Record<strin
   }
 }
 
-/** A window-only override of a surface's props (the composer's draft, the sidebar, the open diff). */
+/** A window-only override of a surface's props (the composer's draft, the sidebar, the open diff, the chat beside a page). */
 function overrides(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined) return undefined
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Invalid props')
-  const allowed = ['composer', 'workspace', 'sidebar', 'schedules', 'app']
+  const allowed = ['composer', 'workspace', 'sidebar', 'schedules', 'app', 'chat']
   const result: Record<string, unknown> = {}
   for (const [key, field] of Object.entries(value)) {
     if (!allowed.includes(key)) throw Error('Invalid props')

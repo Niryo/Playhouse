@@ -27,7 +27,7 @@ extension TaskConversationView {
                             // out, which is what `TranscriptScrollController` positions the viewport from. Only
                             // the messages near the viewport render; the rest are boxes of their measured height.
                             // The rows make room for the floating todo card rather than run under it.
-                            let todosInset = TaskTodosOverlay.transcriptInset(clearance: todosClearance, transcriptWidth: viewport.size.width)
+                            let todosInset = TaskTodosLayout.transcriptInset(clearance: todosClearance, transcriptWidth: viewport.size.width)
                             AtomStack(common: AtomCommon(fillWidth: true, frameAlign: "center", paddingLeading: Double(todosInset))) {
                                 AtomStack(common: AtomCommon(paddingY: Double(Self.conversationVerticalPadding))) {
                                     TranscriptLayout(
@@ -145,7 +145,7 @@ extension TaskConversationView {
                     // Outside the scroll view, so the agent's todos stay put while the transcript scrolls.
                     // The overlay reads the todos itself, so their changes redraw only the card.
                     if let boardTask = task as? BoardTask {
-                        TaskTodosOverlay(task: boardTask)
+                        TaskTodosOverlay(task: boardTask, inPane: isPluginPageChat, transcriptSize: viewport.size)
                     }
                 }
                 .onPreferenceChange(TaskTodosClearanceKey.self) { clearance in

@@ -126,11 +126,11 @@ function toolbar(b: TreeBuilder, model: ComposerModel, on: ComposerActions): Plu
   trailing.push(b.node('Stack', { axis: 'h', spacing: 5 }, primaryGroup))
 
   // Keyed, so the toolbar keeps its views (an open popover) while the controls before them change.
-  if (model.parallel) return b.keyed('composer-toolbar', 'Stack', { spacing: 8, fillWidth: true }, [
+  if (model.parallel) return b.keyed('composer-toolbar', 'Stack', { spacing: 8, fillWidth: true, testID: 'composer-toolbar' }, [
     b.keyed('composer-toolbar-leading', 'Stack', { axis: 'h', spacing: 12 }, [...leading, b.node('Spacer', { minLength: 0 })]),
     b.keyed('composer-toolbar-trailing', 'Stack', { axis: 'h', spacing: 12 }, [b.node('Spacer', { minLength: 0 }), ...trailing])
   ])
-  return b.keyed('composer-toolbar', 'Stack', { axis: 'h', spacing: 12 }, [
+  return b.keyed('composer-toolbar', 'Stack', { axis: 'h', spacing: 12, testID: 'composer-toolbar' }, [
     b.keyed('composer-toolbar-leading', 'Stack', { axis: 'h', spacing: 12 }, leading),
     b.keyed('composer-toolbar-spacer', 'Spacer', { minLength: 0 }),
     b.keyed('composer-toolbar-trailing', 'Stack', { axis: 'h', spacing: 12 }, trailing)

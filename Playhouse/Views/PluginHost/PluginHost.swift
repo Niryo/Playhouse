@@ -14,6 +14,10 @@ package enum PluginComposerEdit {
 
 /// What a mounted plugin's `Playhouse.ui` calls do in the window showing it.
 package struct PluginUIActions {
+    /// Shows the native chat of a task, or the main chat for nil, beside the page; false when
+    /// the task doesn't exist. This and the next two are nil where there is no page.
+    package var showChat: ((UUID?) -> Bool)?
+    package var hideChat: (() -> Void)?
     package var toggleChat: (() -> Void)?
     package var close: () -> Void = {}
     package var openTask: (UUID) -> Void = { _ in }
@@ -187,6 +191,18 @@ package struct PluginHost {
             }
             // `PluginHostRules` has already refused any other schedule.
             newTask(arguments.object?["schedule"]?.string.flatMap(TaskScheduleKind.init(rawValue:)))
+        case ("ui", "showChat"):
+            guard let showChat = actions.showChat else {
+                return .failure(PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page."))
+            }
+            // `PluginHostRules` has already refused a malformed task ID.
+            let taskID = PluginHostRules.chatTaskID(arguments)
+            if !showChat(taskID), let taskID { return .failure(PluginHostRules.missingChatTask(taskID)) }
+        case ("ui", "hideChat"):
+            guard let hideChat = actions.hideChat else {
+                return .failure(PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page."))
+            }
+            hideChat()
         case ("ui", "toggleChat"):
             guard let toggleChat = actions.toggleChat else {
                 return .failure(PluginHostError(code: "unavailable", message: "Chat requires a main sidebar page."))

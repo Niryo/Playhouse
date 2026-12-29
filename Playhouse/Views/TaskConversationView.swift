@@ -69,6 +69,7 @@ package struct TaskConversationView: PHView {
     package var skillFixPrompt: String? = nil
     /// Text prefilled into the composer without starting a turn.
     package var initialDraft: String? = nil
+    /// In the chat pane beside a plugin page, whose header the board draws: no task sidebar or header here.
     package var isPluginPageChat = false
     /// Shows another task's conversation, sending it the prompt once it opens.
     package var onOpenTask: (UUID, String) -> Void = { _, _ in }
@@ -319,8 +320,8 @@ package struct TaskConversationView: PHView {
     @PHState package var isStartingPluginTask = false
     package var isTaskSidebarShownCollapsed: Bool { isTaskSidebarCollapsed && !isPluginAddModeOn }
     /// A real task shows its sidebar (Changes, terminal and Skills buttons); a standalone
-    /// chat or a plugin's authoring chat shows only the conversation.
-    package var hasTaskSidebar: Bool { !task.isStandaloneChat && task.authoringPluginID == nil }
+    /// chat, a plugin's authoring chat or a chat beside a plugin page shows only the conversation.
+    package var hasTaskSidebar: Bool { !task.isStandaloneChat && task.authoringPluginID == nil && !isPluginPageChat }
     /// The open diff is rechecked one refresh at a time; a refresh asked for meanwhile runs once after.
     @PHState package var isRefreshingOpenDiff = false
     @PHState package var openDiffNeedsRefresh = false

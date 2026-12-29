@@ -15,8 +15,8 @@
     type Field, type PickerModel
   } from './model'
 
-  let { task, isNew, readOnly, pickerRequest = 0, fail, changed, restoring }: {
-    task: Task; isNew: boolean; readOnly: boolean; pickerRequest?: number
+  let { task, isNew, readOnly, deferPicker = false, pickerRequest = 0, fail, changed, restoring }: {
+    task: Task; isNew: boolean; readOnly: boolean; deferPicker?: boolean; pickerRequest?: number
     fail: (message: string) => void; changed: () => void
     /** The saved repositories a new task is attaching, which its empty heading names meanwhile. */
     restoring: (paths: string[]) => void
@@ -88,6 +88,7 @@
 
   // A new task attaches the saved repositories at once, with the picker closed (TaskConversationView.onAppear).
   $effect(() => {
+    if (deferPicker && !isNew) return
     void (async () => {
       const settings = await loadSettings().catch(() => undefined)
       void loadRecent()
@@ -102,6 +103,7 @@
   // The attached repositories changed: the recent list leaves them out.
   $effect(() => {
     void attached.join('\n')
+    if (deferPicker && !pickerOpen) return
     void loadRecent()
   })
   // Typing resets the highlight; typing anything overrides the saved selection.
@@ -125,7 +127,7 @@
   function showPicker() {
     pickerOpen = true
     keyboardTarget = undefined
-    void loadRecent()
+    if (!deferPicker) void loadRecent()
     void loadSettings().then(() => { if (!suggested.length) void loadSuggested() })
   }
 

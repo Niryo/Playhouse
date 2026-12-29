@@ -1791,7 +1791,7 @@ extension PlayhouseUITests {
         XCTAssertGreaterThanOrEqual(firstReply.frame.minX, card.frame.maxX, "The agent's reply starts right of the list, not under it.")
         XCTAssertGreaterThanOrEqual(firstPrompt.frame.minX, card.frame.maxX, "The prompt starts right of the list, not under it.")
         let firstRow = element("conversation-todo-1")
-        XCTAssertLessThanOrEqual(abs(firstRow.frame.minY - card.frame.minY), 2, "The first todo starts the list: no title or panel above it.")
+        XCTAssertLessThanOrEqual(abs(firstRow.frame.minY - card.frame.minY), 2, "The first todo starts the list: no title or panel around it.")
         XCTAssertLessThanOrEqual(abs(firstRow.frame.minX - card.frame.minX), 2, "The todos start at the list's edge: no panel around them.")
         attachScreenshot(named: "The agent's todos float beside the conversation")
         attachElementScreenshot(card, named: "Todos: one completed, one crossed out, one pending")
@@ -1907,7 +1907,7 @@ extension PlayhouseUITests {
         _ = try runCLI(["task", "todo", "start", taskID, "3"])
         XCTAssertTrue(waitUntil({ counts(2, 4) && rowStatus(3) == "in_progress" }, timeout: 10))
 
-        XCTAssertFalse(element("conversation-todos-toggle").exists, "The list has no header to fold it.")
+        XCTAssertEqual(element("conversation-todos-collapse").label, "Hide todos", "The button above the list folds it.")
 
         // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
         func more() -> String? {

@@ -337,7 +337,7 @@
   }
 </script>
 
-<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width={embedded ? '100%' : nav.chatWidth + 'px'}>
+<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width={embedded ? '100%' : `${nav.chatWidth}px`}>
   <div class="history" bind:this={history}>
     {#if history}<CommentLayer {comments} container={history} />{/if}
     <Transcript store={transcript} standalone empty={emptyChat} inset={anchorsShown ? anchorsPushWidth : 0} />

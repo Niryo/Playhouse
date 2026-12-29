@@ -1098,6 +1098,431 @@ extension PlayhouseUITests {
                       "The editor holds its whole long conversation; value=\(transcript.value as? String ?? "nil").")
         attachAppWindowScreenshot(named: "Plugin editor showing its long conversation")
     }
+    // case-contract: test_plugin_page_follows_its_record_behind_a_task | A page plugin that a task covers returns with its current record when the task closes. A page whose effect clears a saved one-time target with Playhouse.setState and opens that task at once records both calls headlessly, and with the target cleared it opens nothing. In the window, opening the page opens the target task and clears the target, closing the task returns to the page with no target and with a value saved while the task was open, and the task doesn't open again. A page opened from a task's card follows its record the same way. A page disabled or deleted while a task covers it doesn't come back when the task closes, and a disabled one stays closed when it is enabled again.
+    func test_plugin_page_follows_its_record_behind_a_task() throws {
+        let created = try runCLI(["task", "create", "--title", "Target item", "--prompt", "Fixture task description.", "--root", fixture.primary.path])["result"] as? [String: Any]
+        let taskID = try XCTUnwrap(created?["id"] as? String).uppercased()
+        let source = #"""
+        function Target() {
+          var state = Playhouse.useProps().state, target = state.target;
+          React.useEffect(function () {
+            if (!target) return;
+            Playhouse.setState("target", null);
+            Playhouse.ui.openTask(target);
+          }, [target]);
+          return h(Text, { testID: "target-state" }, (target ? "target " + target : "no target") + " note " + (state.note || "none"));
+        }
+        Playhouse.render(h(Target));
+        """#
+        try writeInstalledPlugin("target-page", source: source, placement: "mainSidebar", presentation: "page", name: "Target Page")
+        try writeInstalledPlugin("target-card", source: source, placement: "taskItem", presentation: "page", name: "Target Card")
+        func save(_ plugin: String, _ key: String, _ value: String) throws {
+            _ = try runCLI(["plugin", "state", "--id", plugin, "--key", key, "--value", value])
+        }
+        func savedTarget(_ plugin: String) -> String? {
+            guard let saved = try? runCLI(["plugin", "state", "--id", plugin])["result"] as? [String: Any] else { return "unread" }
+            return (saved["state"] as? [String: Any])?["target"] as? String
+        }
+        for plugin in ["target-page", "target-card"] { try save(plugin, "target", "\"\(taskID)\"") }
+        launchApp(defaultParent: fixture.parent.path)
+        _ = try runCLI(["plugin", "refresh"])
+        let title = element("task-view-title"), back = element("back-to-board-button"), state = element("target-state")
+
+        for plugin in ["target-page", "target-card"] {
+            let entry = element("plugin-entry-\(plugin)")
+            XCTAssertTrue(entry.waitToExist(timeout: 10))
+            entry.click()
+            XCTAssertTrue(title.waitToExist(timeout: 10), "\(plugin) opens its target.")
+            XCTAssertTrue(waitUntil({ savedTarget(plugin) == nil }, timeout: 10), "\(plugin) clears its target.")
+            XCTAssertTrue(waitForDisappearance(state, timeout: 5), "The page doesn't show while a task covers it.")
+            // Saved with the task certainly open, so the page can only get it from its record.
+            try save(plugin, "note", "\"changed\"")
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
+            back.click()
+            XCTAssertTrue(waitUntil({ state.exists && self.pluginText(state) == "no target note changed" }, timeout: 10), "\(plugin) returns with its current state.")
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            XCTAssertFalse(title.exists, "\(plugin) doesn't open its task again.")
+            // The board draws over a page opened from a card, so only the sidebar's page is in front.
+            if plugin == "target-page" { XCTAssertTrue(state.isHittable, "The page is in front again.") }
+            XCTAssertEqual(pluginText(state), "no target note changed")
+            attachAppWindowScreenshot(named: "\(plugin) after its task closes")
+
+            try save(plugin, "target", "\"\(taskID)\"")
+            XCTAssertTrue(title.waitToExist(timeout: 10), "An open page follows a new target.")
+            XCTAssertTrue(waitForDisappearance(state, timeout: 5))
+            let disables = plugin == "target-page"
+            _ = try runCLI(["plugin", disables ? "disable" : "delete", "--id", plugin])
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
+            back.click()
+            XCTAssertTrue(waitForDisappearance(title, timeout: 5))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertFalse(state.exists, "\(plugin), disabled or deleted behind the task, doesn't come back.")
+            XCTAssertFalse(entry.exists)
+            guard disables else { continue }
+            _ = try runCLI(["plugin", "enable", "--id", plugin])
+            XCTAssertTrue(entry.waitToExist(timeout: 10))
+            RunLoop.current.run(until: Date().addingTimeInterval(1))
+            XCTAssertFalse(state.exists, "\(plugin) stays closed when it is enabled again.")
+        }
+    }
+
+    // case-contract: test_plugin_page_shows_task_chat | A mainSidebar page plugin shows one native chat beside its content: Playhouse.ui.showChat shows the main chat, or the chat of the task whose ID it is given, and hideChat hides it. Playhouse.props.chat holds whether the chat is visible and its task's ID (null for the main chat), starts hidden, and follows each call. A call for another task replaces the shown chat, a repeated call changes nothing, calls made together apply in order, and toggleChat still hides a visible chat and shows the main chat when none is. A taskID that is not a UUID is invalid_argument, a task that does not exist or was deleted is not_found, and either leaves the shown chat as it is. A board popover and a conversation sidebar plugin get unavailable and no props.chat. A message sent to a shown Codex or Claude task arrives in that task only. In the window, the pane's header shows Main chat or the task's live title, with buttons that return to the main chat, open the full task and hide the pane, and props.chat follows them. A task's chat has no task sidebar, Back button, New chat or History, each chat keeps its own unsent draft, and a Card's dragText drops into the shown one. Closing the expanded task returns to the page with the same chat, and deleting the shown task returns the pane to the main chat. A task the board doesn't list, a recurring schedule, shows, follows a rename and gives way to the main chat the same way.
+    func test_plugin_page_shows_task_chat() throws {
+        codexFixtureExecutable = try XCTUnwrap(installCodexFixture(named: "codex-fixture-page-task-chat-success")["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
+        claudeFixtureExecutable = try installClaudeFixtureExecutable(named: "claude-fixture-page-task-chat").path
+        func create(_ title: String, provider: String) throws -> String {
+            let task = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.deletingLastPathComponent().path, "--provider", provider])["result"] as? [String: Any]
+            return try XCTUnwrap(task?["id"] as? String).uppercased()
+        }
+        let codex = try create("Codex item", provider: "codex")
+        let claude = try create("Claude item", provider: "claude")
+        let daily = try create("Daily item", provider: "claude")
+        _ = try runCLI(["schedule", "set", daily, "--prompt", "Summarize the day.", "--repeat", "daily", "--time", "09:00", "--title", "Daily item"])
+        let source = #"""
+        function Items() {
+          var props = Playhouse.useProps(), state = React.useState("idle"), chat = props.chat;
+          function report(promise) { promise.then(function () { state[1]("ok"); }, function (error) { state[1](error.code); }); }
+          function show(options) { report(Playhouse.ui.showChat(options)); }
+          function button(id, title, action) { return h(Button, { key: id, testID: id, onPress: action }, h(Text, null, title)); }
+          function item(name, taskID) {
+            return h(Card, { key: name, testID: "item-" + name, label: "Item " + name, dragText: "Reference " + name,
+              onPress: function () { show({ taskID: taskID }); } }, h(Text, { passThrough: true }, "Item " + name));
+          }
+          return h(Stack, { spacing: 8, align: "leading" },
+            h(Text, { testID: "items-chat" }, chat ? (chat.visible ? "visible " + (chat.taskID || "main") : "hidden") : "no chat"),
+            h(Text, { testID: "items-status" }, state[0]),
+            button("items-main", "Main", function () { show(); }),
+            item("codex", "CODEX_TASK"), item("claude", "CLAUDE_TASK"), item("daily", "DAILY_TASK"),
+            button("items-hide", "Hide", function () { report(Playhouse.ui.hideChat()); }),
+            button("items-toggle", "Toggle", function () { report(Playhouse.ui.toggleChat()); }),
+            button("items-malformed", "Malformed", function () { show({ taskID: "not-a-task" }); }),
+            button("items-missing", "Missing", function () { show({ taskID: "00000000-0000-4000-8000-000000000000" }); }),
+            button("items-burst", "Burst", function () { show({ taskID: "CODEX_TASK" }); show({ taskID: "CLAUDE_TASK" }); }));
+        }
+        Playhouse.render(h(Items));
+        """#.replacingOccurrences(of: "CODEX_TASK", with: codex).replacingOccurrences(of: "CLAUDE_TASK", with: claude)
+            .replacingOccurrences(of: "DAILY_TASK", with: daily)
+        try writeInstalledPlugin("items-page", source: source, placement: "mainSidebar", presentation: "page", name: "Items Page")
+        try writeInstalledPlugin("items-popover", source: source, placement: "mainSidebar", presentation: "popover", name: "Items Popover")
+        _ = try runCLI(["settings", "set-default-provider", "claude"])
+        let mainChat = try XCTUnwrap((try runCLI(["chat", "open"])["result"] as? [String: Any])?["id"] as? String)
+        launchApp(defaultParent: fixture.parent.path)
+        _ = try runCLI(["plugin", "refresh"])
+
+        let popoverEntry = element("plugin-entry-items-popover")
+        XCTAssertTrue(popoverEntry.waitToExist(timeout: 10))
+        popoverEntry.click()
+        XCTAssertTrue(element("items-main").waitToExist(timeout: 10))
+        XCTAssertEqual(pluginText(element("items-chat")), "no chat")
+        element("items-main").click()
+        XCTAssertTrue(waitUntil({ self.pluginText(self.element("items-status")) == "unavailable" }, timeout: 5), "Only a page has a chat beside it.")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(element("items-main"), timeout: 5))
+
+        element("plugin-entry-items-page").click()
+        let pane = element("plugin-page-chat")
+        let title = element("plugin-page-chat-title")
+        let composer = element("message-composer")
+        func assertPane(_ expected: String, title expectedTitle: String?, status: String? = nil, _ message: String, line: UInt = #line) {
+            XCTAssertTrue(waitUntil({ self.pluginText(self.element("items-chat")) == expected }, timeout: 10), "\(message) props.chat=\(pluginText(element("items-chat")))", line: line)
+            if let status { XCTAssertTrue(waitUntil({ self.pluginText(self.element("items-status")) == status }, timeout: 5), message, line: line) }
+            guard let expectedTitle else {
+                XCTAssertTrue(waitForDisappearance(pane, timeout: 5), message, line: line)
+                return
+            }
+            XCTAssertTrue(waitUntil({ title.exists && self.pluginText(title) == expectedTitle }, timeout: 10), message, line: line)
+            XCTAssertTrue(composer.waitToExist(timeout: 15), message, line: line)
+        }
+        func assertDraft(_ expected: String, _ message: String, line: UInt = #line) {
+            XCTAssertTrue(waitUntil({ composer.exists && (composer.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == expected }, timeout: 10),
+                          "\(message) draft=\(composer.value as? String ?? "nil")", line: line)
+        }
+        XCTAssertTrue(element("item-codex").waitToExist(timeout: 10))
+        assertPane("hidden", title: nil, "The page opens without a chat.")
+        element("items-main").click()
+        assertPane("visible main", title: "Main chat", status: "ok", "showChat without a task shows the main chat.")
+        XCTAssertTrue(element("page-new-chat").exists && element("page-chat-history").exists, "The main chat keeps New chat and History.")
+        XCTAssertFalse(element("plugin-page-chat-main").exists || element("plugin-page-chat-expand").exists, "The main chat has no task buttons.")
+        attachAppWindowScreenshot(named: "Main chat beside a plugin page")
+        waitForConversationLoad()
+        typeIntoField(composer, text: "Main draft")
+
+        element("item-codex").click()
+        assertPane("visible \(codex)", title: "Codex item", status: "ok", "A task's chat replaces the main chat.")
+        assertDraft("", "A task's chat has its own draft.")
+        element("empty-conversation-add-repository-button").click()
+        let picker = element("conversation-repository-picker")
+        XCTAssertTrue(picker.waitToExist(timeout: 5))
+        XCTAssertTrue(element("plugin-page-chat-expand").exists)
+        attachAppWindowScreenshot(named: "Repository picker beside the plugin page")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !picker.exists }, timeout: 5))
+        for id in ["page-new-chat", "page-chat-history", "back-to-board-button", "task-view-title", "hide-task-sidebar-button"] {
+            XCTAssertFalse(element(id).exists, "A task's chat beside a page has no \(id).")
+        }
+        for (id, label) in [("plugin-page-chat-main", "Main chat"), ("plugin-page-chat-expand", "Expand"), ("plugin-page-chat-close", "Close chat")] {
+            XCTAssertEqual(element(id).label, label)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(element(id).frame), "\(id) stays inside the window.")
+        }
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(composer.frame), "The task's composer stays inside the window.")
+        XCTAssertLessThanOrEqual(element("item-codex").frame.maxX, composer.frame.minX, "The page and the pane don't overlap.")
+        sendFromComposer("Tell me a story.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: codex)?["status"] as? String) == "Waiting Response" }, timeout: 30), "The Codex turn ends.")
+        func asked(_ id: String) throws -> [String] {
+            let messages = (try runCLI(["conversation", "history", id])["result"] as? [String: Any])?["messages"] as? [[String: Any]] ?? []
+            // A turn that reports no outcome gets Playhouse's own nudge as a user message.
+            return messages.filter { $0["role"] as? String == "user" }.compactMap { $0["text"] as? String }
+                .filter { !$0.hasPrefix("Playhouse internal outcome nudge:") }
+        }
+        XCTAssertEqual(try asked(codex), ["Tell me a story."])
+        XCTAssertEqual(try asked(claude), [], "The message arrives in the shown task only.")
+        XCTAssertEqual(try asked(mainChat), [], "The main chat doesn't get a task's message.")
+        attachAppWindowScreenshot(named: "Codex task chat beside a plugin page")
+        typeIntoField(composer, text: "Codex draft")
+        element("item-claude").press(forDuration: 0.5, thenDragTo: element("page-chat-drop"))
+        XCTAssertTrue(waitUntil({ (composer.value as? String)?.contains("Reference claude") == true }, timeout: 8), "A Card's dragText drops into the shown task's draft.")
+        let codexDraft = (composer.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(codexDraft.contains("Codex draft"))
+
+        element("item-claude").click()
+        assertPane("visible \(claude)", title: "Claude item", status: "ok", "Another task replaces the shown chat.")
+        assertDraft("", "The other task has its own draft.")
+        sendFromComposer("Tell me a story.")
+        XCTAssertTrue(waitUntil({ (try? self.taskRecord(id: claude)?["status"] as? String) == "Review" }, timeout: 30), "The Claude turn ends.")
+        XCTAssertEqual(try asked(claude), ["Tell me a story."])
+        XCTAssertEqual(try asked(codex), ["Tell me a story."])
+        attachAppWindowScreenshot(named: "Claude task chat beside a plugin page")
+        for (press, code) in [("items-malformed", "invalid_argument"), ("items-missing", "not_found")] {
+            element(press).click()
+            assertPane("visible \(claude)", title: "Claude item", status: code, "A refused call leaves the pane as it is.")
+        }
+        _ = try runCLI(["task", "rename", claude, "--title", "Renamed item"])
+        assertPane("visible \(claude)", title: "Renamed item", "The title follows a rename.")
+        element("items-main").click()
+        assertPane("visible main", title: "Main chat", "The main chat shows before the calls made together.")
+        element("items-burst").click()
+        assertPane("visible \(claude)", title: "Renamed item", status: "ok", "Calls made together apply in order.")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        assertPane("visible \(claude)", title: "Renamed item", status: "ok", "The last call's chat stays.")
+
+        element("item-codex").click()
+        assertPane("visible \(codex)", title: "Codex item", "The first task shows again.")
+        assertDraft(codexDraft, "Each chat keeps its draft.")
+        element("plugin-page-chat-main").click()
+        assertPane("visible main", title: "Main chat", "The header returns to the main chat.")
+        assertDraft("Main draft", "The main chat keeps its draft.")
+
+        element("item-codex").click()
+        assertPane("visible \(codex)", title: "Codex item", "The task shows again.")
+        typeIntoField(composer, text: " Pane edit ")
+        let paneDraft = (composer.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(paneDraft.contains("Pane edit"))
+        element("plugin-page-chat-expand").click()
+        XCTAssertTrue(element("task-view-title").waitToExist(timeout: 10), "Expand opens the full task.")
+        XCTAssertEqual(pluginText(element("task-view-title")), "Codex item")
+        assertDraft(paneDraft, "The full task has what was just typed in the pane.")
+        attachAppWindowScreenshot(named: "Full task opened from the chat beside a plugin page")
+        let back = element("back-to-board-button")
+        XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
+        typeIntoField(composer, text: " Full edit ")
+        let fullDraft = (composer.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(fullDraft.contains("Full edit"))
+        back.click()
+        assertPane("visible \(codex)", title: "Codex item", "Closing the task returns to the page with the same chat.")
+        assertDraft(fullDraft, "The pane has what was just typed in the full task.")
+
+        element("plugin-page-chat-close").click()
+        assertPane("hidden", title: nil, "The close button hides the pane.")
+        element("items-toggle").click()
+        assertPane("visible main", title: "Main chat", "toggleChat shows the main chat.")
+        element("items-hide").click()
+        assertPane("hidden", title: nil, status: "ok", "hideChat hides the pane.")
+
+        element("item-codex").click()
+        assertPane("visible \(codex)", title: "Codex item", "The task shows before its delete.")
+        _ = try runCLI(["task", "delete", codex])
+        assertPane("visible main", title: "Main chat", "A deleted task's chat becomes the main chat.")
+        element("item-codex").click()
+        assertPane("visible main", title: "Main chat", status: "not_found", "A deleted task can't show.")
+
+        // The board doesn't list a recurring schedule's task.
+        element("item-daily").click()
+        assertPane("visible \(daily)", title: "Daily item", status: "ok", "A task the board doesn't list shows.")
+        _ = try runCLI(["task", "rename", daily, "--title", "Renamed daily"])
+        assertPane("visible \(daily)", title: "Renamed daily", "Its title follows a rename.")
+        _ = try runCLI(["task", "delete", daily])
+        assertPane("visible main", title: "Main chat", "Its chat becomes the main chat when it is deleted.")
+    }
+    // case-contract: test_plugin_page_chat_and_todos_change_width | A mainSidebar page plugin shows the chat of a task whose agent keeps many todos, some of them done: `plugin render` records showChat for it and reports it in props.chat, while `task todo list` counts its done todos across fresh CLI reads. In the window, dragging the edge between the page and the chat changes both widths at once, keeps at least 360 points for each, and leaves props.chat as it is. The width is shared by the main chat and every task's chat, stays when the full task opens and closes, when the page closes and opens again and after a relaunch, and a narrower window narrows only what shows. The task's todo list folds, with the button above it, into a small control reading its progress (done/total), which gives the messages the whole width and opens the list again, and dragging the list's trailing edge changes its width, so long titles rewrap and the messages move with it, never under it, also in the narrowest pane. A list taller than the messages' area scrolls on its own, down to its last todo. The pane and the full task view each keep their own list width and folded state, across a relaunch too, and the space above the list still scrolls the messages.
+    func test_plugin_page_chat_and_todos_change_width() throws {
+        executionTimeAllowance = 360 // Two Claude turns, three launches and a dozen drags.
+        func create(_ title: String) throws -> String {
+            let task = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", "claude"])["result"] as? [String: Any]
+            return try XCTUnwrap(task?["id"] as? String).uppercased()
+        }
+        let environment = try installClaudeFixture(named: "claude-fixture-ui-todos")
+        let taskID = try create("Long checklist")
+        for turn in 2...3 { _ = try runCLI(["conversation", "send", taskID, "--message", "long history turn \(turn)"], extraEnvironment: environment) }
+        _ = try runCLI(["task", "todo", "add", taskID] + (1...14).flatMap { ["--title", "Step \($0): compare the result with the approved plan and note each difference"] })
+        for (action, number) in [("complete", "1"), ("complete", "2"), ("cancel", "3")] { _ = try runCLI(["task", "todo", action, taskID, number]) }
+        let source = #"""
+        function Page() {
+          var chat = Playhouse.useProps().chat;
+          function button(id, title, options) { return h(Button, { testID: id, onPress: function () { return Playhouse.ui.showChat(options); } }, h(Text, null, title)); }
+          return h(Stack, { spacing: 8, align: "leading" },
+            h(Text, { testID: "width-chat" }, chat.visible ? "visible " + (chat.taskID || "main") : "hidden"),
+            button("width-task", "Task", { taskID: "TASK" }), button("width-main", "Main"));
+        }
+        Playhouse.render(h(Page));
+        """#.replacingOccurrences(of: "TASK", with: taskID)
+        try writeInstalledPlugin("width-page", source: source, placement: "mainSidebar", presentation: "page", name: "Width Page")
+        _ = try runCLI(["settings", "set-default-provider", "claude"])
+        launchApp(defaultParent: fixture.parent.path, environmentOverrides: environment)
+        _ = try runCLI(["plugin", "refresh"])
+
+        let entry = element("plugin-entry-width-page"), handle = element("plugin-page-chat-resize-handle"), composer = element("message-composer")
+        let list = element("conversation-todos"), listEdge = element("conversation-todos-resize-handle")
+        let collapse = element("conversation-todos-collapse"), expand = element("conversation-todos-expand")
+        let reply = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "assistant-message-")).firstMatch
+        func center(_ target: XCUIElement) -> XCUICoordinate { target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)) }
+        func drag(_ target: XCUIElement, by distance: CGFloat) {
+            center(target).press(forDuration: 0.2, thenDragTo: center(target).withOffset(CGVector(dx: distance, dy: 0)))
+            XCTAssertTrue(waitForStableFrame(target))
+        }
+        // The chat runs from the edge to the window's trailing side.
+        func chatWidth() -> CGFloat { app.windows.firstMatch.frame.maxX - handle.frame.minX }
+        func openPage() {
+            XCTAssertTrue(entry.waitToExist(timeout: 10))
+            entry.click()
+            XCTAssertTrue(element("width-task").waitToExist(timeout: 10))
+            XCTAssertTrue(waitForStableFrame(element("width-task")))
+            element("width-task").click()
+            XCTAssertTrue(handle.waitToExist(timeout: 10) && composer.waitToExist(timeout: 15))
+            XCTAssertTrue(waitForStableFrame(handle))
+        }
+        func assertMessagesClear(_ message: String, line: UInt = #line) {
+            XCTAssertTrue(waitUntil({ reply.exists && reply.frame.minX >= list.frame.maxX }, timeout: 5), message, line: line)
+            XCTAssertGreaterThanOrEqual(reply.frame.width, 90, "The messages keep a usable column.", line: line)
+        }
+
+        openPage()
+        XCTAssertTrue(list.waitToExist(timeout: 10))
+        XCTAssertEqual(handle.label, "Resize chat")
+        // Measure the layout edges even when the scroll view clips the list's accessibility frame.
+        func listWidth() -> CGFloat { listEdge.frame.minX - collapse.frame.minX }
+        XCTAssertEqual(listWidth(), 260, accuracy: 4, "The list starts at its default width.")
+        assertMessagesClear("The messages start right of the list.")
+        let initial = chatWidth()
+        attachAppWindowScreenshot(named: "Chat beside a page at its first width")
+        drag(handle, by: -80)
+        XCTAssertEqual(chatWidth(), initial + 80, accuracy: 4, "The chat widens with its edge.")
+        XCTAssertEqual(pluginText(element("width-chat")), "visible \(taskID)", "A resize leaves the shown chat as it is.")
+        let wide = chatWidth()
+        element("width-main").click()
+        XCTAssertTrue(waitUntil({ self.pluginText(self.element("plugin-page-chat-title")) == "Main chat" }, timeout: 10))
+        XCTAssertEqual(chatWidth(), wide, accuracy: 2, "The main chat has the same width.")
+        element("width-task").click()
+        XCTAssertTrue(list.waitToExist(timeout: 10))
+
+        // The limits: neither side gets narrower than 360 points.
+        drag(handle, by: 2_000)
+        XCTAssertEqual(chatWidth(), 360, accuracy: 6, "The chat keeps a usable width.")
+        XCTAssertGreaterThanOrEqual(list.frame.width, 118)
+        assertMessagesClear("The narrowest pane doesn't hide the messages behind the list.")
+        attachAppWindowScreenshot(named: "Narrowest chat beside a page")
+        let transcript = element("conversation-scroll-view"), last = element("conversation-todo-14")
+        XCTAssertGreaterThan(last.frame.maxY, transcript.frame.maxY, "The wrapped list is taller than the messages' area.")
+        let replyFrame = reply.frame
+        // Anchored to the messages' area: the list itself moves as it scrolls.
+        let overList = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 60, dy: 0))
+        for _ in 0..<12 {
+            guard last.frame.maxY > transcript.frame.maxY else { break }
+            overList.scroll(byDeltaX: 0, deltaY: -300)
+        }
+        XCTAssertLessThanOrEqual(last.frame.maxY, transcript.frame.maxY, "The list scrolls to its last todo.")
+        XCTAssertEqual(reply.frame, replyFrame, "The messages stay in place while the list scrolls.")
+        attachAppWindowScreenshot(named: "Tall todo list scrolled to its last todo")
+        drag(handle, by: initial - wide - 2_000)
+        XCTAssertGreaterThanOrEqual(handle.frame.minX - element("width-task").frame.minX, 330, "The page keeps a usable width.")
+        attachAppWindowScreenshot(named: "Widest chat beside a page")
+
+        // The list's trailing edge changes its width, and long titles rewrap.
+        let rowHeight = element("conversation-todo-4").frame.height
+        drag(listEdge, by: 90)
+        XCTAssertEqual(listWidth(), 350, accuracy: 4, "The list widens with its edge.")
+        XCTAssertLessThan(element("conversation-todo-4").frame.height, rowHeight, "A long title rewraps to the new width.")
+        assertMessagesClear("The messages move with the list.")
+        attachAppWindowScreenshot(named: "Wider todo list in the pane")
+
+        // Folding it gives the messages the whole width.
+        let messagesStart = reply.frame.minX
+        XCTAssertEqual(collapse.label, "Hide todos")
+        collapse.click()
+        XCTAssertTrue(expand.waitToExist(timeout: 5) && waitForDisappearance(list, timeout: 5))
+        XCTAssertEqual(expand.label, "Show todos, 3 of 14 done")
+        XCTAssertTrue(waitUntil({ reply.frame.minX < messagesStart - 100 }, timeout: 5), "The messages use the list's room.")
+        attachAppWindowScreenshot(named: "Folded todo list in the pane")
+        attachElementScreenshot(expand, named: "The folded list's progress control")
+
+        // The full view keeps its own state, and closing it returns to the pane's.
+        let paneWidth = chatWidth()
+        element("plugin-page-chat-expand").click()
+        XCTAssertTrue(element("task-view-title").waitToExist(timeout: 10))
+        XCTAssertTrue(list.waitToExist(timeout: 10), "Folding the pane's list leaves the full view's open.")
+        XCTAssertTrue(waitForStableFrame(listEdge))
+        XCTAssertEqual(listWidth(), 260, accuracy: 4, "The full view keeps its own list width.")
+        attachAppWindowScreenshot(named: "Full task view keeps its open list")
+        drag(listEdge, by: -60)
+        XCTAssertEqual(listWidth(), 200, accuracy: 4, "The full view's list narrows with its edge.")
+        collapse.click()
+        XCTAssertTrue(expand.waitToExist(timeout: 5))
+        let back = element("back-to-board-button")
+        XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
+        back.click()
+        XCTAssertTrue(expand.waitToExist(timeout: 10), "The pane's list is still folded.")
+        XCTAssertTrue(waitForStableFrame(handle))
+        XCTAssertEqual(chatWidth(), paneWidth, accuracy: 2, "Closing the task keeps the chat's width.")
+
+        relaunchApp()
+        openPage()
+        XCTAssertTrue(expand.waitToExist(timeout: 10), "The folded state persists.")
+        XCTAssertEqual(chatWidth(), paneWidth, accuracy: 4, "The chat's width persists.")
+        element("plugin-page-chat-expand").click()
+        XCTAssertTrue(element("task-view-title").waitToExist(timeout: 10) && expand.waitToExist(timeout: 10), "The full view's folded state persists.")
+        expand.click()
+        XCTAssertTrue(list.waitToExist(timeout: 5))
+        XCTAssertEqual(listWidth(), 200, accuracy: 4, "The full view's list width persists.")
+        XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
+        back.click()
+        XCTAssertTrue(expand.waitToExist(timeout: 10), "Opening the full view's list leaves the pane's folded.")
+        XCTAssertTrue(waitForStableFrame(handle))
+        expand.click()
+        XCTAssertTrue(list.waitToExist(timeout: 5))
+        XCTAssertEqual(listWidth(), 350, accuracy: 4, "The list's width persists.")
+        assertMessagesClear("The messages clear the opened list.")
+        element("plugin-surface-close").click()
+        XCTAssertTrue(waitForDisappearance(handle, timeout: 5))
+        openPage()
+        XCTAssertEqual(chatWidth(), paneWidth, accuracy: 2, "The page opens again with the same width.")
+        // The space above the list belongs to the messages' scroll view.
+        XCTAssertTrue(waitForStableFrame(reply, timeout: 25))
+        let before = try XCTUnwrap((try? reply.snapshot())?.frame)
+        let space = center(collapse).withOffset(CGVector(dx: 100, dy: 0))
+        for _ in 0..<4 { space.scroll(byDeltaX: 0, deltaY: 120) }
+        XCTAssertTrue(waitUntil({ (try? reply.snapshot()).map { $0.frame != before } ?? true }, timeout: 5), "The space above the list scrolls the messages.")
+
+        // A narrower window narrows only what shows.
+        narrowWindowToMinimumWidth()
+        XCTAssertTrue(waitForStableFrame(handle))
+        XCTAssertLessThan(chatWidth(), paneWidth - 20, "A narrower window narrows the chat.")
+        XCTAssertGreaterThanOrEqual(chatWidth(), 355, "A narrower window keeps a usable chat.")
+        XCTAssertGreaterThanOrEqual(handle.frame.minX - element("width-task").frame.minX, 330, "A narrower window keeps a usable page.")
+        relaunchApp()
+        openPage()
+        XCTAssertEqual(chatWidth(), paneWidth, accuracy: 4, "The saved width returns with the room.")
+    }
     // case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content with Playhouse.ui.toggleChat, while a conversation sidebar or a board popover cannot (unavailable). The chat survives state updates and closes with the page, which reopens without it. The native chat offers New chat and a History menu listing its chats that shows the chosen one. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas, and both inputs stay inside the window beside a long list.
     func test_plugin_enable_disable_and_builtins() throws {
         func listed() throws -> [String: [String: Any]] {

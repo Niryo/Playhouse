@@ -20,7 +20,7 @@
 {#if chatID}
   <StandaloneChat {embedded} {nav} {chatID} />
 {:else}
-  <section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
+  <section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width={embedded ? '100%' : `${nav.chatWidth}px`}>
     <div class="empty" data-testid="empty-conversation">
       <PHIcon name="bubble.left.and.bubble.right" size={28} color="var(--ph-color-theme-accent)" />
       <span>Chat</span>

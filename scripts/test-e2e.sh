@@ -34,6 +34,7 @@ while (( $# > 0 )); do
 done
 
 test_output_dir="$(mktemp -d /tmp/playhouse-bridge.XXXXXX)"
+echo "$$" > "${test_output_dir}/.runner-pid"
 cleanup() {
   local status=$?
   # A run that ends early still lets the probe compile finish, so no compiler outlives it.

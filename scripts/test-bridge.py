@@ -143,6 +143,12 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
         self.test_id = f"{self._testMethodName}-{uuid.uuid4()}"
         self.data_directory = arguments.data_root / self.test_id
         self.data_directory.mkdir(parents=True)
+        # Keep shared fixture servers alive across daemon restarts, until case cleanup
+        # or runner death. Leave the file so even late launches see the released lock.
+        import fcntl
+        lifetime = (self.data_directory / ".bridge-case.lock").open("xb")
+        self.addCleanup(lifetime.close)
+        fcntl.flock(lifetime, fcntl.LOCK_EX)
         # The app's default task worktree root inside its data directory; CLI
         # calls send no override, so they exercise that default.
         self.worktree_directory = self.data_directory / "task-worktrees"
@@ -817,6 +823,14 @@ Playhouse.render(h(Fetcher));
 
 
 class TimedTestResult(unittest.TextTestResult):
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        # Update cases stage full app copies. A later failure in another
+        # case should not retain gigabytes of successful fixtures.
+        if (test._testMethodName.startswith("test_update_")
+                and os.environ.get("PLAYHOUSE_E2E_KEEP_ARTIFACTS") != "1"):
+            shutil.rmtree(test.data_directory, ignore_errors=True)
+
     def startTest(self, test):
         self.case_started = time.monotonic()
         super().startTest(test)

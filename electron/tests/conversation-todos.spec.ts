@@ -88,7 +88,7 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
     const frame = list.getBoundingClientRect(), row = list.querySelector('[data-testid="conversation-todo-1"]')!.getBoundingClientRect()
     return { dx: row.x - frame.x, dy: row.y - frame.y }
   })
-  expect(Math.abs(first.dy), 'The first todo starts the list: no title or panel above it.').toBeLessThanOrEqual(2)
+  expect(Math.abs(first.dy), 'The first todo starts the list: no title or panel around it.').toBeLessThanOrEqual(2)
   expect(Math.abs(first.dx), "The todos start at the list's edge: no panel around them.").toBeLessThanOrEqual(2)
   await attachScreenshot(page, CASE, "The agent's todos float beside the conversation")
   await attachElementScreenshot(card(), CASE, 'Todos: one completed, one crossed out, one pending')
@@ -197,7 +197,7 @@ test('test_task_todos_float_beside_the_conversation', async ({ playhouse }) => {
   playhouse.cli('task', 'todo', 'start', taskID, '3')
   await expect.poll(async () => await counts(2, 4) && await rowStatus(3) === 'in_progress', { timeout: 10_000 }).toBe(true)
 
-  await expect(page.getByTestId('conversation-todos-toggle'), 'The list has no header to fold it.').toHaveCount(0)
+  await expect(page.getByTestId('conversation-todos-collapse'), 'The button above the list folds it.').toHaveAttribute('aria-label', 'Hide todos')
 
   // Past 12 todos it shows the first 12 it has room for and counts the rest below them.
   const more = async () => (await page.getByTestId('conversation-todos-more').count()) ? await page.getByTestId('conversation-todos-more').textContent() : undefined
