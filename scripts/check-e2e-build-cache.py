@@ -18,7 +18,7 @@ assert "e2e_build_cache.mark_used(cache_path)" in prepare
 assert "e2e_build_cache.prune(" in prepare
 assert prepare.index("e2e_build_cache.prune(") > prepare.index("fcntl.flock(lock_file, fcntl.LOCK_EX)")
 # The worktree is recorded before xcodebuild so a failed build stays attributable.
-assert prepare.index("e2e_build_cache.record_source_worktree(cache_path, root)") < prepare.index('"xcodebuild", "build-for-testing"')
+assert prepare.index("e2e_build_cache.begin_build(workspace, root, configuration)") < prepare.index('"xcodebuild", "build-for-testing"')
 assert "check-e2e-build-cache.py" in (root / "scripts/test-e2e.sh").read_text()
 
 NOW = 1_000_000_000.0
@@ -134,3 +134,77 @@ with tempfile.TemporaryDirectory(prefix="playhouse-build-cache-check-") as direc
     assert e2e_build_cache.last_used(other_newest) > NOW
 
 print("E2E build cache pruning checks passed.")
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    workspace = root / "abcd-workspace"
+    marker = e2e_build_cache.begin_build(workspace, root, "A")
+    intermediate = workspace / "object"
+    intermediate.touch()
+    marker.write_text("A")
+    e2e_build_cache.begin_build(workspace, root, "A")
+    assert intermediate.exists() and not marker.exists()
+    # A failed attempt leaves no marker. Even the same configuration must reset.
+    e2e_build_cache.begin_build(workspace, root, "A")
+    assert not intermediate.exists()
+    intermediate.touch()
+    marker.write_text("A")
+    e2e_build_cache.begin_build(workspace, root, "B")
+    assert not intermediate.exists()
+    entry = root / "abcd-revision"
+    (entry / "DerivedData").mkdir(parents=True)
+    lock = hold_lock(entry / "DerivedData/.bridge-run.lock")
+    try:
+        try:
+            e2e_build_cache.discard_invalid(entry)
+        except SystemExit:
+            assert entry.exists()
+        else:
+            raise AssertionError("Removed a running build")
+    finally:
+        release(lock)
+    e2e_build_cache.discard_invalid(entry)
+    assert not entry.exists()
+
+try:
+    e2e_build_cache.verify_revision("before", "after")
+except SystemExit:
+    pass
+else:
+    raise AssertionError("Accepted a mixed build")
+
+# Opt in from an idle disposable worktree. Exercise the real Xcode path.
+if "--integration" in sys.argv:
+    import hashlib
+    import json
+
+    repo = Path(__file__).resolve().parent.parent
+    profile = json.loads(subprocess.check_output([repo / "scripts/app-profile.sh", repo]))
+    command = [sys.executable, repo / "scripts/prepare-e2e-build.py", "--root", repo,
+               "--architecture", os.uname().machine, "--profile-bundle-id", profile["bundleID"]]
+
+    def build(**settings):
+        result = json.loads(subprocess.check_output(command, env={**os.environ, **settings}))
+        binaries = Path(result["derivedData"]) / "Build/Products/Debug/Playhouse.app/Contents/MacOS"
+        payload = binaries / "Playhouse.debug.dylib"
+        return payload if payload.exists() else binaries / "Playhouse"
+
+    original = build()
+    checksum = hashlib.sha256(original.read_bytes()).digest()
+    assert build() == original
+    with tempfile.NamedTemporaryFile(dir=repo / "electron", suffix=".ts"):
+        assert build() == original
+    swift = repo / "Playhouse/App/PerfHarnessLog.swift"
+    before = swift.read_bytes()
+    edited = before + b'\n@_cdecl("cacheRevisionProbe") public func cacheRevisionProbe() {}\n'
+    try:
+        swift.write_bytes(edited)
+        updated = build()
+        assert updated != original
+        assert b"cacheRevisionProbe" in subprocess.check_output(["nm", updated])
+        assert hashlib.sha256(original.read_bytes()).digest() == checksum
+    finally:
+        if swift.read_bytes() == edited:
+            swift.write_bytes(before)
+    assert build() == original
+    assert build(MACOSX_DEPLOYMENT_TARGET="14.1") != original
