@@ -442,6 +442,22 @@ def serve_unix_socket(runtime, path):
             continue
         child_arguments.append(argument)
     log_path = runtime.Path(str(runtime.sys.argv[0]) + ".socket-log")
+    # Other consumers (including UI tests) have no bridge case lock.
+    import fcntl
+    lifetime = log_path.with_name(".bridge-case.lock")
+    managed = lifetime.exists()
+
+    def case_finished():
+        if not managed:
+            return False
+        try:
+            with lifetime.open("rb") as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        except FileNotFoundError:
+            pass
+        return True
 
     def log(entry):
         with open(log_path, "a", encoding="utf-8") as handle:
@@ -603,6 +619,10 @@ def serve_unix_socket(runtime, path):
                         from_client(connection, message)
 
     while True:
+        if case_finished():
+            child.kill()
+            child.wait()
+            return 0
         readable, _, _ = runtime.select.select([server, child.stdout] + [c.sock for c in connections], [], [], 0.25)
         if child.poll() is not None and not readable:
             break
