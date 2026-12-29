@@ -28,6 +28,115 @@ class BridgeTestCases04:
             self.assertEqual(path.read_bytes(), contents, f"{path.name} stays as it was.")
         self.assertFalse([path.name for path in legacy.iterdir() if path.name.startswith((".store-migration-", ".swiftdata-"))])
         self.assertEqual(self.assert_success(self.call_cli("task", "list")[0])["tasks"], [], "The case's own board is a separate store.")
+    # case-contract: test_legacy_artifact_store_gains_source_urls | A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview.
+    def test_legacy_artifact_store_gains_source_urls(self):
+        store = self.data_directory / TASK_STORE_FILE
+
+        def service(**extra):
+            # A new daemon opens the store itself, so it runs whatever upgrade the store needs.
+            return self.restart_service_environment("codex", "none", **extra)
+
+        def run(environment, *command):
+            return self.assert_success(self.call_cli(*command, extra_environment=environment)[0])
+
+        def artifacts(environment, task):
+            return run(environment, "conversation", "artifact", "list", task)
+
+        def execute(sql):
+            with contextlib.closing(sqlite3.connect(store, timeout=30)) as database:
+                database.executescript(sql)
+
+        def stored():
+            """The store's version, its artifact columns, and every legacy value by artifact."""
+            with contextlib.closing(sqlite3.connect(store, timeout=30)) as database:
+                version, = database.execute("PRAGMA user_version").fetchone()
+                columns = [row[1] for row in database.execute("PRAGMA table_info(conversation_artifacts)")]
+                rows = database.execute(
+                    "SELECT id, revision, taskID, title, format, createdAt, revisionID, turnGeneration "
+                    "FROM conversation_artifacts ORDER BY createdAt"
+                ).fetchall()
+            return version, columns, rows
+
+        seeding = service()
+        legacy_task = run(seeding, "task", "create", "--title", "Legacy artifact", "--prompt", "Fixture task description.")["id"]
+        other_task = run(seeding, "task", "create", "--title", "Unrelated task", "--prompt", "Fixture task description.")["id"]
+        previews = {}
+        for task in (legacy_task, other_task):
+            declared = run(seeding, "conversation", "artifact", "begin", task, "--title", "Report", "--format", "html")
+            Path(declared["stagingPath"]).write_text(f"<h1>{task}</h1>", encoding="utf-8")
+            previews[task] = run(seeding, "conversation", "artifact", "publish", task, declared["id"])["previewPath"]
+        self.kill_daemon(seeding)
+        generation = str(uuid.uuid4()).upper()
+        execute(f"""
+            BEGIN;
+            UPDATE conversation_artifacts SET turnGeneration = '{generation}';
+            ALTER TABLE conversation_artifacts DROP COLUMN sourceURL;
+            PRAGMA user_version = 12;
+            COMMIT;
+        """)
+        legacy = stored()
+        self.assertEqual(legacy[:2], (12, ["id", "revision", "taskID", "title", "format", "createdAt", "revisionID", "turnGeneration"]))
+        self.assertEqual(len(legacy[2]), 2)
+
+        # A table holding the name of an index the upgrade creates last fails it after the column was added.
+        execute("DROP INDEX standalone_chats_by_parallel; CREATE TABLE standalone_chats_by_parallel (blocker);")
+        failing = service()
+        refused = self.call_cli("conversation", "artifact", "list", legacy_task, expected_status=1, extra_environment=failing)[0]
+        self.assertFalse(refused["ok"], refused)
+        reason = "there is already a table named standalone_chats_by_parallel"
+        self.assertIn(reason, refused["error"]["message"])
+        failure = next(event for event in self.diagnostic_events() if event.get("event") == "persistence.store.open.failed")
+        self.assertIn(reason, failure["errorDescription"])
+        self.assertEqual(stored(), legacy, "A failed upgrade rolls back, column included.")
+        # Shutting down needs no store, unlike the status call kill_daemon makes.
+        run(failing, "daemon", "shutdown")
+        execute("DROP TABLE standalone_chats_by_parallel;")
+        self.assertEqual(stored(), legacy)
+
+        # Separate daemons open the legacy store at once; one upgrades it and the others find it done.
+        services = [service() for _ in range(4)]
+        command = ("conversation", "artifact", "list", legacy_task)
+        opening = [self.start_cli(*command, extra_environment=environment) for environment in services]
+        for listed in [self.assert_success(self.finish_cli(process, command)[0]) for process in opening]:
+            self.assertEqual([(item["title"], item["turnGeneration"], item["previewPath"]) for item in listed],
+                             [("Report", generation, previews[legacy_task])])
+            self.assertNotIn("sourceURL", listed[0])
+        version, columns, rows = stored()
+        self.assertGreater(version, 12)
+        self.assertEqual(columns.count("sourceURL"), 1)
+        self.assertEqual(rows, legacy[2])
+        self.assertEqual(Path(previews[legacy_task]).read_text(encoding="utf-8"), f"<h1>{legacy_task}</h1>")
+
+        url = "https://example.org/report.pdf?version=2"
+        declared = run(services[0], "conversation", "artifact", "begin", legacy_task, "--title", "Remote", "--format", "pdf", "--url", url)
+        self.assertEqual(declared["sourceURL"], url)
+        for environment in services:
+            self.kill_daemon(environment)
+        saved = artifacts(service(), legacy_task)
+        self.assertEqual([item.get("sourceURL") for item in saved], [None, url])
+
+        # A store repaired by hand has the column, and maybe URLs, at the old version.
+        execute("PRAGMA user_version = 12;")
+        repaired = service()
+        self.assertEqual(artifacts(repaired, legacy_task), saved)
+        self.assertEqual(stored()[:2], (version, columns))
+        self.assertEqual(artifacts(service(), legacy_task), saved, "An upgraded store opens again unchanged.")
+
+        unrelated = artifacts(repaired, other_task)
+        self.assertTrue(run(repaired, "task", "delete", legacy_task)["deleted"])
+        self.assertFalse(Path(previews[legacy_task]).exists())
+        reopened = service()
+        self.assertEqual([task["id"] for task in run(reopened, "task", "list")["tasks"]], [other_task])
+        self.assertEqual(artifacts(reopened, other_task), unrelated)
+        self.assertEqual(stored()[2], [row for row in legacy[2] if row[2].lower() == other_task.lower()])
+        self.assertTrue(Path(previews[other_task]).is_file())
+
+        fresh = self.data_directory / "fresh"
+        fresh.mkdir()
+        first = service(PLAYHOUSE_DATA_DIRECTORY=str(fresh))
+        task = run(first, "task", "create", "--title", "Fresh store", "--prompt", "Fixture task description.")["id"]
+        declared = run(first, "conversation", "artifact", "begin", task, "--title", "Remote", "--format", "pdf", "--url", url)
+        self.assertEqual(artifacts(service(PLAYHOUSE_DATA_DIRECTORY=str(fresh)), task), [declared])
     # case-contract: test_test_bundle_rejects_unisolated_data_directory | A test-built Playhouse service rejects a data directory outside the temporary test area and a linked store inside it before creating or opening either store; the visible app remains on its isolated board and can still read its tasks.
     def test_test_bundle_rejects_unisolated_data_directory(self):
         unsafe = Path.home() / "Library" / "Caches" / f"Playhouse-bridge-guard-{uuid.uuid4()}"

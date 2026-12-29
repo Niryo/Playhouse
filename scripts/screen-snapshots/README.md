@@ -80,7 +80,10 @@ committing updated reference PNGs.
 
 ## Baselines
 
-The current macOS references come from the focused Tart
+`screen-scheduled-popover-dark` and `screen-monitors-popover-dark` come from the same focused Tart run on
+2026-12-29 after a repeating schedule left its epic on the board and the next run read on the 24-hour clock
+(17:15, once 05:15). The guest's display was at 1x for it; Electron captures taken at 1x and at 2x both pass
+against them. The other macOS references come from the focused Tart
 `test_whole_screen_appearance` run on master `8bf538e8` (2026-12-29, guest clock in UTC) with a
 1920 × 1200 guest display, refreshed so their dates match the Electron captures measured the same
 day, and because a Backlog card's pull request mode pill now shows only while the pointer is over

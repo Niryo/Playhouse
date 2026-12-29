@@ -257,6 +257,8 @@ package enum CLICommandCatalog {
         command("plugin services", "", "List the plugins with a background half and the events each hears.", internalUse),
         command("mcp call", "--tool <mcp__server__tool> [--arguments <json>] [--plugin <plugin-id>] [--provider <claude|codex|opencode>] [--timeout <seconds>]",
                 "Call an MCP tool directly through Claude Code or Codex, with no model turn.", plugin),
+        command("shell run", "--command <bash command> [--arg <value>...] [--cwd <path>] [--env NAME=value...] [--stdin <text>] [--timeout <seconds>] [--plugin <plugin-id>]",
+                "Run a bash command as a plugin's Playhouse.shell.run does and report its output and exit code.", plugin),
         command("agent run", "--plugin <plugin-id> --prompt <text> [--provider <claude|codex|opencode>] [--model <model-id>] [--allowed-tool <tool>...] [--json-schema <json>] [--context <json>] [--cwd <path>]",
                 "Start a plugin's background agent; its service hears agent.finished.", plugin),
         command("agent cancel", "--plugin <plugin-id> --run <run-id>", "Stop a plugin's background agent.", plugin),

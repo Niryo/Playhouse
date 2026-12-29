@@ -976,7 +976,7 @@ if (primary) app.whenReady().then(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('monitors-changed')
   })
   quitWhenTheInstallerAsks()
-  openWindow()
+  const firstBoard = openWindow()
   app.on('will-quit', () => { updates.stop(); linuxPackage?.stop() })
   // The Dock icon reopens the board when no window is open, as the native app's does.
   app.on('activate', () => { if (!boards.size) openWindow() })
@@ -995,6 +995,13 @@ if (primary) app.whenReady().then(() => {
   const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
   void appEvent('app.launched')
   let focused = false
+  // Launching brings the app to the front by itself, which is app.launched's news: natively the
+  // app is active before the board listens for activations. Only a later return is an app.focus.
+  // A launch that never took the focus (the user stayed in another app, or put the window away)
+  // stops waiting for it.
+  let launching = true
+  firstBoard.once('minimize', () => { launching = false })
+  firstBoard.once('show', () => setTimeout(() => { launching = false }, 1000))
   let focusedWindow: BrowserWindow | undefined
   let leaving: NodeJS.Timeout | undefined
   app.on('browser-window-focus', (_event, window) => {
@@ -1004,6 +1011,7 @@ if (primary) app.whenReady().then(() => {
     leaving = undefined
     if (focused) return
     focused = true
+    if (launching) { launching = false; return }
     void appEvent('app.focus')
     // The windows' mounted plugin surfaces hear it too (PluginSurfaceView), as `.phOnAppActivation` raises it.
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('app-focus')

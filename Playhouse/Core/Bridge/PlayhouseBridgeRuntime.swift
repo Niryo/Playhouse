@@ -1346,7 +1346,7 @@ package final class PlayhouseBridgeRuntime {
                 } catch let error as PluginTreeError {
                     throw BridgeCommandError(code: "invalid_argument", message: error.message)
                 }
-            case "plugin.service", "plugin.services", "agent.run", "agent.cancel", "agent.runs", "mcp.call":
+            case "plugin.service", "plugin.services", "agent.run", "agent.cancel", "agent.runs", "mcp.call", "shell.run":
                 result = try await pluginBackgroundOperation(
                     request, settings: settings, library: pluginLibrary, storeDirectory: storeDirectory, conversationClients: conversationClients,
                     mcpWorkspace: { ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings).mcpWorkspace(taskID: nil) }
