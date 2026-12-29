@@ -683,14 +683,25 @@ extension PlayhouseUITests {
         let beforeDrag = pendingFullSizeImage.frame
         zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
             .press(forDuration: 0.2, thenDragTo: zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)))
+        // The drag covers 0.8 of the viewport, less where the image's corner stops it sooner.
+        let expectedPan = CGSize(width: min(viewportFrame.width * 0.8, viewportFrame.minX - beforeDrag.minX),
+                                 height: min(viewportFrame.height * 0.8, viewportFrame.minY - beforeDrag.minY))
         XCTAssertTrue(waitUntil({
             let image = pendingFullSizeImage.frame
-            return image.minX > beforeDrag.minX + 10 && image.minY > beforeDrag.minY + 10
+            return abs(image.minX - beforeDrag.minX - expectedPan.width) <= 12 && abs(image.minY - beforeDrag.minY - expectedPan.height) <= 12
         }, timeout: 5), "Dragging the zoomed image should pan it with the pointer: \(beforeDrag) -> \(pendingFullSizeImage.frame)")
-        XCTAssertTrue(waitUntil({
+        // How far one wheel event zooms varies, so one drag may end short of the corner. The last
+        // drag here goes past it.
+        func isAtTopLeft() -> Bool {
             let image = pendingFullSizeImage.frame
             return abs(image.minX - viewportFrame.minX) <= 2 && abs(image.minY - viewportFrame.minY) <= 2
-        }, timeout: 5), "Dragging stops at the image's top-left corner: \(pendingFullSizeImage.frame) in \(viewportFrame)")
+        }
+        for _ in 0..<2 {
+            guard !waitUntil(isAtTopLeft, timeout: 1) else { break }
+            zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1))
+                .press(forDuration: 0.2, thenDragTo: zoomViewport.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.9)))
+        }
+        XCTAssertTrue(waitUntil(isAtTopLeft, timeout: 5), "Dragging stops at the image's top-left corner: \(pendingFullSizeImage.frame) in \(viewportFrame)")
         XCTAssertEqual(pendingFullSizeImage.frame.size, zoomedFrame.size, "Dragging should pan without changing the zoom.")
         XCTAssertEqual(accessibleLabelOrValue(of: zoomLevel), wheelZoom)
         XCTAssertTrue(viewerSheet.exists, "Dragging the image must not dismiss the viewer.")

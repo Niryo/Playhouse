@@ -63,6 +63,18 @@ package struct PluginServiceContext {
 /// events its manifest lists.
 @MainActor
 package enum PluginServiceHost {
+    /// The minute of each store's last `plugin.timer`, by the store's path.
+    private static var lastTimerMinute: [String: Int] = [:]
+
+    /// Raises `plugin.timer` on the first schedule tick of each minute. Missed minutes aren't
+    /// replayed, and a restarted daemon may repeat one.
+    static func tick(at date: Date, store: URL) {
+        let minute = Int(date.timeIntervalSince1970 / 60)
+        guard minute != lastTimerMinute[store.path] else { return }
+        lastTimerMinute[store.path] = minute
+        publish(PluginEvent(name: PluginEvent.timer))
+    }
+
     package static func subscribeToDomainEvents() {
         PlayhouseEvents.subscribe { event, _ in
             deliver(PluginEvent(event))
@@ -90,6 +102,8 @@ package enum PluginServiceHost {
     }
 
     package static func publish(_ event: PluginEvent) {
+        // The timer is for services alone, whether a tick or `plugin event` raises it.
+        guard event.name != PluginEvent.timer else { return deliver(event) }
         PlayhouseEvents.publish(PlayhouseEvent(
             name: event.name, payload: event.payload.mapValues(BridgeValue.init(plugin:)), pluginID: event.pluginID
         ))
@@ -140,9 +154,10 @@ package enum PluginServiceHost {
     }
 
     /// Whether `service` hears `event`: it isn't targeted at another plugin and,
-    /// for a script plugin, its manifest lists it.
+    /// for a script plugin, its manifest lists it. The built-ins, which hear every
+    /// other event, have no use for the timer.
     package static func accepts(_ service: any PluginService, _ event: PluginEvent) -> Bool {
-        event.reaches(service.pluginID) && service.events?.contains(event.name) != false
+        event.reaches(service.pluginID) && (service.events?.contains(event.name) ?? (event.name != PluginEvent.timer))
     }
 
     private static func start(_ service: any PluginService, _ event: PluginEvent, context: PluginServiceContext, taskID: String?) {

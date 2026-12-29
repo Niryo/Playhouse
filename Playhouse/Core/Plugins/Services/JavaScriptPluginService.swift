@@ -14,6 +14,9 @@ package final class JavaScriptPluginService: PluginService {
     /// collapse per plugin, as the built-ins' do. Events with a payload of their
     /// own (a move, a state change, an agent's result) are each delivered.
     private let throttle = PluginThrottle(interval: PluginThrottle.defaultInterval)
+    /// A timer run is still going. The next minute's is skipped then, so two runs
+    /// never read the same state and overwrite each other's.
+    private var timerIsRunning = false
 
     package init(pluginID: String, events: Set<String>) {
         self.pluginID = pluginID
@@ -26,6 +29,18 @@ package final class JavaScriptPluginService: PluginService {
     }
 
     package func handle(_ event: PluginEvent, context: PluginServiceContext) async {
+        if event.name == PluginEvent.timer {
+            guard !timerIsRunning else {
+                PlayhouseDiagnostics.record("plugin.event.dropped", fields: [
+                    "name": event.name, "target": pluginID, "reason": "previous-timer-running"
+                ])
+                return
+            }
+            timerIsRunning = true
+            defer { timerIsRunning = false }
+            await deliver(event, context: context)
+            return
+        }
         guard event.name == PluginEvent.appFocus else {
             await deliver(event, context: context)
             return
