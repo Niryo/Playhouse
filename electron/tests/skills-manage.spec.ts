@@ -1,3 +1,4 @@
+import { expectRowActions } from './support/skills'
 import type { Page } from '@playwright/test'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -277,6 +278,7 @@ test('test_skills_fix_with_agent_starts_task_for_repo_and_global_skills', async 
   await expect(element('skill-fix-repo-ok'), 'A skill without a problem has nothing to fix.').toHaveCount(0)
   await expect(element('skill-fix-global-dup')).toBeVisible({ timeout: 5_000 })
   await expect(element('skill-fix-global-broken'), 'An invalid skill offers Fix with Agent too.').toBeVisible()
+  await expectRowActions(page, 'skill', 'global-dup')
   await attachScreenshot(page, CASE, 'Conflicting and invalid skills offer Fix with Agent')
 
   // One skill, from its row: a global skill is fixed in place, with no repository.
@@ -302,6 +304,9 @@ test('test_skills_fix_with_agent_starts_task_for_repo_and_global_skills', async 
   await expect(selectionCount(page)).toHaveText('3 selected', { timeout: 5_000 })
   await expect(element('skills-fix-selected'), 'The selection bar offers Fix.').toBeEnabled()
   await attachScreenshot(page, CASE, 'Several broken skills selected to fix in one task')
+  if (process.platform === 'darwin') for (const action of ['fix-selected', 'delete-selected', 'selection-done']) {
+    await expect(element('skills-' + action)).toHaveCSS('color', /rgb\(0, (122, 204|134, 227)\)/)
+  }
   await element('skills-fix-selected').click()
   // The selection is sent in the gallery's order: repositories, then global skills by name.
   const title = 'Fix skills repo-dup, global-broken, global-dup'

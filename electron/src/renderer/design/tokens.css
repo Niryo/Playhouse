@@ -129,6 +129,13 @@
 /* The main window's tint (WorkspaceTheme.accent), as AppKit draws a borderless pull-down's title in it: the dark value is AppKit's rendering, sampled from the original window. */
 :root[data-window='main'] { --ph-window-tint: light-dark(var(--ph-color-theme-accent), #0086e3); }
 
+:root:is([data-window='main'], [data-window='settings'])[data-platform='darwin']:not([data-inactive]) {
+  --ph-control-accent: var(--ph-color-theme-accent);
+  --ph-color-accent: var(--ph-color-theme-accent);
+  --ph-control-fill: rgb(0 122 204 / 0.055);
+  --ph-control-label: var(--ph-window-tint);
+}
+
 :root[data-theme='light'] { color-scheme: light; }
 :root[data-theme='dark'] { color-scheme: dark; }
 
@@ -157,6 +164,12 @@
    quarter of a device pixel and Core Graphics rounds it down, so an eighth of a device pixel makes
    both pick the same one. */
 :root { --ph-glyph-nudge: 0px; --ph-device-pixel: 1px; }
+:root[data-platform='darwin'] :is([data-atom='Text'], [data-atom='Label'], [data-atom='Link']) {
+  -webkit-text-stroke-width: 0.035px;
+}
+:root[data-platform='darwin'][data-theme='dark'] :is([data-atom='Text'], [data-atom='Label'], [data-atom='Link']) {
+  -webkit-text-stroke-width: 0.065px;
+}
 :root[data-platform='darwin'] { --ph-glyph-nudge: -0.125px; }
 @media (min-resolution: 2dppx) {
   :root { --ph-device-pixel: 0.5px; }

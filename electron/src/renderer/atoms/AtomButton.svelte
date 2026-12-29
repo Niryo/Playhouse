@@ -115,6 +115,8 @@
   .plain:disabled, .borderless:disabled, .link:disabled { opacity: 0.45; }
 
   /* AppKit's push buttons (bordered, automatic) and the accent bezel (prominent). */
+  /* AppKit rounds the symbol-bearing label up to a whole point before padding the bezel. */
+  .bezel.regular > .label > :global([data-atom='Label']) { min-height: 18px; gap: 8.5px; }
   .bezel { background: var(--ph-control-fill); color: var(--ph-control-label); }
   .bezel:not(:disabled):hover { background: var(--ph-control-fill-hover); }
   .bezel:not(:disabled):active { background: var(--ph-control-fill-pressed); }

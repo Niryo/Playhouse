@@ -1013,3 +1013,44 @@ class BridgeTestCases08:
                     self.assertEqual(goal["objective"], draft, "Codex: the kept draft is the goal's objective.")
                 else:
                     self.assertIn(draft, claude_goal_commands(), "Claude: the kept draft is sent as /goal with it as the objective.")
+
+    # case-contract: test_import_conversation_codex | Import Conversation links a Codex rollout to one Waiting Response task and preserves its thread ID.
+    def test_import_conversation_codex(self):
+        self.check_import_session("codex")
+
+    # case-contract: test_import_conversation_claude | Import Conversation replays the Claude prompt and answer and preserves the session ID on the Waiting Response task.
+    def test_import_conversation_claude(self):
+        self.check_import_session("claude")
+
+    # case-contract: test_import_conversation_invalid | Canceling Import Conversation or choosing an invalid session leaves the board unchanged. Invalid files report an error.
+    def test_import_conversation_invalid(self):
+        self.check_import_session("invalid")
+
+    def check_import_session(self, kind):
+        session = self.data_directory / "session.jsonl"
+        args = ("task", "import-conversation", "--file", str(session))
+        if kind == "invalid":
+            for content in (None, "{}"):
+                if content is not None:
+                    session.write_text(content, encoding="utf-8")
+                self.assert_failure(self.call_cli(*args, expected_status=1)[0], "operation_failed")
+                self.assertEqual(self.assert_success(self.call_cli("task", "list")[0])["tasks"], [])
+            return
+        identifier = kind + "-example"
+        records = ([{"type": "session_meta", "payload": {"id": identifier, "cwd": str(self.data_directory)}}]
+                   if kind == "codex" else [
+                       {"type": "user", "sessionId": identifier, "cwd": str(self.data_directory),
+                        "message": {"role": "user", "content": "Imported question"}},
+                       {"type": "assistant", "message": {"role": "assistant", "id": "answer",
+                        "content": [{"type": "text", "text": "Imported answer"}]}}])
+        session.write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+        self.assertIn(identifier, self.assert_success(self.call_cli(*args)[0]))
+        tasks = self.assert_success(self.call_cli("task", "list")[0])["tasks"]
+        self.assertEqual(len(tasks), 1)
+        task = self.assert_success(self.call_cli("task", "get", tasks[0]["id"])[0])
+        self.assertEqual((task["title"], task["status"], task["conversationProvider"]),
+                         ("Imported: " + identifier, "Waiting Response", kind))
+        self.assertEqual(task["codexThreadID" if kind == "codex" else "claudeSessionID"], identifier)
+        if kind == "claude":
+            history = self.assert_success(self.call_cli("conversation", "history", task["id"])[0])
+            self.assertEqual([m["text"] for m in history["messages"]], ["Imported question", "Imported answer"])

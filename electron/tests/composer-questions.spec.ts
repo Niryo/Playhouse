@@ -78,7 +78,8 @@ test('test_claude_questions_can_be_answered_after_switching_conversations', asyn
   playhouse.cli('task', 'create', '--title', 'Other provider conversation', '--prompt', fixtureTaskPrompt, '--root', primary)
   const app = await playhouse.launch()
   const page = await app.firstWindow()
-  page.on('pageerror', error => console.error(error))
+  const pageErrors: Error[] = []
+  page.on('pageerror', error => pageErrors.push(error))
 
   await openTask(page, 'Claude question')
   await sendFromComposer(page, 'Ask a structured question.')
@@ -136,11 +137,13 @@ test('test_claude_questions_can_be_answered_after_switching_conversations', asyn
   await attachElementScreenshot(questionForm(page), SWITCHING, 'Claude question form')
 
   await selectQuestionOption(el(page, 'ai-question-option-question-1-Blue'), 'ai-question-option-question-1-Blue')
+  if (process.platform === 'darwin') await expect(el(page, 'submit-ai-answers-button')).toHaveCSS('background-color', 'rgb(0, 122, 204)')
   await el(page, 'submit-ai-answers-button').click()
   await expect(transcriptMessage(page, 'Answer received: Blue.')).toBeAttached({ timeout: 10_000 })
   // The answer renders as it streams; the status moves once the turn ends.
   await waitForStatus(playhouse, taskID, 'Waiting Response', 30_000, 'The answered turn should end in Waiting Response.')
   await attachScreenshot(page, SWITCHING, 'Answer delivered to Claude')
+  expect(pageErrors, 'Switching tasks while the previous composer is opening must leave no page errors.').toEqual([])
 })
 
 const CODEX = 'test_codex_questions_can_be_answered_over_cli_xpc'

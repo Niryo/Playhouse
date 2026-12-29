@@ -852,6 +852,8 @@ test('test_task_start_sends_backlog_task_with_its_description', async ({ playhou
   const sendFrame = (await send.boundingBox())!, timeFrame = (await createdTime.boundingBox())!
   expect(Math.abs((sendFrame.y + sendFrame.height / 2) - (timeFrame.y + timeFrame.height / 2)), "Send sits on the card's time row.").toBeLessThan(12)
   expect(sendFrame.x, 'Send follows the time, on the right.').toBeGreaterThan(timeFrame.x + timeFrame.width)
+  const cardBounds = (await readyCard.boundingBox())!
+  expect(cardBounds.x + cardBounds.width - sendFrame.x - sendFrame.width).toBeLessThanOrEqual(18)
   expect(sendFrame.width, `Send's target is wider than its 10-point arrow: ${JSON.stringify(sendFrame)}.`).toBeGreaterThanOrEqual(24)
   expect(sendFrame.height, `Send's target is taller than its 10-point arrow: ${JSON.stringify(sendFrame)}.`).toBeGreaterThanOrEqual(24)
   for (const [dx, dy] of [[0.3, 0.3], [0.5, 0.5], [0.9, 0.15], [0.5, 0.95]]) {

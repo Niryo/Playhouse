@@ -755,6 +755,10 @@ test('test_queued_follow_up_edits_and_enters_conversation_at_dispatch', { annota
       await expect(page.getByTestId(`${action}-queued-message-${queuedID}`), `The row should show its ${action} action directly.`).toBeVisible()
     }
     await expect(page.getByTestId(`queued-message-more-${queuedID}`), 'Row actions replace the more-actions menu.').toHaveCount(0)
+    if (process.platform === 'darwin') for (const action of ['steer', 'edit', 'copy', 'remove']) {
+      const icon = page.getByTestId(`${action}-queued-message-${queuedID}`).locator('[data-icon]').first()
+      await expect(icon).toHaveCSS('background-color', 'rgb(0, 122, 204)')
+    }
     await attachScreenshot(page, EDITS, 'Queued follow-up rows with direct actions')
     await attachElementScreenshot(page.getByTestId('queued-follow-ups'), EDITS, 'Queued follow-up row actions')
 

@@ -51,7 +51,7 @@
     if (!wrapped) return ''
     const flex = flexibility({ ...node, props: { ...prop, width: undefined, height: undefined, fillWidth: undefined,
       fillHeight: undefined, maxWidth: undefined, maxHeight: undefined } }, parent)
-    return css(flex.width && 'flex:1 1 auto;min-width:0', flex.height && 'align-self:stretch;min-height:0', 'max-width:100%;max-height:100%')
+    return css(flex.width && 'flex:1 1 auto;min-width:0', flex.height && 'align-self:stretch;min-height:0', 'max-width:100%;max-height:100%', axis === 'v' && !flex.width && prop.width != null && 'min-width:min-content')
   })
 
   /** Where the children sit across the axis (align-items) and along it (justify-content). */
@@ -112,9 +112,6 @@
   let formHovering = $state(false)
   /** A plain stack holding a width-greedy leaf (a Meter, a TextField) takes the width its parent offers. */
   const greedy = $derived(greedyWidth(node) ? (parent === 'h' ? 'flex:1 1 0;min-width:0' : parent === 'v' ? 'align-self:stretch' : '') : '')
-  /** A row holding a Spacer is flexible across its column, as SwiftUI's is. */
-  const spread = $derived(axis === 'h' && parent === 'v' && prop.width == null && prop.maxWidth == null &&
-    atomChildren(node).some(child => child.type === 'Spacer') ? 'align-self:stretch' : '')
   /** onHover: raised once as the pointer enters the stack (true) and once as it leaves (false), as SwiftUI's onHover. */
   const dispatch = getDispatch()
   let hovered = false
@@ -150,14 +147,15 @@
   <!-- The frame is a box around the hugging stack, which it places at frameAlign. -->
   <div class="ph-atom frame" data-atom={atom} {...accessibility(prop)} {role} data-scroll-id={prop.scrollID}
     onpointerenter={() => hover(true)} onpointerleave={() => hover(false)}
-    style={css(surfaceStyle, frameStyle(prop, { axis: parent, stretchAlignment: surface ? 'center' : undefined, minIncludesPadding: surface }), text, collapsed)}>
+    style={css(surfaceStyle, greedy, axis === 'v' && parent === 'v' && prop.height == null && prop.maxHeight == null &&
+      flexibility(node, parent).height && 'flex-grow:1', frameStyle(prop, { axis: parent, stretchAlignment: surface ? 'center' : undefined, minIncludesPadding: surface }), text, collapsed)}>
     <div class="stack" class:adaptive style={css(layout, grow)}><AtomChildren nodes={node.children} /></div>
     <AtomOutline {atom} />
   </div>
 {:else}
   <div class="ph-atom stack" class:adaptive data-atom={atom} {role} data-scroll-id={prop.scrollID} {...accessibility(prop)}
     onpointerenter={() => hover(true)} onpointerleave={() => hover(false)}
-    style={css(layout, placement, surfaceStyle, greedy, spread, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
+    style={css(layout, placement, surfaceStyle, greedy, frameStyle(prop, { axis: parent, stretchAlignment: 'center', minIncludesPadding: surface }), text, collapsed)}>
     <AtomChildren nodes={node.children} />
     <AtomOutline {atom} />
   </div>

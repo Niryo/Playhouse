@@ -64,7 +64,11 @@
     })
   })
   // The board and what opens over it take the main window's tint (tokens.css), as the native scene sets it.
-  document.documentElement.dataset.window = 'main'
+  onMount(() => {
+    const syncFocus = (active: boolean) => document.documentElement.toggleAttribute('data-inactive', !active)
+    syncFocus(document.hasFocus())
+    return window.playhouse.onBoardFocus(syncFocus)
+  })
   onMount(() => {
     client.mount()
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
