@@ -320,6 +320,50 @@ final class PlayhouseUITests: XCTestCase {
     Playhouse.render(h(Probe));
     """
 
+    /// The same shell plugin the CLI case renders headlessly (`PLUGIN_SHELL_SOURCE`).
+    static let pluginShellSource = """
+    function ShellRunner() {
+      var props = Playhouse.useProps();
+      var greeting = React.useState("loading");
+      var status = React.useState("idle");
+      function report(promise) {
+        promise.then(function (text) { status[1](text); }, function (error) { status[1]("error: " + error.code); });
+      }
+      React.useEffect(function () {
+        Playhouse.shell.run("cat greeting.txt; echo ran >> runs.txt", { cwd: FOLDER })
+          .then(function (r) { greeting[1](r.stdout.trim()); }, function (error) { greeting[1]("error: " + error.code); });
+      }, []);
+      return h(Stack, { spacing: 6 },
+        h(Text, { testID: "shell-greeting" }, greeting[0]),
+        h(Text, { testID: "shell-status" }, status[0]),
+        h(Text, { testID: "shell-background" }, (props.state || {}).answer || "not asked"),
+        h(Button, { testID: "shell-values", onPress: function () {
+          report(Playhouse.shell.run('printf "%s, %s, " "$1" "$GREETING"; cat', { args: ["a b $(exit 9)"], env: { GREETING: "hi" }, stdin: "piped" })
+            .then(function (r) { return r.stdout; }));
+        } }, h(Text, null, "Values")),
+        h(Button, { testID: "shell-fail", onPress: function () {
+          report(Playhouse.shell.run("echo partial; echo broken >&2; exit 3")
+            .then(function (r) { return r.exitCode + " " + r.stdout.trim() + " " + r.stderr.trim(); }));
+        } }, h(Text, null, "Fail")),
+        h(Button, { testID: "shell-write", onPress: function () {
+          report(Playhouse.shell.run('echo "$1" > made.txt', { args: ["made by bash"], cwd: FOLDER }).then(function (r) { return "wrote " + r.exitCode; }));
+        } }, h(Text, null, "Write")),
+        h(Button, { testID: "shell-timeout", onPress: function () {
+          report(Playhouse.shell.run("sleep 60 & echo $! > sleeper.txt; wait", { cwd: FOLDER, timeout: 1 }).then(function () { return "finished"; }));
+        } }, h(Text, null, "Timeout")),
+        h(Button, { testID: "shell-invalid", onPress: function () {
+          report(Playhouse.shell.run("pwd", { cwd: FOLDER + "/missing" }).then(function () { return "ran"; }));
+        } }, h(Text, null, "Invalid")),
+        h(Button, { testID: "shell-ask", onPress: function () { report(Playhouse.setState("ask", "background").then(function () { return "asked"; })); } }, h(Text, null, "Ask")));
+    }
+    Playhouse.service.on("plugin.stateChanged", async function (e) {
+      if (e.key !== "ask") return;
+      var r = await Playhouse.shell.run('echo "$1 half"', { args: [e.value] });
+      await Playhouse.setState("answer", r.stdout.trim());
+    });
+    Playhouse.render(h(ShellRunner));
+    """
+
     /// The same fetch plugin the CLI case renders headlessly (`PLUGIN_FETCH_SOURCE`).
     static let pluginFetchSource = """
     function Fetcher() {

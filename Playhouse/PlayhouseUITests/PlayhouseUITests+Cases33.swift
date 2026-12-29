@@ -1211,7 +1211,7 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ self.isPlayhouseFrontmost }, timeout: 5), "Playhouse comes back to the front.")
     }
 
-    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown; a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes. A service whose previous timer run is still going skips that minute, so its runs never overlap, and hears the next one after it finishes. A timer sent with plugin event reaches the same services, and no domain event subscriber or mounted UI hears it.
+    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown (opening the app raises app.launched alone on macOS, so an app.focus is always a return to it); a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes. A service whose previous timer run is still going skips that minute, so its runs never overlap, and hears the next one after it finishes. A timer sent with plugin event reaches the same services, and no domain event subscriber or mounted UI hears it.
     func test_plugin_service_events_targeting_and_state() throws {
         try writeInstalledPlugin("bad-events", source: Self.serviceQuietPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["app.focus", "app.focus", "nope"], "mcpTools": ["slack_read"]])
@@ -1274,21 +1274,6 @@ Playhouse.render(h(DMs));
                        "Only valid, enabled plugins with events have a background half.")
 
         func focusCount(_ id: String = "focus-service") -> Int { ((try? pluginState(id))?["focused"] as? Int) ?? 0 }
-        // The launch's own focus may run first; once any trailing run is over, start from a known count.
-        refocusApp()
-        XCTAssertTrue(waitUntil({ focusCount() >= 1 }, timeout: 20), "The window's focus reaches the service.")
-        // A trailing run restarts the cooldown, so wait until the count holds still past one.
-        var base = focusCount()
-        for _ in 0..<6 {
-            RunLoop.current.run(until: Date().addingTimeInterval(5.5))
-            let now = focusCount()
-            if now == base { break }
-            base = now
-        }
-        XCTAssertNil(try pluginState("other-service")["focused"], "A plugin whose manifest doesn't list app.focus isn't woken by it.")
-        XCTAssertNil(try pluginState("headless-service")["focused"])
-        // Two quick activations: one run at once, one trailing run after the cooldown, no more.
-        // Each must reach the daemon as its own app.focus, or the collapse below can't be judged.
         func focusTimeline() -> [String] {
             ((try? diagnosticEvents()) ?? []).compactMap { event in
                 let kind = event["event"] as? String
@@ -1299,6 +1284,25 @@ Playhouse.render(h(DMs));
             }
         }
         func publishedCount() -> Int { focusTimeline().filter { $0.hasPrefix("plugin.event.published") }.count }
+        // Opening the app is app.launched; app.focus waits for a return to it.
+        XCTAssertTrue(waitUntil({ ((try? self.diagnosticEvents()) ?? []).contains { $0["event"] as? String == "plugin.event.published" && $0["name"] as? String == "app.launched" } }, timeout: 10),
+                      "The launch reaches the daemon.")
+        XCTAssertEqual(focusTimeline(), [], "The launch raises no app.focus.")
+        refocusApp()
+        XCTAssertTrue(waitUntil({ focusCount() >= 1 }, timeout: 20), "The window's focus reaches the service.")
+        // A trailing run restarts the cooldown, so wait until the count holds still past one.
+        var base = focusCount()
+        for _ in 0..<6 {
+            RunLoop.current.run(until: Date().addingTimeInterval(5.5))
+            let now = focusCount()
+            if now == base { break }
+            base = now
+        }
+        XCTAssertEqual(base, 1, "One return to the app is one focus: \(focusTimeline())")
+        XCTAssertNil(try pluginState("other-service")["focused"], "A plugin whose manifest doesn't list app.focus isn't woken by it.")
+        XCTAssertNil(try pluginState("headless-service")["focused"])
+        // Two quick activations: one run at once, one trailing run after the cooldown, no more.
+        // Each must reach the daemon as its own app.focus, or the collapse below can't be judged.
         let publishedBefore = publishedCount()
         // The second activation waits for the first to reach the app: two switches 40 ms apart
         // once landed before the first one finished, so the app never resigned and re-became active.

@@ -342,6 +342,7 @@ enum PlayhouseBridgeDaemonMain {
         BridgeBackgroundWork.onEndInstallWork = { lifecycle.finishWork() }
         #endif
         lifecycle.beforeIdleExit = {
+            PluginShell.stopRunningBeforeExit()
             let finished = DispatchSemaphore(value: 0)
             Task { @MainActor in
                 await CodexAppServerClient.stopIdleSharedServersBeforeExit()

@@ -245,7 +245,7 @@ extension LinuxUIFixture {
         try assert(try cli(["epic", "create", "--title", "Crowded"])["colorIndex"] as? Int == 2, "With every color taken, a new epic repeats the next one")
     }
 
-    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
+    // case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. A member given a repeating schedule is off the board, so its epic neither lists nor counts it until the schedule is removed, and deleting the epic with its Backlog tasks keeps it scheduled, with no epic. An epic marked done without its repeating schedule returns to the Backlog, needing a new Mark Done, once that schedule becomes a task again. Deleting an unknown epic is rejected.
     func test_epic_delete_keeps_or_deletes_its_tasks() throws {
         try launchApp()
         let kept = try ["Kept task one", "Kept task two"].map { try createTask($0) }

@@ -73,8 +73,12 @@
     })()
   })
 
-  /** DoneArchiveModel.pullRequests: Create PR(s) while a repository awaits one, then every linked pull request. */
+  /**
+   * DoneArchiveModel.pullRequests: Create PR(s) while a repository awaits one, then every linked pull
+   * request. Only a task with repositories has pull request actions (DoneArchiveModel.Row).
+   */
   function pullRequests(task: Task) {
+    if (!task.worktrees.length) return undefined
     const awaiting = task.worktrees.filter(record => record.awaitsPullRequest)
     const started = task.worktrees.filter(record => !record.isPending)
     const linked = task.worktrees.some(record => record.pullRequestNumber !== undefined && record.pullRequestURL !== undefined)
