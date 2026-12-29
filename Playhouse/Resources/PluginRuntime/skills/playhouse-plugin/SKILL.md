@@ -101,6 +101,23 @@ It uses these globals:
   `"task.rename"`, `"task.move"`, `"conversation.send"` and `"settings.get"`.
   `"plugin.render"` is refused.
   A failure rejects with an Error that has `code` and `message`.
+- `Playhouse.shell.run(command, {args, cwd, env, stdin, timeout})`, which runs
+  a bash command as the user, from any placement and in the background half, and
+  resolves `{stdout, stderr, exitCode, truncated}`. A failing command also
+  resolves, so check `exitCode`. Pass titles, paths and any other value through
+  `args` and use them quoted as `"$1"`, `"$2"`; never build them into the
+  command, where bash would evaluate them. `cwd` is an absolute folder (the home
+  folder by default; a task's worktree is `repositories[0].worktreePath`),
+  `stdin` is text, and `timeout` is in seconds (60 by default, 600 at most).
+  It rejects with `timeout`, `invalid_argument`, or, while the plugin is
+  validated, `unavailable`, so handle the rejection. Prefer `Playhouse.bridge`
+  for anything Playhouse itself does, and ask the user (`Playhouse.ui.confirm`
+  where it works, else a button) before a command that deletes or publishes.
+
+  ```js
+  Playhouse.shell.run('git log --oneline -n "$1"', { args: ["5"], cwd: props.repositories[0].worktreePath })
+    .then(function (r) { setLog(r.exitCode === 0 ? r.stdout : r.stderr); }, function (error) { setLog(error.message); });
+  ```
 - `Playhouse.setState(key, value)`, which saves one of the plugin's own values
   (any JSON value; `null` removes it) across launches and returns a Promise.
   The saved values come back as `Playhouse.props.state` in every mounted copy
@@ -301,7 +318,8 @@ The same `index.js` holds both halves:
   The handler gets `{name, payload}` with the payload's fields beside them and
   may return a Promise. Each event runs in a fresh copy of the script with the
   plugin's props (`plugin` and `state`), then is thrown away: keep everything
-  between events in `Playhouse.setState`. `Playhouse.bridge` and `fetch` work;
+  between events in `Playhouse.setState`. `Playhouse.bridge`,
+  `Playhouse.shell.run` and `fetch` work;
   `Playhouse.ui` calls reject with `unavailable`. `app.focus` runs at most once
   per 20 seconds. A `plugin.stateChanged` reaches only the plugin whose state
   changed, so the two halves talk through state: the background half saves,
@@ -343,7 +361,10 @@ It reports the handlers' bridge calls, the state they wrote and their errors.
 `mcp.call` and `agent.run` reject with `unavailable` there unless you fake
 them with `--mock 'mcp.call={"content":[…]}'`, `--mock
 'mcp.call:<tool>={…}'` or `--mock 'agent.run={"runID":"r1"}'`; `plugin render`
-takes the same `--mock`.
+takes the same `--mock`. `Playhouse.shell.run` runs its commands for real in
+both, and in the editor's preview, so give `--mock
+'shell.run={"stdout":"…","stderr":"","exitCode":0,"truncated":false}'` for one
+that changes something.
 
 ## 3. Check the draft
 
