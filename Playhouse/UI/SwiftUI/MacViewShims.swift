@@ -338,8 +338,14 @@ package struct PHPressArea: NSViewRepresentable {
     }
 }
 
-/// A pointer location that stays in the same coordinate space while a sheet moves.
+/// A pointer location that stays in the same coordinate space while a sheet moves. During a
+/// mouse event it's where that event happened: the live pointer may already be further along,
+/// so mixing it with the event's own translation would lose part of a drag.
 package func phScreenPointerLocation() -> CGPoint {
+    if let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type),
+       let location = event.cgEvent?.location, let primary = NSScreen.screens.first {
+        return CGPoint(x: location.x, y: location.y - primary.frame.height)
+    }
     let location = NSEvent.mouseLocation
     return CGPoint(x: location.x, y: -location.y)
 }
