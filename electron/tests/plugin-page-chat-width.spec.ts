@@ -84,7 +84,7 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   const lastBottom = async () => { const last = await box('conversation-todo-14'); return last.y + last.height }
   expect(await lastBottom(), "The wrapped list is taller than the messages' area.").toBeGreaterThan(area!.y + area!.height)
   const replyBox = await reply().boundingBox()
-  await page.mouse.move(firstTodo.x + 60, firstTodo.y + 30)
+  await page.mouse.move(firstTodo.x + 60, area!.y + area!.height / 2)
   await page.mouse.wheel(0, 4_000)
   await expect.poll(lastBottom, { message: 'The list scrolls to its last todo.' }).toBeLessThanOrEqual(area!.y + area!.height)
   expect(await reply().boundingBox(), 'The messages stay in place while the list scrolls.').toEqual(replyBox)
@@ -108,7 +108,7 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   await attachScreenshot(page, CASE, 'page-todos-wider')
   const scrollTop = () => scrollView(page).evaluate(element => element.scrollTop)
   const before = await scrollTop(), list = await box('conversation-todos')
-  await page.mouse.move(list.x + list.width / 2, list.y - 12)
+  await page.mouse.move(list.x + list.width / 2, (await box('conversation-todos-collapse')).y + 10)
   await page.mouse.wheel(0, -300)
   await expect.poll(scrollTop, { message: 'The space above the list scrolls the messages.' }).toBeLessThan(before - 100)
 

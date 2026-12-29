@@ -370,6 +370,7 @@ extension TaskConversationView {
     package var pageChatToolbar: some PHView {
         AtomStack(props: StackProps(axis: "h", spacing: 10), common: AtomCommon(paddingY: 6)) {
             if task.isStandaloneChat { pageChatHistoryControls }
+            else if task.repositoryWorktrees.isEmpty && !isReadOnly { repositoryBadges }
             AtomSpacer(props: SpacerProps(minLength: 0))
             AtomText(props: TextProps(text: "Drop here to add to the draft", size: 12, color: "secondary"),
                      common: AtomCommon(testID: "page-chat-drop", padding: 8))

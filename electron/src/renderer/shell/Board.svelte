@@ -119,7 +119,7 @@
   const pageTaskID = $derived(pageChat?.taskID && !deleting.has(pageChat.taskID) ? pageChat.taskID : null)
   // The pane's task follows the board's list. One the board doesn't list (a recurring schedule, a
   // Done task) is read on its own at every store change. The main chat replaces a deleted task.
-  let pageTask = $state<Task>()
+  let pageTask = $state.raw<Task>()
   const listedPageTask = $derived(pageTaskID ? tasks?.find(task => task.id === pageTaskID) : undefined)
   $effect(() => { if (listedPageTask) pageTask = listedPageTask })
   $effect(() => {
@@ -446,7 +446,7 @@
           {#if !taskID}
             <ChatPanel {nav} embedded />
           {:else if task && boardInFront && nav.route.kind === 'board'}
-            {#key taskID}<TaskView bind:this={pageTaskView} {nav} {task} isNew={false} embedded expand={() => void openTaskFromPage(task.id)} active={!nav.boardCovered} {refresh} />{/key}
+            {#key taskID}<TaskView bind:this={pageTaskView} {nav} {task} isNew={false} embedded active={!nav.boardCovered} {refresh} />{/key}
           {/if}
         </div>
       </PageChatPane>

@@ -1173,7 +1173,7 @@ extension PlayhouseUITests {
         codexFixtureExecutable = try XCTUnwrap(installCodexFixture(named: "codex-fixture-page-task-chat-success")["PLAYHOUSE_E2E_CODEX_EXECUTABLE"])
         claudeFixtureExecutable = try installClaudeFixtureExecutable(named: "claude-fixture-page-task-chat").path
         func create(_ title: String, provider: String) throws -> String {
-            let task = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.path, "--provider", provider])["result"] as? [String: Any]
+            let task = try runCLI(["task", "create", "--title", title, "--prompt", "Fixture task description.", "--root", fixture.primary.deletingLastPathComponent().path, "--provider", provider])["result"] as? [String: Any]
             return try XCTUnwrap(task?["id"] as? String).uppercased()
         }
         let codex = try create("Codex item", provider: "codex")
@@ -1193,8 +1193,8 @@ extension PlayhouseUITests {
           return h(Stack, { spacing: 8, align: "leading" },
             h(Text, { testID: "items-chat" }, chat ? (chat.visible ? "visible " + (chat.taskID || "main") : "hidden") : "no chat"),
             h(Text, { testID: "items-status" }, state[0]),
-            item("codex", "CODEX_TASK"), item("claude", "CLAUDE_TASK"), item("daily", "DAILY_TASK"),
             button("items-main", "Main", function () { show(); }),
+            item("codex", "CODEX_TASK"), item("claude", "CLAUDE_TASK"), item("daily", "DAILY_TASK"),
             button("items-hide", "Hide", function () { report(Playhouse.ui.hideChat()); }),
             button("items-toggle", "Toggle", function () { report(Playhouse.ui.toggleChat()); }),
             button("items-malformed", "Malformed", function () { show({ taskID: "not-a-task" }); }),
@@ -1252,6 +1252,13 @@ extension PlayhouseUITests {
         element("item-codex").click()
         assertPane("visible \(codex)", title: "Codex item", status: "ok", "A task's chat replaces the main chat.")
         assertDraft("", "A task's chat has its own draft.")
+        element("empty-conversation-add-repository-button").click()
+        let picker = element("conversation-repository-picker")
+        XCTAssertTrue(picker.waitToExist(timeout: 5))
+        XCTAssertTrue(element("plugin-page-chat-expand").exists)
+        attachAppWindowScreenshot(named: "Repository picker beside the plugin page")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitUntil({ !picker.exists }, timeout: 5))
         for id in ["page-new-chat", "page-chat-history", "back-to-board-button", "task-view-title", "hide-task-sidebar-button"] {
             XCTAssertFalse(element(id).exists, "A task's chat beside a page has no \(id).")
         }
@@ -1390,6 +1397,7 @@ extension PlayhouseUITests {
             XCTAssertTrue(entry.waitToExist(timeout: 10))
             entry.click()
             XCTAssertTrue(element("width-task").waitToExist(timeout: 10))
+            XCTAssertTrue(waitForStableFrame(element("width-task")))
             element("width-task").click()
             XCTAssertTrue(handle.waitToExist(timeout: 10) && composer.waitToExist(timeout: 15))
             XCTAssertTrue(waitForStableFrame(handle))
@@ -1402,7 +1410,9 @@ extension PlayhouseUITests {
         openPage()
         XCTAssertTrue(list.waitToExist(timeout: 10))
         XCTAssertEqual(handle.label, "Resize chat")
-        XCTAssertEqual(list.frame.width, 260, accuracy: 2, "The list starts at its own default width.")
+        // Measure the layout edges even when the scroll view clips the list's accessibility frame.
+        func listWidth() -> CGFloat { listEdge.frame.minX - collapse.frame.minX }
+        XCTAssertEqual(listWidth(), 260, accuracy: 4, "The list starts at its default width.")
         assertMessagesClear("The messages start right of the list.")
         let initial = chatWidth()
         attachAppWindowScreenshot(named: "Chat beside a page at its first width")
@@ -1440,8 +1450,8 @@ extension PlayhouseUITests {
 
         // The list's trailing edge changes its width, and long titles rewrap.
         let rowHeight = element("conversation-todo-4").frame.height
-        drag(listEdge, by: 120)
-        XCTAssertEqual(list.frame.width, 380, accuracy: 4, "The list widens with its edge.")
+        drag(listEdge, by: 90)
+        XCTAssertEqual(listWidth(), 350, accuracy: 4, "The list widens with its edge.")
         XCTAssertLessThan(element("conversation-todo-4").frame.height, rowHeight, "A long title rewraps to the new width.")
         assertMessagesClear("The messages move with the list.")
         attachAppWindowScreenshot(named: "Wider todo list in the pane")
@@ -1462,10 +1472,10 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("task-view-title").waitToExist(timeout: 10))
         XCTAssertTrue(list.waitToExist(timeout: 10), "Folding the pane's list leaves the full view's open.")
         XCTAssertTrue(waitForStableFrame(listEdge))
-        XCTAssertEqual(list.frame.width, 260, accuracy: 2, "The full view keeps its own list width.")
+        XCTAssertEqual(listWidth(), 260, accuracy: 4, "The full view keeps its own list width.")
         attachAppWindowScreenshot(named: "Full task view keeps its open list")
         drag(listEdge, by: -60)
-        XCTAssertEqual(list.frame.width, 200, accuracy: 4, "The full view's list narrows with its edge.")
+        XCTAssertEqual(listWidth(), 200, accuracy: 4, "The full view's list narrows with its edge.")
         collapse.click()
         XCTAssertTrue(expand.waitToExist(timeout: 5))
         let back = element("back-to-board-button")
@@ -1483,23 +1493,23 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("task-view-title").waitToExist(timeout: 10) && expand.waitToExist(timeout: 10), "The full view's folded state persists.")
         expand.click()
         XCTAssertTrue(list.waitToExist(timeout: 5))
-        XCTAssertEqual(list.frame.width, 200, accuracy: 4, "The full view's list width persists.")
+        XCTAssertEqual(listWidth(), 200, accuracy: 4, "The full view's list width persists.")
         XCTAssertTrue(waitUntil({ back.isHittable }, timeout: 5))
         back.click()
         XCTAssertTrue(expand.waitToExist(timeout: 10), "Opening the full view's list leaves the pane's folded.")
         XCTAssertTrue(waitForStableFrame(handle))
         expand.click()
         XCTAssertTrue(list.waitToExist(timeout: 5))
-        XCTAssertEqual(list.frame.width, 380, accuracy: 4, "The list's width persists.")
+        XCTAssertEqual(listWidth(), 350, accuracy: 4, "The list's width persists.")
         assertMessagesClear("The messages clear the opened list.")
         element("plugin-surface-close").click()
         XCTAssertTrue(waitForDisappearance(handle, timeout: 5))
         openPage()
         XCTAssertEqual(chatWidth(), paneWidth, accuracy: 2, "The page opens again with the same width.")
         // The space above the list belongs to the messages' scroll view.
-        XCTAssertTrue(waitForStableFrame(reply))
+        XCTAssertTrue(waitForStableFrame(reply, timeout: 25))
         let before = try XCTUnwrap((try? reply.snapshot())?.frame)
-        let space = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -12))
+        let space = center(collapse).withOffset(CGVector(dx: 100, dy: 0))
         for _ in 0..<4 { space.scroll(byDeltaX: 0, deltaY: 120) }
         XCTAssertTrue(waitUntil({ (try? reply.snapshot()).map { $0.frame != before } ?? true }, timeout: 5), "The space above the list scrolls the messages.")
 

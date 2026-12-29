@@ -528,6 +528,7 @@ package final class PlayhouseBridgeRuntime {
                         throw BridgeCommandError(code: "invalid_argument", message: "schedule tick takes no --now outside the test harness.")
                     }
                     let tickTime = now ?? .now
+                    PluginServiceHost.tick(at: tickTime, store: container.storeURL)
                     // A turn the startup scan had to leave (another process still held it, or
                     // its task couldn't be read) is followed here once it can be, so its task
                     // doesn't stay In Progress with nothing driving it.
