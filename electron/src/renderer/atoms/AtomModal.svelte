@@ -34,7 +34,7 @@
   const frame = $derived(frameStyle({ ...prop, width: undefined, height: undefined }, { axis }))
   const sheetSize = $derived(css(typeof prop.width === 'number' && `width:${prop.width}px`, typeof prop.height === 'number' && `height:${prop.height}px`))
 
-  /** The sheet takes the keyboard itself, as a macOS sheet does, so no control shows a focus ring on opening. */
+  /** Initial focus prefers the editable field, then a button, then the sheet itself. */
   let sheet = $state<HTMLElement | null>(null)
 
   function dismiss() {
@@ -52,7 +52,10 @@
     <Dialog.Overlay class="ph-modal-backdrop" />
     <Dialog.Content class="ph-modal" interactOutsideBehavior="ignore" escapeKeydownBehavior={dismissible ? 'close' : 'ignore'}
       aria-label={title ?? prop.label} data-testid={prop.testID || undefined} {...{ 'aria-description': prop.hint }}
-      tabindex={-1} bind:ref={sheet} onOpenAutoFocus={event => { event.preventDefault(); sheet?.focus() }}
+      tabindex={-1} bind:ref={sheet} onOpenAutoFocus={event => { event.preventDefault(); const field = sheet?.querySelector<HTMLInputElement>('input:not(:disabled):not([type=hidden])')
+        const target = field ?? sheet?.querySelector<HTMLElement>('button:not(:disabled)') ?? sheet
+        target?.focus({ preventScroll: true })
+        if (field?.type === 'text') field.select() }}
       onCloseAutoFocus={event => event.preventDefault()}>
       <div class="ph-modal-column" style={css(`gap:${spacing}px`, `padding:${inset}px`, sheetSize)}>
         {#if title != null}
@@ -71,16 +74,17 @@
 <style>
   .modal-presenter { display: flex; flex-direction: column; align-items: flex-start; }
   :global(.ph-modal-backdrop) {
-    position: fixed; inset: 0; z-index: 900; background: var(--ph-modal-backdrop);
+    position: fixed; inset: 0; z-index: 900; background: var(--ph-sheet-backdrop);
     animation: ph-modal-fade var(--ph-duration-base) var(--ph-ease-standard);
   }
   :global(.ph-modal) {
     position: fixed; left: 50%; top: 50%; z-index: 901; translate: -50% -50%; max-width: calc(100vw - 40px);
-    max-height: calc(100vh - 40px); overflow: auto; border-radius: var(--ph-radius-large); background: var(--ph-color-window);
+    max-height: calc(100vh - 40px); overflow: auto; border-radius: 24px; background: light-dark(#f6f6f7, #24282a);
     color: var(--ph-color-primary); outline: none;
-    box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 16px 48px rgb(0 0 0 / 0.3);
+    box-shadow: inset 0 0 0 1px light-dark(#0002, #fff3), 0 0 0 1px #0008, 0 16px 48px rgb(0 0 0 / 0.3);
     animation: ph-modal-in var(--ph-duration-base) var(--ph-ease-out);
   }
+  :global(.ph-modal button:focus) { outline: 3px solid var(--ph-focus-ring-color); }
   :global(.ph-modal-column) { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; }
   :global(.ph-modal-content) { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; }
   @keyframes -global-ph-modal-fade { from { opacity: 0; } }

@@ -187,7 +187,12 @@ function openCatalog() {
     catalog.focus()
     return catalog
   }
-  catalog = createWindow('catalog', { title: 'Plugin Catalog', width: 1000, height: 760, minWidth: 720, minHeight: 480 })
+  catalog = createWindow('catalog', {
+    title: 'Plugin Catalog', width: 1000, height: 760, minWidth: 720, minHeight: 480,
+    ...(process.platform === 'darwin' ? {
+      titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 19, y: 19 }, backgroundColor: '#ffffff'
+    } : {})
+  })
   return catalog
 }
 

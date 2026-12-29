@@ -7,24 +7,18 @@
   move through each list.
 -->
 <script lang="ts">
-  import { QueryClient, createQuery } from '@tanstack/svelte-query'
   import { onMount, type Component } from 'svelte'
   import type { CatalogRender } from '../../api'
   import { setContainers } from '../atoms/state.svelte'
-  import { applyTheme } from '../design/theme'
+  import PHIcon from '../design/PHIcon.svelte'
+  import { applyTheme, currentPlatform } from '../design/theme'
   import AtomPage from './AtomPage.svelte'
   import { examples } from './examples'
 
-  const client = new QueryClient()
-  const settings = createQuery(() => ({
-    queryKey: ['settings'], queryFn: () => window.playhouse.settings(), refetchInterval: 15000, retry: 1
-  }), () => client)
-  $effect(() => { if (settings.data?.appearance) applyTheme(settings.data.appearance) })
-  onMount(() => {
-    client.mount()
-    const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries({ queryKey: ['settings'] }))
-    return () => { unsubscribe(); client.unmount() }
-  })
+  // The native catalog is an independent light reference window.
+  const mac = currentPlatform() === 'darwin'
+  let collapsed = $state(false)
+  applyTheme('light')
 
   // The atoms, their props and the container atoms, as the daemon's plugin runtime reports them.
   let catalog = $state<CatalogRender | undefined>()
@@ -74,7 +68,15 @@
     onkeydown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); pick(id) } }}>{title}</div>
 {/snippet}
 
-<div class="catalog">
+<div class="catalog" class:mac class:collapsed>
+  {#if mac}
+    <header data-testid="catalog-title-bar">
+      <button aria-label="Toggle sidebar" aria-expanded={!collapsed} onclick={() => collapsed = !collapsed}>
+        <PHIcon name="sidebar.left" size={17} />
+      </button>
+      Plugin Catalog
+    </header>
+  {/if}
   <nav aria-label="Plugin Catalog">
     <h1 id="catalog-atoms">Atoms</h1>
     <div role="listbox" tabindex="-1" aria-labelledby="catalog-atoms" bind:this={atomList}
@@ -103,10 +105,20 @@
 <style>
   /* The catalog paints its own window rather than styling body, which the board's stylesheet shares. */
   .catalog {
-    position: fixed; inset: 0; display: grid; grid-template-columns: 190px 1fr; background: var(--ph-color-window);
+    position: fixed; inset: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); background: light-dark(white, #1d1d1d);
     color: var(--ph-color-primary); font: 13px / var(--ph-line-height) var(--ph-font-system);
   }
-  nav { border-right: 1px solid var(--ph-color-separator); overflow: auto; padding: 10px; background: var(--ph-color-panel); }
+  .catalog.mac { grid-template-rows: 52px minmax(0, 1fr); }
+  .catalog.collapsed { grid-template-columns: 1fr; }
+  .collapsed nav { display: none; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 26px; padding-left: 157px;
+    color: #474747; font-size: 15px; font-weight: 600; user-select: none; -webkit-app-region: drag; }
+  header button { display: grid; place-items: center; width: 34px; height: 30px; border: none; border-radius: 8px;
+    background: transparent; color: inherit; -webkit-app-region: no-drag; }
+  header button:hover { background: #0001; }
+  .mac:not(.collapsed) header { background: linear-gradient(to right, #e3f8ff 0, #eff5fa 200px, transparent 200px); }
+  .catalog :global(*) { scrollbar-width: none; }
+  nav { overflow: auto; padding: 10px; background: light-dark(#eff5fa, #292a2c); border-radius: 0 0 18px 18px; box-shadow: 1px 3px 14px #0002; }
   h1 { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); margin: 4px 0 4px 8px; }
   h1.section { margin-top: 12px; }
   [role='option'] {

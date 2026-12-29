@@ -312,7 +312,7 @@
 </script>
 
 <div class="board">
-  <header class="header">
+  <header class="header" class:covered={openBoardPlugin?.presentation === 'page'}>
    <div class="header-row" role="group" aria-label="Kanban header" data-testid="kanban-header">
     <div class="branding">
       <img class="logo" src={logo} alt="Playhouse logo" width="50" height="50" draggable="false">
@@ -443,6 +443,7 @@
   .plugin-layer > :global(*) { flex: 1 1 auto; }
   .plugin-base { width: 100%; height: 100%; }
   .board { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--ph-color-window); }
+  .header.covered { display: none; }
   .header-row { display: flex; align-items: center; gap: 24px; }
   .actions { display: flex; align-items: center; gap: 14px; }
   .header {

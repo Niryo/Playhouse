@@ -1,3 +1,4 @@
+import { captureCatalogFrame } from './support/catalog'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expectRenderErrors, isSelected, openCatalog, selectAtom, showInCatalog } from './support/catalog'
@@ -338,7 +339,9 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   expect(await pluginText(value)).toBe('Value: 1767261600')
   // The native case clicks at 13% and 71% across the field, on its month and hour; the Electron
   // field's parts are spin buttons, so it clicks those parts by role.
+  const calendar = picker.getByRole('group', { name: 'Calendar' })
   await picker.getByRole('spinbutton', { name: 'Month', exact: true }).click()
+  await expect(calendar).toBeVisible()
   await catalog.keyboard.press('ArrowUp')
   await expect.poll(() => pluginText(value), { timeout: 5_000, message: 'Editing the date portion raises onChange.' }).not.toBe('Value: 1767261600')
   await expect.poll(() => fieldValues(date), { timeout: 5_000, message: 'The date-only field updates to the edited date.' }).not.toBe(dateBefore)
@@ -347,6 +350,12 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   await catalog.keyboard.press('ArrowUp')
   await expect.poll(() => pluginText(value), { timeout: 5_000, message: 'Editing the time portion raises onChange.' }).not.toBe(dateValue)
   await expect.poll(() => fieldValues(time), { timeout: 5_000, message: 'The time-only field updates to the edited time.' }).not.toBe(timeBefore)
+  await expect(picker.getByRole('group', { name: 'Calendar' })).toBeVisible()
   await attachScreenshot(catalog, PROPS_CASE, 'DatePicker atom: date and time, date and time fields')
+  await captureCatalogFrame(app, catalog, PROPS_CASE, 'framed-stack')
+  const beforeDay = await pluginText(value)
+  await calendar.getByRole('button', { name: '15', exact: true }).click()
+  await expect(calendar).toBeHidden()
+  await expect.poll(() => pluginText(value)).not.toBe(beforeDay)
 
 })
