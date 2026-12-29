@@ -167,9 +167,10 @@ function runScriptLaunchRules(playhouse: Playhouse, primary: Record<string, stri
   }
   const runScript = readFileSync(join(repositoryRoot, 'scripts/run.sh'), 'utf8')
   const relaunchStop = 'terminate_running_playhouse "now that the new build is ready"'
-  expect(runScript, 'run.sh must clear inherited bridge overrides right before it opens the app.').toContain('playhouse_clear_inherited_bridge_overrides\nopen -n')
+  expect(runScript).toContain('exec node_modules/.bin/electron .')
+  expect(runScript, 'run.sh must clear inherited bridge overrides right before it opens the app.').toContain('playhouse_clear_inherited_bridge_overrides\nif [[ "$mode" != --electron ]]; then\n  open -n')
   expect(runScript, 'run.sh must stop a daemon started from the previous build right before it opens the app.')
-    .toContain(`${relaunchStop}\nplayhouse_clear_inherited_bridge_overrides\nopen -n`)
+    .toContain(`${relaunchStop}\nplayhouse_clear_inherited_bridge_overrides\nif [[ "$mode" != --electron ]]; then\n  open -n`)
   const buildIndex = runScript.indexOf('xcodebuild build')
   expect(buildIndex).toBeGreaterThanOrEqual(0)
   expect(buildIndex, "run.sh must stop the previous build's processes after xcodebuild finishes.").toBeLessThan(runScript.indexOf(relaunchStop))
