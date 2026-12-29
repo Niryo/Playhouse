@@ -229,7 +229,7 @@ export function rawInputTree(state: RawInputState, actions: RawInputActions): { 
       b.keyed(`raw-input-text-${state.agent ?? ''}#${state.selected}`, 'Scroll', { testID: 'raw-input-text', fillHeight: true }, [
         b.node('Stack', { spacing: 0, align: 'leading', paddingTrailing: 8, fillWidth: true }, pane.lines.map(line =>
           b.keyed(`line-${line.id}`, 'Stack', { axis: 'h', spacing: 10, align: 'top', combine: true, testID: line.number != null ? `raw-input-text-line-${line.number}` : undefined, fillWidth: true }, [
-            text(line.number != null ? String(line.number) : '', { size: 11, design: 'monospaced', color: 'tertiary', width: 52, frameAlign: 'trailing' }),
+            text(line.number != null ? String(line.number) : '', { size: 11, design: 'monospaced', color: 'tertiary', lineLimit: 1, width: 52, frameAlign: 'trailing' }),
             text(line.text || ' ', { size: 11, design: 'monospaced', selectable: true, fillWidth: true })
           ])))
       ], event => { if (event === 'onEndReached') actions.loadMoreText() }, ['onEndReached'])

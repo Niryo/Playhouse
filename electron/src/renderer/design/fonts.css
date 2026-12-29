@@ -1,9 +1,22 @@
 /*
  * Linux draws text in the fonts the GTK app bundles (Playhouse/Resources/LinuxFonts): Inter for
- * the system font and JetBrains Mono, which has SF Mono's advance, for the monospaced one.
+ * the system font and JetBrains Mono for the monospaced one.
  * typography.ts adds SF Pro's size-dependent tracking from the same metrics.json. macOS keeps
- * the system's SF Pro and SF Mono. A face loads only once text uses it.
+ * the system's SF Pro and SF Mono. Chromium reaches SF Pro as system-ui but has no name for SF Mono,
+ * so its face loads from the system's own font file. startup.ts loads a platform's faces early.
  */
+@font-face {
+  font-family: 'System SF Mono';
+  font-style: normal;
+  font-weight: 295 900;
+  src: url('file:///System/Library/Fonts/SFNSMono.ttf') format('truetype');
+}
+@font-face {
+  font-family: 'System SF Mono';
+  font-style: italic;
+  font-weight: 295 900;
+  src: url('file:///System/Library/Fonts/SFNSMonoItalic.ttf') format('truetype');
+}
 @font-face {
   font-family: 'Inter Variable';
   font-style: normal;
