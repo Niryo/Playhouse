@@ -516,7 +516,7 @@ Playhouse.render(h(Target));
   function button(id, title, action) { return h(Button, { key: id, testID: id, onPress: action }, h(Text, null, title)); }
   function item(name, taskID) {
     return h(Card, { key: name, testID: "item-" + name, label: "Item " + name, dragText: "Reference " + name,
-      onPress: function () { show({ taskID: taskID }); } }, h(Text, null, "Item " + name));
+      onPress: function () { show({ taskID: taskID }); } }, h(Text, { passThrough: true }, "Item " + name));
   }
   return h(Stack, { spacing: 8, align: "leading" },
     h(Text, { testID: "items-chat" }, chat ? (chat.visible ? "visible " + (chat.taskID || "main") : "hidden") : "no chat"),
@@ -584,6 +584,33 @@ Playhouse.render(h(Items));
         self.assertTrue(self.assert_success(self.call_cli("task", "delete", codex)[0])["deleted"])
         self.assertEqual(render("item-codex"), ("hidden", "not_found", [("showChat", False, "not_found")]))
         self.assertEqual(render("item-claude", "item-codex")[:2], (f"visible {claude}", "not_found"))
+
+    # case-contract: test_plugin_page_chat_and_todos_change_width | A mainSidebar page plugin shows the chat of a task whose agent keeps many todos, some of them done: `plugin render` records showChat for it and reports it in props.chat, while `task todo list` counts its done todos across fresh CLI reads. In the window, dragging the edge between the page and the chat changes both widths at once, keeps at least 360 points for each, and leaves props.chat as it is. The width is shared by the main chat and every task's chat, stays when the full task opens and closes, when the page closes and opens again and after a relaunch, and a narrower window narrows only what shows. The task's todo list folds, with the button above it, into a small control reading its progress (done/total), which gives the messages the whole width and opens the list again, and dragging the list's trailing edge changes its width, so long titles rewrap and the messages move with it, never under it, also in the narrowest pane. A list taller than the messages' area scrolls on its own, down to its last todo. The pane and the full task view each keep their own list width and folded state, across a relaunch too, and the space above the list still scrolls the messages.
+    def test_plugin_page_chat_and_todos_change_width(self):
+        task_id = self.assert_success(self.call_cli("task", "create", "--title", "Long checklist", "--prompt", "Fixture task description.")[0])["id"].upper()
+        titles = [f"Step {number}: compare the result with the approved plan and note each difference" for number in range(1, 15)]
+        self.assert_success(self.call_cli("task", "todo", "add", task_id, *(part for title in titles for part in ("--title", title)))[0])
+        for number in ("1", "2"):
+            self.assert_success(self.call_cli("task", "todo", "complete", task_id, number)[0])
+        self.assert_success(self.call_cli("task", "todo", "cancel", task_id, "3")[0])
+        todos = self.assert_success(self.call_cli("task", "todo", "list", task_id)[0])["todos"]
+        self.assertEqual([todo["title"] for todo in todos], titles)
+        self.assertEqual((sum(todo["status"] in ("completed", "cancelled") for todo in todos), len(todos)), (3, 14))
+
+        self.write_installed_plugin("width-page", """
+function Page() {
+  var chat = Playhouse.useProps().chat;
+  return h(Stack, { spacing: 8, align: "leading" },
+    h(Text, { testID: "width-chat" }, chat.visible ? "visible " + (chat.taskID || "main") : "hidden"),
+    h(Button, { testID: "width-task", onPress: function () { return Playhouse.ui.showChat({ taskID: "TASK" }); } }, h(Text, null, "Task")));
+}
+Playhouse.render(h(Page));
+""".replace("TASK", task_id), placement="mainSidebar", presentation="page")
+        self.assert_success(self.call_cli("plugin", "refresh")[0])
+        rendered = self.assert_success(self.call_cli("plugin", "render", "--plugin", "width-page", "--event", "width-task:onPress")[0])
+        self.assertEqual(rendered["errors"], [])
+        self.assertEqual([(call["name"], call["ok"], call["arguments"]) for call in rendered["hostCalls"]], [("showChat", True, {"taskID": task_id})])
+        self.assertEqual(self.plugin_text(self.plugin_node(rendered["tree"], "width-chat")), f"visible {task_id}")
 
     # case-contract: test_plugin_enable_disable_and_builtins | `plugin list` reports the built-in Changes plugin first (builtIn, valid and enabled, at the conversation sidebar with the inline presentation), then the task card's built-in Pull request mode and Pull requests plugins (inline at the taskItem placement), the board sidebar's built-in Agents info (a section at the mainSidebarBottom placement) and its built-in Scheduled Tasks (a popover at the mainSidebar placement), and the composer's built-in Built-in Commands (headless at the composerActions placement, with its / commands), before the installed plugins. A built-in can't be deleted, edited or rendered headlessly (invalid_argument), and an installed folder with a built-in's id is invalid. An inline plugin is valid only at the conversation sidebar or on the task card. `plugin disable --id` and `plugin enable --id` work on built-in and installed plugins, bump the plugins revision and persist across fresh CLI reads. A `plugin refresh` with nothing changed still bumps the revision and lists identical plugins, and in the window it leaves an open plugin submenu open. A disabled plugin is listed with enabled false, is not run when plugins are refreshed, and `plugin render` refuses it as unavailable until it is enabled again. An unknown id is not_found, a malformed or missing one invalid_argument, and a deleted plugin installed again starts enabled with no saved state. An inline conversation sidebar plugin receives `workspace` (its revision and the open diff) and `sidebar` (whether it is on the rail) props, and its Playhouse.ui.refreshWorkspace and openDiff calls are recorded headlessly, while the board's sidebar refuses them as unavailable. In the window, the Plugins menu has a Built-in Plugins section whose Changes submenu offers Disable but no Edit or Delete, and which labels Built-in Commands Headless (slash commands only), its submenu also offering Disable but no Edit or Delete. Disabling Changes removes the task sidebar's Changes section and labels it Disabled, and enabling it brings the section back. An installed plugin's submenu offers Disable beside Edit and Delete, and disabling it removes its button until it is enabled again. An installed inline plugin renders in place in the task sidebar with no entry button: its refreshWorkspace raises the workspace revision, its openDiff opens the window's diff view for a real change and the open diff reaches its props, and on the hidden sidebar's rail it reads that it is on the rail. Each plugin keeps its own saved values: `plugin state --id` reads them and `plugin state --id --key --value <json>` stores one (null removes it) and bumps the plugins revision; `plugin list` reports each plugin's `state`, which an installed plugin gets as `props.state` and stores with Playhouse.setState (recorded headlessly), and the built-in Changes keeps its state the same way. An unknown id is not_found, and an empty key, a missing value or a value that is not JSON is invalid_argument without bumping the revision. A fresh daemon reads the disabled ids and saved states back from settings, and authoring an inline plugin outside the conversation sidebar or the task card is invalid_argument. In the window, the inline plugin's Playhouse.setState comes back as its props.state, and collapsing the Changes section saves its collapsed state as its plugin state. After a relaunch a disabled Changes stays hidden and labeled Disabled while the plugin keeps its saved state, and enabled again, Changes comes back collapsed. An open page plugin receives its newly saved state, and disabling a plugin closes its open surface. A board page can toggle the native chat beside its content with Playhouse.ui.toggleChat, while a conversation sidebar or a board popover cannot (unavailable). The chat survives state updates and closes with the page, which reopens without it. The native chat offers New chat and a History menu listing its chats that shows the chosen one. A Card can supply dragText for a drop into the unsent draft. A page with one full-height root owns its scroll areas, and both inputs stay inside the window beside a long list.
     def test_plugin_enable_disable_and_builtins(self):

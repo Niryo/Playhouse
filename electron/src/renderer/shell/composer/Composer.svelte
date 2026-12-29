@@ -536,6 +536,12 @@
 <style>
   .column { box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: 820px; padding: 14px 28px 22px; margin: 0 auto; }
   .box { position: relative; }
+  /* ComposerToolbarLayout: the actions and the controls share one row only while both fit at their
+     natural widths; otherwise the controls move to a row of their own. */
+  .box :global([data-testid="composer-toolbar"]) { flex-wrap: wrap; row-gap: 10px !important; }
+  .box :global([data-testid="composer-toolbar"] > *) { flex-shrink: 0; max-width: 100%; }
+  .box :global([data-testid="composer-toolbar"] > :last-child) { margin-left: auto; }
+  .box :global([data-testid="composer-toolbar"] [data-atom="Text"]) { overflow-wrap: normal; word-break: normal; min-width: min-content; }
   .menu { position: absolute; bottom: 100%; left: 14px; padding-bottom: 8px; z-index: 5; }
   .comment-chips { display: flex; gap: 8px; }
   .comment-chip {

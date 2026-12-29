@@ -29,6 +29,7 @@
   import { CommentState, setComments } from '../conversation/commentState.svelte'
   import ArtifactsPanel from '../panels/ArtifactsPanel.svelte'
   import { todosClearance, transcriptInset } from '../conversation/todos'
+  import { TodosLayout } from '../conversation/todosLayout.svelte'
   import AtomNode from '../atoms/AtomNode.svelte'
   import { setDispatch, setLinkOpener } from '../atoms/common'
   import RepositoryChips from './repositories/RepositoryChips.svelte'
@@ -103,7 +104,9 @@
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
   // The todo list's room beside the transcript: the rows move right only as far as they must.
   let historyWidth = $state(0)
-  const todoInset = $derived(task?.todos.length ? transcriptInset(todosClearance, historyWidth) : 0)
+  // svelte-ignore state_referenced_locally
+  const todosLayout = new TodosLayout(embedded)
+  const todoInset = $derived(task?.todos.length && !todosLayout.collapsed ? transcriptInset(todosClearance(todosLayout.width(historyWidth)), historyWidth) : 0)
   const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
   const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
   // The view's atom trees: the header's pull request links, and the terminal's resize handle under its own keyed ID.
@@ -428,7 +431,7 @@
       aria-label={`Working in: ${additionalFolders.join(' · ')}`}>Working in: {additionalFolders.map(folderName).join(' · ')}</div></div>
   {/if}
   <div class="history" data-testid="conversation-history" bind:clientWidth={historyWidth} bind:this={history}>
-    {#if task}<TodosOverlay todos={task.todos} />{/if}
+    {#if task}<TodosOverlay todos={task.todos} layout={todosLayout} transcriptWidth={historyWidth} />{/if}
     {#if comments && history}<CommentLayer {comments} container={history} />{/if}
     {#if transcript}
       <Transcript store={transcript} provider={task?.provider} empty={emptyConversation} inset={todoInset} />

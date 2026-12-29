@@ -14,7 +14,7 @@ const source = `function Items() {
   function button(id, title, action) { return h(Button, { key: id, testID: id, onPress: action }, h(Text, null, title)); }
   function item(name, taskID) {
     return h(Card, { key: name, testID: "item-" + name, label: "Item " + name, dragText: "Reference " + name,
-      onPress: function () { show({ taskID: taskID }); } }, h(Text, null, "Item " + name));
+      onPress: function () { show({ taskID: taskID }); } }, h(Text, { passThrough: true }, "Item " + name));
   }
   return h(Stack, { spacing: 8, align: "leading" },
     h(Text, { testID: "items-chat" }, chat ? (chat.visible ? "visible " + (chat.taskID || "main") : "hidden") : "no chat"),

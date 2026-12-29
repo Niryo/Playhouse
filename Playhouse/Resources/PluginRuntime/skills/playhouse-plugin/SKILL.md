@@ -234,7 +234,7 @@ function Items() {
         key: task.id, testID: "item-" + task.id, label: task.title,
         dragText: task.title,
         onPress: function () { Playhouse.ui.showChat({ taskID: task.id }); }
-      }, h(Text, { weight: chat.visible && chat.taskID === task.id ? "semibold" : "regular" }, task.title));
+      }, h(Text, { passThrough: true, weight: chat.visible && chat.taskID === task.id ? "semibold" : "regular" }, task.title));
     }));
 }
 Playhouse.render(h(Items));
@@ -242,6 +242,9 @@ Playhouse.render(h(Items));
 
 - There is one pane. A call for another task replaces the shown chat, and a
   repeated call changes nothing. The user's unsent draft stays with each chat.
+- `passThrough` lets a click on the title reach the card.
+- The user drags the edge between the page and the pane, so lay the page out
+  for any width from 360 points. The app keeps the width.
 - The app draws the pane's header: the title, "← Main chat" and Expand (the
   full task view) for a task, and a close button. Don't draw these yourself.
 - `Playhouse.props.chat` follows your calls and the user's clicks in that

@@ -336,7 +336,7 @@
   }
 </script>
 
-<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width="{nav.chatWidth}px">
+<section class="chat" class:embedded data-testid="chat-sidebar" aria-label="Standalone chat" style:width={embedded ? '100%' : `${nav.chatWidth}px`}>
   {#if embedded}
     <div class="page-tools">
       <button type="button" data-testid="page-new-chat" onclick={startNewPage}>New chat</button>

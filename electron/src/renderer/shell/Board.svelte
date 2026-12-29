@@ -28,6 +28,7 @@
   import Monitors from './monitors/Monitors.svelte'
   import ChatPanel from './ChatPanel.svelte'
   import PageChatHeader from './PageChatHeader.svelte'
+  import PageChatPane from './PageChatPane.svelte'
   import TaskView from './TaskView.svelte'
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
@@ -144,6 +145,7 @@
     return () => { closed = true; clearTimeout(retry); stop() }
   })
   let pageTaskView = $state<TaskView>()
+  let pageWidth = $state(0)
   /** Every way from the page to a full task: it reads the draft the pane leaves, so the draft is saved first. */
   async function openTaskFromPage(taskID: string) {
     try { await pageTaskView?.saveDraft() } catch (error) { console.error('The draft could not be saved.', error) }
@@ -437,7 +439,7 @@
     {#snippet pageChatPane()}
       {@const taskID = pageTaskID}
       {@const task = pageTask?.id === taskID ? pageTask : undefined}
-      <div class="page-chat" data-testid="plugin-page-chat">
+      <PageChatPane available={pageWidth}>
         <PageChatHeader taskTitle={taskID ? task?.title ?? '' : undefined} showMainChat={() => showPageChat(null)}
           expand={() => { if (taskID) void openTaskFromPage(taskID) }} close={() => { pageChat = undefined }} />
         <div class="page-chat-body">
@@ -447,9 +449,9 @@
             {#key taskID}<TaskView bind:this={pageTaskView} {nav} {task} isNew={false} embedded expand={() => void openTaskFromPage(task.id)} active={!nav.boardCovered} {refresh} />{/key}
           {/if}
         </div>
-      </div>
+      </PageChatPane>
     {/snippet}
-    <div class="plugin-layer" class:presenting={openBoardPlugin != null}>
+    <div class="plugin-layer" class:presenting={openBoardPlugin != null} bind:clientWidth={pageWidth}>
       <PluginPresentation bind:plugin={openBoardPlugin} props={mainSidebarProps} actions={pageActions} companion={pageChat ? pageChatPane : undefined}>
         <div class="plugin-base"></div>
       </PluginPresentation>
@@ -499,7 +501,6 @@
 </div>
 
 <style>
-  .page-chat { display: flex; flex-direction: column; flex: 0 0 min(460px, 48vw); align-self: stretch; min-height: 0; min-width: 0; }
   .page-chat-body { position: relative; flex: 1 1 auto; min-height: 0; }
   .plugin-layer { position: absolute; inset: 0; display: flex; pointer-events: none; z-index: 4; }
   .plugin-layer.presenting { pointer-events: auto; }
