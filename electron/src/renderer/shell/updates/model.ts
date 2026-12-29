@@ -145,7 +145,7 @@ export function settingsSummary(state: UpdateState, status: UpdateStatus): strin
 /** Settings → Updates (UpdateSettingsSection): the version with Check Now, and what the last check found. */
 export function settingsTree(b: TreeBuilder, state: UpdateState, run: (action: UpdateAction) => void): PluginNode {
   const status = state.status
-  const summary = (text: string, size?: number) => b.node('Text', { text, size, color: 'secondary', testID: 'update-settings-summary', fillWidth: true })
+  const summary = (text: string, size?: number) => b.node('Text', { text, size, color: 'secondary', wrap: true, testID: 'update-settings-summary', fillWidth: true })
   let rows: PluginNode[]
   if (status?.phase === 'misplaced') {
     rows = [summary('Move Playhouse to Applications to receive updates.')]
@@ -162,10 +162,7 @@ export function settingsTree(b: TreeBuilder, state: UpdateState, run: (action: U
   } else {
     rows = [summary('This is a development build. It updates from source, not from releases.')]
   }
-  return b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true, testID: 'update-settings-section' }, [
-    b.node('Text', { text: 'Updates', size: 13, weight: 'semibold' }),
-    b.node('Stack', { spacing: 8, align: 'leading', fill: 'secondary', fillOpacity: 0.06, cornerRadius: 8, padding: 12, fillWidth: true }, rows)
-  ])
+  return b.node('Stack', { sectionTitle: 'Updates', layout: 'section', testID: 'update-settings-section' }, rows)
 }
 
 /** LinuxUpdateStatusBar.waitingReason. */

@@ -26,7 +26,8 @@ cleanly.
 - `visual` has every screen fixture (`scripts/screen-snapshots/fixtures.json`) and atom
   fixture (`atom:<id>`, `scripts/atom-snapshots/catalog-fixtures.json`) with its owner and its
   Electron gate: `pending`, `advisory` (measured, needs a `reason`), `tolerance`
-  (`maxChannelDelta`, `maxChangedFraction`, optional `maxSizeDelta`) or `exact`. An element
+  (`maxChannelDelta`, `maxChangedFraction`, optional `maxSizeDelta`) or `exact`; a
+  `linuxAdvisory` reason keeps a gate that only macOS can meet as a measurement on Linux. An element
   crop whose native identifier holds `<id>` names the Electron test ID in `element`.
 - `acceptedWeakening` lists deliberate coverage reductions (see below).
 

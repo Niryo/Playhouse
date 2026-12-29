@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, systemPreferences, webContents } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, screen, shell, systemPreferences, webContents } from 'electron'
 import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
@@ -18,7 +18,11 @@ import { loadPictureURL } from './images'
 import { LinuxPackageDesktop } from './linux-package'
 import { updateActions, Updates } from './updates'
 import { watchPaths, watchWorkspace } from './watch'
-import { minimumSize, parseFrame, restoredBounds, trackFrame, windowTitle, type SavedFrame } from './window'
+import {
+  minimumSize, parseFrame, parsePosition, restoredBounds, settingsBounds, settingsHeight, trackFrame, windowTitle,
+  type SavedFrame, type SavedPosition
+} from './window'
+import { settingsTabs, type SettingsTab } from '../settingsTabs'
 import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
 import type { AgentUsageReport } from '../agents-types'
 
@@ -87,13 +91,14 @@ const preferencesFile = join(root, 'electron-preferences.json')
  * shared with the native app. `appearance` is the daemon's setting as last read, for what is drawn
  * before the daemon answers (gtk-theme.ts).
  */
-type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number; appearance?: 'dark' | 'light' }
+type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; settingsPosition?: SavedPosition; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number; appearance?: 'dark' | 'light' }
 const terminalWidth = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 100 && value <= 10_000 ? value : undefined
 function readPreferences(): Preferences {
   try {
     const value = JSON.parse(readFileSync(preferencesFile, 'utf8'))
     return {
       highlightNativeAtoms: value?.highlightNativeAtoms === true, windowFrame: parseFrame(value?.windowFrame),
+      settingsPosition: parsePosition(value?.settingsPosition),
       taskSidebarCollapsed: value?.taskSidebarCollapsed === true, terminalPanelWidth: terminalWidth(value?.terminalPanelWidth),
       appearance: value?.appearance === 'light' ? 'light' : 'dark'
     }
@@ -127,9 +132,9 @@ if (!primary) app.quit()
 
 function createWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({
-    ...options,
     // The window paints the board's color (the default dark appearance's) before the page does.
     backgroundColor: '#1e1e1e',
+    ...options,
     webPreferences: {
       sandbox: true, contextIsolation: true, nodeIntegration: false,
       preload: join(__dirname, '../preload/index.js')
@@ -181,6 +186,32 @@ function openCatalog() {
   }
   catalog = createWindow('catalog', { title: 'Plugin Catalog', width: 1000, height: 760, minWidth: 720, minHeight: 480 })
   return catalog
+}
+
+/**
+ * Settings… (Command-comma) on macOS: a window of its own over the board, which stays live behind
+ * it, as the native Settings scene. It takes the system's window material, which the page leaves
+ * uncovered, and reopens where it was last left. On Linux Settings is a page of the board's window
+ * (App.svelte), as in the GTK app.
+ */
+let settingsWindow: BrowserWindow | undefined
+function openSettings() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show()
+    return
+  }
+  const board = BrowserWindow.getFocusedWindow()
+  const home = (board ? screen.getDisplayMatching(board.getBounds()) : screen.getPrimaryDisplay()).workArea
+  const win = createWindow('settings', {
+    ...settingsBounds(preferences.settingsPosition, settingsTabs.general.width, home), title: settingsTabs.general.title, show: false,
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    titleBarStyle: 'hidden', trafficLightPosition: { x: 9, y: 9 },
+    vibrancy: 'window', visualEffectState: 'followWindow', backgroundColor: '#00000000'
+  })
+  settingsWindow = win
+  win.on('closed', () => { if (settingsWindow === win) settingsWindow = undefined })
+  trackFrame(win, ({ x, y }) => savePreferences({ ...preferences, settingsPosition: { x, y } }))
+  win.once('ready-to-show', () => win.show())
 }
 
 /** The SF Symbol named `name` as a template image, at its natural size (macOS only). */
@@ -248,13 +279,6 @@ function quitWhenTheInstallerAsks() {
     })
   }
   process.on('SIGTERM', () => app.quit())
-}
-
-/** Sends an app command (a menu item the renderer carries out) to the focused board window. */
-function command(name: 'settings') {
-  const target = BrowserWindow.getFocusedWindow()
-  const win = target && boards.has(target) ? target : [...boards][0]
-  win?.webContents.send('command', name)
 }
 
 if (primary) app.whenReady().then(() => {
@@ -603,10 +627,14 @@ if (primary) app.whenReady().then(() => {
     // not the system's; the window reads the settings again whenever they change. GTK's on Linux
     // follow at the next launch (gtk-theme.ts).
     if (nativeTheme.themeSource !== settings.appearance) nativeTheme.themeSource = settings.appearance
-    if (preferences.appearance !== settings.appearance) savePreferences({ ...preferences, appearance: settings.appearance })
+    if (preferences.appearance !== settings.appearance) {
+      savePreferences({ ...preferences, appearance: settings.appearance })
+      // The window that noticed the change tells the others, so the board and Settings change together.
+      for (const win of BrowserWindow.getAllWindows()) if (win.webContents !== event.sender) win.webContents.send('changed')
+    }
     return settings
   })
-  // The Settings page: its values, the system prompts and each change (validated in main/settings.ts).
+  // Settings: its values, the system prompts and each change (validated in main/settings.ts).
   ipcMain.handle('general-settings', event => {
     authorize(event)
     return daemon.generalSettings()
@@ -618,6 +646,37 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('change-setting', (event, operation) => {
     authorize(event)
     return daemon.changeSetting(operation)
+  })
+  // The Settings window takes its tab's title and width, keeping its top left corner, as natively.
+  ipcMain.handle('show-settings-tab', (event, tab) => {
+    authorize(event)
+    if (typeof tab !== 'string' || !Object.hasOwn(settingsTabs, tab)) throw Error('Unknown settings tab')
+    if (!settingsWindow || settingsWindow.isDestroyed() || settingsWindow.webContents !== event.sender) return
+    const { title, width } = settingsTabs[tab as SettingsTab]
+    settingsWindow.setTitle(title)
+    if (settingsWindow.getBounds().width !== width) settingsWindow.setBounds({ ...settingsWindow.getBounds(), width, height: settingsHeight }, true)
+  })
+  // Whether the Tab key reaches every control (System Settings ▸ Keyboard ▸ Keyboard navigation).
+  ipcMain.handle('keyboard-navigation', event => {
+    authorize(event)
+    return process.platform === 'darwin' && (systemPreferences.getUserDefault('AppleKeyboardUIMode', 'integer') & 2) !== 0
+  })
+  // A pop-up button's menu: the system's own, with its checked item's top left corner at the point.
+  ipcMain.handle('pop-up-menu', (event, items, x, y) => {
+    authorize(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (!window || ![x, y].every(value => typeof value === 'number' && Number.isFinite(value)) || !Array.isArray(items) ||
+        items.length === 0 || items.length > 200 || !items.every(item => typeof item?.value === 'string' && typeof item.label === 'string')) throw Error('Invalid menu')
+    return new Promise<string | null>(done => {
+      const menu = Menu.buildFromTemplate(items.map(item => ({
+        label: item.label, type: 'checkbox' as const, checked: item.checked === true, click: () => done(item.value)
+      })))
+      menu.popup({
+        window, x: Math.round(x), y: Math.round(y), positioningItem: Math.max(0, items.findIndex(item => item.checked === true)),
+        // The menu can close just before its item's click arrives.
+        callback: () => setTimeout(() => done(null), 100)
+      })
+    })
   })
   ipcMain.handle('symbol', (event, name) => {
     authorize(event)
@@ -833,7 +892,7 @@ if (primary) app.whenReady().then(() => {
       { id: 'check-for-updates', label: 'Check for Updates…', toolTip: 'Check GitHub for a newer Playhouse release',
         enabled: updates.state.release && !updates.state.working, click: () => void updates.perform('check') },
       { type: 'separator' as const },
-      { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: () => command('settings') },
+      { id: 'settings', label: 'Settings…', accelerator: 'Cmd+,', click: openSettings },
       { type: 'separator' as const }, { role: 'services' as const }, { type: 'separator' as const },
       { role: 'hide' as const }, { role: 'hideOthers' as const }, { role: 'unhide' as const },
       { type: 'separator' as const }, { role: 'quit' as const }

@@ -1,6 +1,6 @@
 <!--
   The board window: the title bar over the board, which stays mounted and live, and whatever
-  covers it (a task conversation or the Settings page). See shell/navigation.svelte.ts.
+  covers it (a task conversation or, on Linux, the Settings page). See shell/navigation.svelte.ts.
 -->
 <script lang="ts">
   import { QueryClient, createQuery } from '@tanstack/svelte-query'
@@ -68,8 +68,7 @@
   onMount(() => {
     client.mount()
     const unsubscribe = window.playhouse.onChange(() => void client.invalidateQueries())
-    const commands = window.playhouse.onCommand(name => { if (name === 'settings') nav.openPage('settings') })
-    return () => { unsubscribe(); commands(); client.unmount() }
+    return () => { unsubscribe(); client.unmount() }
   })
   const refresh = () => void client.invalidateQueries()
 
