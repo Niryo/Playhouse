@@ -333,8 +333,8 @@ function pickerRow(b: TreeBuilder, model: PickerModel, path: string, highlighted
         b.node('Stack', { axis: 'h', spacing: 0 }, [
           b.node('Stack', { axis: 'v', spacing: 2, align: 'leading' }, [
             // Capped to the row's 280 points less its padding and the buttons' 64, so a long path truncates.
-            b.node('Text', { text: name, size: 11, weight: 'medium', lineLimit: 1, maxWidth: ROW_TEXT_WIDTH }),
-            b.node('Text', { text: path, size: 9, color: 'secondary', lineLimit: 1, maxWidth: ROW_TEXT_WIDTH })
+            b.node('Text', { text: name, size: 11, weight: 'medium', lineLimit: 1, maxWidth: ROW_TEXT_WIDTH, frameAlign: 'leading' }),
+            b.node('Text', { text: path, size: 9, color: 'secondary', lineLimit: 1, maxWidth: ROW_TEXT_WIDTH, frameAlign: 'leading' })
           ]),
           b.node('Spacer', { minLength: 64 })
         ])
