@@ -30,6 +30,7 @@
   data-testid={testID} data-icon={name} style={css}></span>
 
 <style>
+  :global(html[data-platform='darwin']) .icon { transform: scale(1.018); }
   .icon {
     display: inline-block; flex-shrink: 0; vertical-align: middle; background-color: currentColor;
     -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;

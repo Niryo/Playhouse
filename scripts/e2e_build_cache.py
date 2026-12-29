@@ -130,7 +130,7 @@ def prune(cache_root: Path, current: Path, now=None, max_idle_seconds=DEFAULT_MA
             if key != current_key and not _lock_is_free(cache_root / f"{key}.lock", keep=held):
                 continue
             builds.sort(key=last_used, reverse=True)
-            newest = builds[0]
+            newest = next((b for b in builds if b.name != f"{key}-workspace"), None)
             # The key is derived from the worktree path, so every build in a group
             # shares one worktree; any member that records it attributes the rest
             # (including failed builds that never produced an Info.plist).
@@ -141,7 +141,7 @@ def prune(cache_root: Path, current: Path, now=None, max_idle_seconds=DEFAULT_MA
                     continue
                 if now - last_used(build) < max_idle_seconds:
                     continue
-                if build == newest and not worktree_gone:
+                if (build == newest or build.name == f"{key}-workspace") and not worktree_gone:
                     continue
                 # Hold the run lock through removal so a queued run cannot start
                 # on this build while it is being measured and deleted.
@@ -155,3 +155,32 @@ def prune(cache_root: Path, current: Path, now=None, max_idle_seconds=DEFAULT_MA
             for descriptor in held:
                 os.close(descriptor)
     return removed, freed
+
+
+def begin_build(workspace, root, configuration):
+    """Consume the success marker. Interrupted or incompatible builds start clean."""
+    marker = workspace / "compatible"
+    if marker.is_file() and marker.read_text() == configuration:
+        marker.unlink()
+    elif workspace.exists():
+        shutil.rmtree(workspace)
+    workspace.mkdir(exist_ok=True)
+    record_source_worktree(workspace, root)
+    return marker
+
+
+def discard_invalid(entry):
+    if entry.exists():
+        held = []
+        try:
+            if not _lock_is_free(entry / "DerivedData/.bridge-run.lock", held):
+                raise SystemExit("Invalid cached app is in use; retry after the run finishes.")
+            _remove(entry)
+        finally:
+            for descriptor in held:
+                os.close(descriptor)
+
+
+def verify_revision(expected, observed):
+    if observed != expected:
+        raise SystemExit("Source changed during build; refusing to publish a mixed build.")

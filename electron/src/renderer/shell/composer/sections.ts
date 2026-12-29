@@ -20,7 +20,7 @@ export function pendingImages(b: TreeBuilder, images: string[], on: { open(url: 
         b.node('Image', { url, width: 64, height: 52, cornerRadius: 8, label: 'Attached image' })
       ], press(() => on.open(url)), ['onPress']),
       b.node('Button', { testID: `remove-pending-chat-image-${index}`, label: 'Remove image', help: 'Remove image' }, [
-        b.node('Icon', { name: 'xmark.circle.fill', size: 15, color: 'white' })
+        b.node('Icon', { name: 'xmark.circle.fill', size: 15, color: 'black' })
       ], press(() => on.remove(index)), ['onPress'])
     ])))
   ])
@@ -47,9 +47,9 @@ export type QueueActions = {
   editText(text: string): void; save(): void; cancel(): void
 }
 
-const rowIcon = (b: TreeBuilder, name: string, testID: string, label: string, action: () => void, options: { disabled?: boolean; destructive?: boolean } = {}) =>
-  b.node('Button', { style: 'borderless', emphasis: 4, width: 26, height: 26, testID, label, help: label, disabled: options.disabled }, [
-    b.node('Icon', { name, size: 13, weight: 'medium', color: options.destructive ? 'red' : 'secondary' })
+const rowIcon = (b: TreeBuilder, name: string, testID: string, label: string, action: () => void, options: { disabled?: boolean; goal?: boolean } = {}) =>
+  b.node('Button', { style: 'borderless', emphasis: options.goal ? undefined : 4, width: 26, height: 26, testID, label, help: label, disabled: options.disabled }, [
+    b.node('Icon', { name, size: 13, weight: 'medium', color: options.goal ? 'primary' : 'accent' })
   ], press(action), ['onPress'])
 
 /** The queued follow-ups panel (queuedFollowUps): each row's text with Steer, Edit, Copy and Remove, or its edit field. */
@@ -82,13 +82,13 @@ export function queuedPanel(b: TreeBuilder, messages: QueuedMessage[], editing: 
           )
         } else {
           content.push(b.node('Button', { style: 'bordered', controlSize: 'small', testID: `steer-queued-message-${id}`, label: 'Steer', help: 'Send this follow-up to the active turn now' }, [
-            b.node('Label', { text: 'Steer', icon: 'arrow.up', size: 11, weight: 'medium' })
+            b.node('Label', { text: 'Steer', color: 'accent', icon: 'arrow.up', size: 11, weight: 'medium' })
           ], press(() => on.steer(message)), ['onPress']))
         }
         content.push(
           rowIcon(b, 'pencil', `edit-queued-message-${id}`, 'Edit follow-up', () => on.edit(message)),
           rowIcon(b, 'doc.on.doc', `copy-queued-message-${id}`, 'Copy follow-up', () => on.copy(message)),
-          rowIcon(b, 'trash', `remove-queued-message-${id}`, 'Remove follow-up', () => on.remove(message), { destructive: true })
+          rowIcon(b, 'trash', `remove-queued-message-${id}`, 'Remove follow-up', () => on.remove(message))
         )
       }
       return b.node('Stack', { axis: 'h', spacing: 10, paddingX: 14, paddingY: 8, fillWidth: true, testID: `queued-message-${id}`, group: true }, content)
@@ -133,10 +133,10 @@ export function goalRow(b: TreeBuilder, goal: Goal, progress: string, elapsed: n
   ]
   if (elapsed !== undefined) items.push(b.node('Text', { text: goalDuration(elapsed), color: 'secondary', testID: 'goal-elapsed-time' }))
   items.push(
-    rowIcon(b, 'trash', 'goal-clear-button', 'Clear goal', on.clear, { destructive: true }),
-    rowIcon(b, paused ? 'play.fill' : 'pause', 'goal-pause-resume-button', paused ? 'Resume goal' : 'Pause goal', paused ? on.resume : on.pause),
+    rowIcon(b, 'trash', 'goal-clear-button', 'Clear goal', on.clear, { goal: true }),
+    rowIcon(b, paused ? 'play.fill' : 'pause', 'goal-pause-resume-button', paused ? 'Resume goal' : 'Pause goal', paused ? on.resume : on.pause, { goal: true }),
     b.node('Button', {
-      style: 'borderless', emphasis: 4, width: 30, height: 30, testID: 'goal-expand-button',
+      style: 'borderless', width: 30, height: 30, testID: 'goal-expand-button',
       label: expanded ? 'Collapse goal' : 'Expand goal', value: expanded ? 'Expanded' : 'Collapsed', help: expanded ? 'Collapse goal' : 'Expand goal'
     }, [
       b.node('Icon', { name: expanded ? 'arrow.down.right.and.arrow.up.left' : 'arrow.up.left.and.arrow.down.right', size: 13, weight: 'medium', color: 'secondary' })
@@ -190,7 +190,7 @@ export function questionForm(b: TreeBuilder, request: UserInputRequest, answers:
         }, [], (event, value) => { if (event === 'onChange') on.other(question.id, value ?? '') }, ['onChange']))
       }
     }
-    return b.keyed(`question-${request.id}-${question.id}`, 'Stack', { spacing: 9, align: 'leading', fillWidth: true }, parts)
+    return b.keyed(`question-${request.id}-${question.id}`, 'Stack', { spacing: 6.5, align: 'leading', fillWidth: true }, parts)
   })
   // Keyed throughout: the box built before it changes, and counter IDs would remount the form under the pointer.
   return b.keyed(`question-form-${request.id}`, 'Stack', { maxWidth: 620, fillWidth: true, testID: 'conversation-user-input-request', group: true }, [

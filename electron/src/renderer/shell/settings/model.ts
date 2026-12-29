@@ -109,14 +109,14 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
     ]),
     section(b, 'Sounds', [
       b.keyed('status-sounds-toggle', 'Toggle', {
-        isOn: settings.statusSounds, showsLabel: true, style: 'automatic', testID: 'status-sounds-toggle',
+        isOn: settings.statusSounds, showsLabel: true, size: 'mini', style: 'automatic', testID: 'status-sounds-toggle',
         label: 'Play a sound when a task needs attention'
       }, [], event => { if (event === 'onToggle') actions.toggleStatusSounds() }, ['onToggle']),
       note(b, 'Plays Glass when a task moves to Review and Ping when it moves to Waiting Response.')
     ]),
     section(b, 'Suggestions', [
       b.keyed('prompt-suggestions-toggle', 'Toggle', {
-        isOn: settings.promptSuggestions, showsLabel: true, style: 'automatic', testID: 'prompt-suggestions-toggle',
+        isOn: settings.promptSuggestions, showsLabel: true, size: 'mini', style: 'automatic', testID: 'prompt-suggestions-toggle',
         label: 'Suggest a next prompt after each turn'
       }, [], event => { if (event === 'onToggle') actions.togglePromptSuggestions() }, ['onToggle']),
       note(b, "Shows a likely next message above the composer that sends in one click. Claude suggests one itself and Codex adds one to its answer; when neither does, Playhouse asks the provider's smallest model with only the agent's last message, which costs one small extra call. OpenCode tasks get none.")
@@ -131,7 +131,7 @@ export function generalForm(b: TreeBuilder, settings: GeneralSettings, actions: 
     ]),
     section(b, 'Context compaction', [
       b.keyed('auto-compaction-enabled-toggle', 'Toggle', {
-        isOn: settings.autoCompaction.enabled, showsLabel: true, style: 'automatic', testID: 'auto-compaction-enabled-toggle',
+        isOn: settings.autoCompaction.enabled, showsLabel: true, size: 'mini', style: 'automatic', testID: 'auto-compaction-enabled-toggle',
         label: 'Playhouse compaction triggers'
       }, [], event => { if (event === 'onToggle') actions.toggleCompaction() }, ['onToggle']),
       note(b, "Claude and Codex always auto-compact a full context themselves, at their own defaults. These triggers add Playhouse's compactions: Claude sessions compact near prompt-cache expiry, on a cold resume and before model switches; Codex sessions compact before model switches, as Codex does not expose the same cache-expiry signal."),

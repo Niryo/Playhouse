@@ -14,6 +14,7 @@
   row of their own when the chat is too narrow for one.
 -->
 <script lang="ts">
+  import { assets } from '../../design/assets'
   import SkillsPage from '../SkillsPage.svelte'
   import { queueFixPrompt } from '../skills/fixPrompts'
   let skillsShown = $state(false)
@@ -448,7 +449,8 @@
         <!-- Send in parallel sits just after Send (ParallelChatSendButton). -->
         <button type="button" class="parallel" data-testid="composer-send-in-parallel-button" aria-label="Send in parallel"
           title="Send in parallel: ask on a new page in a bubble beside the chat, while you keep chatting here"
-          disabled={!c.draft.trim()} onclick={sendInParallel}><PHIcon name="square.on.square" size={13} /></button>
+          disabled={!c.draft.trim()} onclick={sendInParallel}><span aria-hidden="true" data-asset="ParallelSendIcon" style:mask={`url("${assets.get('ParallelSendIcon')}") center / contain no-repeat`}
+            style="display:block;width:15px;height:15px;background:var(--ph-color-theme-accent)"></span></button>
         </div>
       </div>
     </div>

@@ -103,7 +103,7 @@
 
 <style>
   .field {
-    display: flex; align-items: stretch; box-sizing: border-box; min-width: 0; border-radius: 6px;
+    display: flex; align-items: stretch; box-sizing: border-box; min-width: 0; border-radius: 5px;
     background: var(--ph-control-field); box-shadow: 0 0 0 1px var(--ph-control-field-border); cursor: text;
     transition: box-shadow var(--ph-duration-fast) var(--ph-ease-standard);
   }

@@ -87,6 +87,11 @@ contextBridge.exposeInMainWorld('playhouse', {
   renderCatalog: (page, events) => ipcRenderer.invoke('render-catalog', page, events),
   loadImage: url => ipcRenderer.invoke('load-image', url),
   highlight: () => ipcRenderer.invoke('highlight'),
+  onSearchTasks(callback) {
+    const listener = () => callback()
+    ipcRenderer.on('search-tasks', listener)
+    return () => { ipcRenderer.off('search-tasks', listener) }
+  },
   onSelectAll(callback) {
     const listener = () => callback()
     ipcRenderer.on('select-all', listener)
@@ -243,6 +248,11 @@ contextBridge.exposeInMainWorld('playhouse', {
     const listener = (_event: unknown, mode: any) => callback(mode)
     ipcRenderer.on('plugins-changed', listener)
     return () => { ipcRenderer.off('plugins-changed', listener) }
+  },
+  onBoardFocus(callback) {
+    const listener = (_event: unknown, active: boolean) => callback(active)
+    ipcRenderer.on('board-focus', listener)
+    return () => { ipcRenderer.off('board-focus', listener) }
   },
   onAppFocus(callback) {
     const listener = () => callback()

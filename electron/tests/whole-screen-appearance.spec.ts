@@ -16,7 +16,7 @@ import { openRulesPage } from './support/rules'
 import { relaunch } from './support/transcript-resume'
 import { sendFromComposer } from './support/turns'
 import {
-  appMenus, bringToFront, captureScreen, changedBox, contentBounds, helpTagBox, movePointer,
+  appMenus, chooseMenuItem, bringToFront, captureScreen, changedBox, contentBounds, helpTagBox, movePointer,
   pageRegion, popupPixels, pressCommandKey, pressEscape, screenFrame, type Rect
 } from './support/screen'
 import { desktopThemePixels, desktopThemeProbe, titleInk } from './support/x11'
@@ -112,9 +112,54 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const shown = desktopThemePixels(captureScreen(await contentBounds(app)))
     expect(shown, `${surface} in ${theme} shows none of the desktop theme's colors.`).toBeLessThanOrEqual(4)
   }
+  function checkChrome(bitmap: ReturnType<typeof captureScreen>, theme: string, active: boolean) {
+    const scale = bitmap.width / 1680
+    const dark = theme === 'dark'
+    const at = (x: number, y: number) => pixelAt(bitmap, x * scale / bitmap.width, y * scale / bitmap.height)
+    const controls = [16, 39, 62].map(x => at(x, 16))
+    if (active) {
+      expect(controls[0][0] - controls[0][1]).toBeGreaterThan(100)
+      expect(controls[1][1] - controls[1][2]).toBeGreaterThan(100)
+      expect(controls[2][1] - controls[2][0]).toBeGreaterThan(80)
+    } else {
+      for (const light of controls) {
+        expect(Math.max(...light) - Math.min(...light)).toBeLessThan(20)
+        expect(Math.abs(light[0] - at(500, 16)[0])).toBeGreaterThan(15)
+      }
+    }
+    const ink = []
+    for (let y = 6; y < 26; y++) for (let x = 86; x < 210; x++) ink.push(at(x, y)[0])
+    // Full-resolution native window attachments. The downscaled PNGs have different ink extrema.
+    const native = dark ? (active ? 159 : 100) : (active ? 76 : 191)
+    expect(Math.abs((dark ? Math.max(...ink) : Math.min(...ink)) - native)).toBeLessThan(18)
+  }
+  async function expectSpread(control: Locator) {
+    const geometry = await control.evaluate(element => {
+      let row = element.parentElement
+      while (row && !row.querySelector(':scope > [data-atom="Spacer"]')) row = row.parentElement
+      if (!row?.parentElement) throw Error('No enclosing Spacer row')
+      const parent = row.parentElement
+      const styles = getComputedStyle(parent)
+      const end = Array.from(row.children).filter(child => child.hasAttribute('data-atom')).at(-1)!
+      const inset = row.getBoundingClientRect().right - end.getBoundingClientRect().right
+      return { inset, row: row.getBoundingClientRect().width, offered: parent.clientWidth -
+        parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight) }
+    })
+    expect(geometry.inset, JSON.stringify(geometry)).toBeLessThanOrEqual(18)
+    expect(geometry.row, JSON.stringify(geometry)).toBeGreaterThanOrEqual(geometry.offered - 2)
+  }
   const capture = async (surface: string, theme: string) => {
     if (['settings', 'theme-menu', 'board', 'repository-popover'].includes(surface)) await expectNoDesktopTheme(surface, theme)
+    if (!linux && surface.startsWith('skills')) {
+      const infos = page.locator('[data-testid*="intro-"] [data-icon="info.circle"]:visible')
+      const visible = await infos.all()
+      expect(visible.length).toBeGreaterThan(0)
+      for (const info of visible) await expectSpread(info)
+    }
     if (!reference) return
+    if (!linux && surface === 'settings') {
+      checkChrome(captureScreen(await contentBounds(app), join(captures, `window-inactive-${theme}.png`), 'display'), theme, false)
+    }
     // macOS's Settings is a window over the board, so it is read from the screen with the board's.
     if (!linux && ['settings', 'theme-menu'].includes(surface)) captureScreen(await contentBounds(app), join(captures, `screen-${surface}-${theme}.png`))
     else await captureWindow(page, CASE, `screen-${surface}-${theme}`)
@@ -144,7 +189,20 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const [cardBox, titleBox] = [await card.boundingBox(), await cardTitle.boundingBox()]
     expect(Math.abs(titleBox!.x - cardBox!.x - 14), 'The task title has one card inset.').toBeLessThanOrEqual(2)
     await assertCanvas(page, theme)
+    if (!linux) {
+      for (const badge of await page.locator('[data-testid^="column-count-"]:visible').all()) await expectSpread(badge)
+    }
     await capture('board', theme)
+    if (!linux && reference) {
+      const bounds = await contentBounds(app)
+      const board = captureScreen(bounds, join(captures, `window-active-${theme}.png`), 'display')
+      checkChrome(board, theme, true)
+      const target = theme === 'dark' ? [35, 41, 43] : [255, 255, 255]
+      for (const y of [10, 31]) {
+        const pixel = pixelAt(board, 0.6, y / bounds.height)
+        target.forEach((value, channel) => expect(Math.abs(pixel[channel] - value)).toBeLessThanOrEqual(4))
+      }
+    }
     // Linux's title bar draws the menus' titles in the appearance's label color, whatever the desktop's theme.
     if (linux) for (const id of ['plugins-menu', 'debug-menu']) {
       const ink = titleInk(decodePNG(await page.getByTestId(id).screenshot({ scale: 'css' })))
@@ -253,6 +311,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await crop(card, 'element-task-card')
   await crop(newTask, 'element-new-task-button')
   await crop(page.getByTestId('chat-sidebar-button'), 'element-chat-row')
+  if (!linux) {
+    const archive = await page.getByTestId('done-archive-button').boundingBox()
+    expect(archive?.width).toBe(54)
+    expect(archive?.height).toBe(38)
+  }
   await crop(page.getByTestId('done-archive-button'), 'element-done-archive-icon')
   // A Backlog card, whose Send arrow keeps its place without heightening its time row; the
   // Waiting Response card, opaque over its column's tint; and the Codex account, shortened in the middle.
@@ -260,6 +323,22 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await crop(page.getByTestId(`task-card-${ids.wording}`), 'element-waiting-card')
   const account = page.getByTestId('agents-info-codex-account')
   await expect(account).toHaveAttribute('aria-label', 'codex-fixture@example.com Plus', { timeout: 30_000 })
+  if (!linux) {
+    await expect(account).toHaveAttribute('data-shown-text', 'codex-fixture…ple.com Plus')
+    const lines = await page.getByTestId(`task-title-${ids.wording}`).evaluate(title => {
+      const node = title.querySelector('[data-atom="Text"]')!.firstChild!
+      const words = new Map<number, string[]>()
+      for (const match of node.textContent!.matchAll(/\S+/g)) {
+        const range = document.createRange()
+        range.setStart(node, match.index!)
+        range.setEnd(node, match.index! + match[0].length)
+        const y = range.getBoundingClientRect().top
+        words.set(y, [...(words.get(y) ?? []), match[0]])
+      }
+      return Array.from(words.values(), line => line.join(' '))
+    })
+    expect(lines).toEqual(['Confirm the release', 'notes wording'])
+  }
   await crop(account, 'element-agents-account')
   const bezel = decodePNG(await newTask.screenshot({ scale: 'css' }))
   expect(accentShare(bezel), "New Task's bezel is the board's tint.").toBeGreaterThan(0.4)
@@ -293,6 +372,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const renameField = page.getByTestId('rename-task-title-field')
   await expect(renameField).toBeVisible({ timeout: 5_000 })
   await settle(page)
+  if (!linux) {
+    const save = page.getByTestId('save-task-rename-button')
+    await expectSpread(save)
+    await expect(save).toHaveCSS('background-color', 'rgb(0, 122, 204)')
+  }
   await capture('rename-sheet', 'dark')
   await page.keyboard.press('Escape')
   await expect(renameField).toHaveCount(0, { timeout: 5_000 })
@@ -380,6 +464,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   for (const schedule of fixture.schedules)
     await expect(page.getByTestId(`task-card-${ids[schedule.task]}`), 'A repeating schedule has no card.').toHaveCount(0)
   await settle(page)
+  if (!linux) await expectSpread(page.getByTestId('scheduled-new-task-button'))
   await capture('scheduled-popover', 'dark')
   await closeSchedules()
 
@@ -401,9 +486,33 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   expect(Math.abs(pluginsTitle.height - debugTitle.height), `The Plugins and Debug titles share one height: ${JSON.stringify([pluginsTitle, debugTitle])}`)
     .toBeLessThanOrEqual(2)
   const within = menus.within
+  if (!linux) {
+    for (const title of ['Playhouse', 'File', 'Edit', 'View', 'Window', 'Help']) {
+      const opened = await menus.open(title)
+      try {
+        const names = opened.rows.map(item => item.name)
+        if (title === 'Edit') expect(names).toContain('Search Tasks')
+        if (title === 'View') expect(names.some(name => name?.includes('Full Screen'))).toBe(true)
+        if (reference) {
+          writeFileSync(join(captures, title + '.json'), JSON.stringify(names))
+          captureScreen(opened.menu, join(captures, title + '.png'))
+        }
+      } finally {
+        pressEscape()
+      }
+      await expect.poll(() => menus.isOpen()).toBe(false)
+    }
+    await bringToFront(app)
+    for (const activate of [() => chooseMenuItem(app, ['Edit', 'Search Tasks']), () => page.keyboard.press('Meta+f')]) {
+      await activate()
+      await expect(page.getByTestId('board-search-field').locator('input')).toBeFocused()
+      await page.getByTestId('close-board-search-button').click()
+    }
+  }
   for (const [title, row] of [['Plugins', 'Plugin Catalog'], ['Debug', 'Highlight Native Atoms']] as const) {
     const opened = await menus.open(title)
     try {
+      if (!linux && title === 'Debug') expect(opened.rows.map(item => item.name)).toContain('Import Conversation…')
       expect(opened.rows.some(candidate => candidate.name === row), `The ${title} menu offers ${row}: ${opened.rows.map(candidate => candidate.name)}`).toBe(true)
       expect(await menus.isOpen(), `The ${title} menu is on the screen.`).toBe(true)
       // It opens below its title with its whole width on the screen, and nothing around it is drawn black.
@@ -481,6 +590,13 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const question = page.getByTestId('conversation-user-input-request')
   await expect(question, 'The structured question waits for its answer.').toBeVisible({ timeout: 20_000 })
   await settle(page)
+  if (!linux) {
+    const prompt = question.locator('[data-atom="Markdown"] .prose').first()
+    await expect(prompt).toHaveCSS('line-height', '22px')
+    const choices = await question.locator('button[data-testid^="ai-question-option-question-1-"]').all()
+    const [first, second] = await Promise.all(choices.slice(0, 2).map(choice => choice.boundingBox()))
+    expect(Math.abs(second!.y - first!.y - 46)).toBeLessThanOrEqual(2)
+  }
   await capture('transcript', 'dark')
   await expectConversationFillsPanel(page, 'The transcript', 'messages')
   // The short message's bubble spans the transcript's 620-point message column.
@@ -560,6 +676,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(effort).toBeVisible({ timeout: 5_000 })
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
   // The native crop is the popover's window, which leaves its arrow and shadow 13 points on every side.
+  if (!linux) await expectSpread(page.getByTestId('model-picker-popover').locator('[data-icon="checkmark"]').first())
   const picker = await frame(page.getByTestId('model-picker-popover'))
   const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
   if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })

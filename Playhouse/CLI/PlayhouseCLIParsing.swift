@@ -473,6 +473,10 @@ extension PlayhouseCLI {
                     throw CLIError.usage("Use: playhouse task title <task-id> --prompt <text>")
                 }
                 return BridgeRequest(command: "task.title.generate", arguments: ["taskID": .string(taskID), "prompt": .string(prompt)])
+            case "import-conversation":
+                let flags = try parseFlags(Array(tail), valueFlags: ["--file"])
+                let path = try requiredFlag("--file", flags: flags).first!
+                return BridgeRequest(command: "task.import-conversation", arguments: ["path": .string(path)])
             case "rename":
                 guard let id = tail.first else { throw CLIError.usage("Use: playhouse task rename <task-id> --title <title>") }
                 let flags = try parseFlags(Array(tail.dropFirst()), valueFlags: ["--title"])

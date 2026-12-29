@@ -92,7 +92,9 @@ python3 "${repository_root}/scripts/prepare-e2e-fixture.py" --fixture-root "${fi
 # The Codex question case links a probe against all of PlayhouseCore, over a minute of compiling
 # after any Core change. A full run compiles it now, alongside the earlier cases, so the case finds
 # it cached; a focused run reaches that case at once, so the case compiles it itself.
-if (( ${#selected_cases[@]} == 0 )); then
+unit_jobs=$((10#${PLAYHOUSE_E2E_JOBS:-4}))
+if (( ${#selected_cases[@]} == 0 && unit_jobs > 1 )); then
+  unit_jobs=$((unit_jobs - 1))
   python3 "${repository_root}/scripts/bridge_test_cases/probes.py" "${test_output_dir}" \
     > "${test_output_dir}/probe-prewarm.log" 2>&1 &
   probe_prewarm_pid=$!
@@ -100,12 +102,17 @@ fi
 # Unit checks built from a few product sources each. scripts/cached-swiftc.py reuses a binary
 # while its sources, flags and toolchain are unchanged; any missing ones compile in parallel,
 # and every check then runs in order.
+unit_compile_failed=0
 unit_compile_pids=()
 compile_unit() {
   local output="$1"
   shift
+  if (( ${#unit_compile_pids[@]} >= unit_jobs )); then
+    wait "${unit_compile_pids[0]}" || unit_compile_failed=1
+    unit_compile_pids=("${unit_compile_pids[@]:1}")
+  fi
   python3 "${repository_root}/scripts/cached-swiftc.py" --output "${output}" -- \
-    xcrun swiftc -parse-as-library -swift-version 5 -package-name playhouse "$@" &
+    xcrun swiftc -j1 -parse-as-library -swift-version 5 -package-name playhouse "$@" &
   unit_compile_pids+=("$!")
 }
 # Pure-logic unit checks of the Codex CPU working-directory attribution.
@@ -186,7 +193,6 @@ compile_unit "${cli_command_catalog_tests}" -Onone \
   "${repository_root}/Playhouse/CLI/PlayhouseCLIUtilities.swift" \
   "${repository_root}/Playhouse/Core/Platform/POSIX.swift" \
   "${repository_root}/scripts/unit/cli-command-catalog-tests.swift"
-unit_compile_failed=0
 for pid in "${unit_compile_pids[@]}"; do
   wait "${pid}" || unit_compile_failed=1
 done

@@ -717,16 +717,16 @@ elif [[ "${1:-}" == "--electron" ]]; then
 		bin="${derived_data}/Build/Products/Debug/Playhouse.app/Contents/MacOS"
 		# --atoms alone captures only the atom snapshots; with --case (or neither) the cases run.
 		# A failed case doesn't stop the atom captures: the run fails with every capture it could make.
+		PLAYHOUSE_TEST_BUILD=1 pnpm build
 		cases_status=0
 		if (( electron_atoms == 0 || ${#electron_cases[@]} > 0 )); then
 			# The selected names also reach the tests, so a case that runs only when selected by
 			# name (a benchmark) can tell; Playwright's --grep is not visible to a test.
 			PLAYHOUSE_BIN="$bin" PLAYHOUSE_ELECTRON_ARTIFACTS="${guest_artifacts}/electron" TMPDIR="$guest_tmp" \
 				PLAYHOUSE_ELECTRON_SELECTED_CASES="$(IFS='|'; printf '%s' "${electron_cases[*]-}")" \
-				PLAYHOUSE_TEST_BUILD=1 pnpm test:ui ${grep[@]+"${grep[@]}"} || cases_status=$?
+				PLAYHOUSE_TEST_BUILD=1 pnpm exec playwright test ${grep[@]+"${grep[@]}"} || cases_status=$?
 		fi
 		if (( electron_atoms == 1 )); then
-			PLAYHOUSE_TEST_BUILD=1 pnpm build
 			PLAYHOUSE_BIN="$bin" TMPDIR="$guest_tmp" TZ=UTC LANG=en_US.UTF-8 \
 				node capture-atoms.mjs "${guest_artifacts}/electron/atom_snapshots"
 		fi

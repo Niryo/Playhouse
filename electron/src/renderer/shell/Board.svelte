@@ -58,7 +58,9 @@
   useAppShortcut(AppShortcut.newTask, () => shown() && !creating, () => void create())
   useAppShortcut(AppShortcut.chat, shown, () => { nav.chatShown = !nav.chatShown })
   useAppShortcut(AppShortcut.doneArchive, shown, () => { nav.archiveShown = !nav.archiveShown })
-  useAppShortcut(AppShortcut.search, shown, () => { searchShown = true; searchFocus += 1 })
+  function searchTasks() { if (shown()) { searchShown = true; searchFocus += 1 } }
+  useAppShortcut(AppShortcut.search, shown, searchTasks)
+  onMount(() => window.playhouse.onSearchTasks(searchTasks))
 
   // What the board is doing to its cards: a card being dragged, cards whose delete is under way
   // (gone at once, back if it fails), the card being renamed and the alert on screen.
@@ -524,6 +526,7 @@
     display: inline-flex; align-items: center; justify-content: center; border: none; cursor: default; font: 600 13px var(--ph-font-system);
   }
   .archive-button { width: 30px; height: 30px; border-radius: 6px; background: var(--ph-control-fill); color: var(--ph-control-label); }
+  :global(html[data-platform='darwin']) .archive-button { width: 54px; height: 38px; flex-shrink: 0; }
   .archive-button:hover { background: var(--ph-control-fill-hover); }
   .archive-button[aria-pressed='true'] { color: var(--ph-color-theme-accent); }
   .new-task {

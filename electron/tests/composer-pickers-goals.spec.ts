@@ -527,6 +527,11 @@ test('test_thread_goal_lifecycle_persists_through_cli_xpc', async ({ playhouse }
   await expect(goalTitle).toContainText(objective)
   await expect(goalTitle).toContainText('Paused goal')
 
+  if (process.platform === 'darwin') for (const action of ['clear', 'pause-resume']) {
+    const button = page.getByTestId('goal-' + action + '-button')
+    await expect(button.locator('[data-atom="Icon"]')).toHaveCSS('color', /rgba?\((255, 255, 255|0, 0, 0)/)
+    await expect(button.locator('.emphasis')).toHaveCount(0)
+  }
   await page.getByTestId('goal-clear-button').click()
   await expect(row).toHaveCount(0, { timeout: 5_000 })
   await app.close()

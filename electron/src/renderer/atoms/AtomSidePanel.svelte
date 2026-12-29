@@ -71,6 +71,4 @@
     box-shadow: 6px 0 34px rgb(0 0 0 / 0.16), inset -1px 0 0 color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
   }
   .panel > :global(*) { flex-shrink: 0; }
-  /* A row with a Spacer is flexible across the column, as SwiftUI's is. */
-  .panel > :global([data-atom]:has(> [data-atom=Spacer])) { align-self: stretch; }
 </style>

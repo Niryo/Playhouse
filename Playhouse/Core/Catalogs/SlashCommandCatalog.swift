@@ -33,15 +33,17 @@ package struct SlashCommandMenu: Codable, Equatable, Sendable {
     package let query: String
     /// The command whose list is shown, or nil while commands are listed.
     package let command: String?
+    package let commandIcon: String?
     /// The text after the command's name that narrows its items.
     package let filter: String
     package let commands: [SlashCommandEntry]
     /// The listed command's list with only the items that match `filter`.
     package var list: PluginCommandList?
 
-    package init(query: String, command: String?, filter: String, commands: [SlashCommandEntry], list: PluginCommandList? = nil) {
+    package init(query: String, command: String?, commandIcon: String? = nil, filter: String, commands: [SlashCommandEntry], list: PluginCommandList? = nil) {
         self.query = query
         self.command = command
+        self.commandIcon = commandIcon
         self.filter = filter
         self.commands = commands
         self.list = list
@@ -106,7 +108,7 @@ package enum SlashCommandCatalog {
             let filter = parsed.filter ?? ""
             var filtered = list
             filtered?.items = Self.filter(list?.items ?? [], by: filter)
-            return SlashCommandMenu(query: query, command: command.name, filter: filter, commands: [], list: filtered)
+            return SlashCommandMenu(query: query, command: command.name, commandIcon: command.icon, filter: filter, commands: [], list: filtered)
         }
         // A space after a command without a list ends the command: nothing to show.
         let commands = parsed.filter == nil ? commands(matching: parsed.name, in: entries) : []

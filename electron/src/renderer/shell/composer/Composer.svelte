@@ -156,6 +156,7 @@
 
   // The rest of the composer reads once the conversation has been read (it never delays the history).
   let opened = false
+  let disposed = false
   // The prompt suggestion is polled until then (after a turn ends, or a recovery starts).
   let suggestUntil = 0
   $effect(() => {
@@ -164,6 +165,7 @@
     untrack(() => {
       // A task Fix with Agent just created sends its prompt once its empty conversation shows.
       void c.open().then(() => {
+        if (disposed) return
         const prompt = takeFixPrompt(task.id)
         if (prompt && !readOnly && !c.hasMessages) { c.draft = prompt; void c.send() }
       })
@@ -263,6 +265,7 @@
     return () => clearInterval(poll)
   })
   onDestroy(() => {
+    disposed = true
     if (savesOnClose) void c.flush().catch(error => console.error('The draft could not be saved.', error))
     c.dispose()
   })

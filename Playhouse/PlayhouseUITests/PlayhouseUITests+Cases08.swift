@@ -1023,10 +1023,28 @@ extension PlayhouseUITests {
         XCTAssertTrue(pluginsTitle.waitToExist(timeout: 10) && debugTitle.waitToExist(timeout: 10))
         XCTAssertEqual(pluginsTitle.frame.height, debugTitle.frame.height, accuracy: 2,
                        "The Plugins and Debug titles share one height: \(pluginsTitle.frame) vs \(debugTitle.frame)")
+        for title in ["Playhouse", "View", "Window", "Help", "Edit"] {
+            let item = title == "Playhouse" ? app.menuBars.menuBarItems.element(boundBy: 1) : app.menuBars.menuBarItems[title]
+            XCTAssertTrue(item.waitToExist(timeout: 5))
+            item.click()
+            let menu = item.menus.firstMatch
+            XCTAssertTrue(menu.waitToExist(timeout: 5))
+            attachScreenshot(named: "menu-\(title)", frame: menu.frame)
+            if title == "Edit" {
+                item.menuItems["Search Tasks"].click()
+                XCTAssertTrue(element("board-search-field").waitToExist(timeout: 5))
+                element("close-board-search-button").click()
+            } else {
+                app.typeKey(.escape, modifierFlags: [])
+            }
+        }
         for (title, row) in [("Plugins", "Plugin Catalog"), ("Debug", "Highlight Native Atoms")] {
             let item = app.menuBars.menuBarItems[title]
             XCTAssertTrue(item.waitToExist(timeout: 10))
             item.click()
+            if title == "Debug" {
+                XCTAssertTrue(item.menuItems["Import Conversation…"].waitToExist(timeout: 5))
+            }
             XCTAssertTrue(item.menuItems[row].waitToExist(timeout: 5), "The \(title) menu offers \(row).")
             // It opens below its title with its whole width on the screen (inside the window on
             // GTK, which opens it from its app bar), and nothing around it is drawn black.
@@ -1558,5 +1576,93 @@ extension PlayhouseUITests {
 
         element("back-to-board-button").click()
         assertScreenshotIfVisible(named: "Failed repository restore leaves the empty new conversation unchanged")
+    }
+    // case-contract: test_import_conversation_codex | Import Conversation links a Codex rollout to one Waiting Response task and preserves its thread ID.
+    func test_import_conversation_codex() throws {
+        try checkImportSession("codex")
+    }
+
+    // case-contract: test_import_conversation_claude | Import Conversation replays the Claude prompt and answer and preserves the session ID on the Waiting Response task.
+    func test_import_conversation_claude() throws {
+        try checkImportSession("claude")
+    }
+
+    // case-contract: test_import_conversation_invalid | Canceling Import Conversation or choosing an invalid session leaves the board unchanged. Invalid files report an error.
+    func test_import_conversation_invalid() throws {
+        try checkImportSession("invalid")
+    }
+
+    private func checkImportSession(_ kind: String) throws {
+        launchApp(defaultParent: fixture.parent.path)
+        let file = fixture.parent.appendingPathComponent("session.jsonl")
+        let identifier = kind + "-example"
+        let records: [[String: Any]]
+        switch kind {
+        case "codex":
+            records = [["type": "session_meta", "payload": ["id": identifier, "cwd": fixture.parent.path]]]
+        case "claude":
+            records = [
+                ["type": "user", "sessionId": identifier, "cwd": fixture.parent.path,
+                 "message": ["role": "user", "content": "Imported question"]],
+                ["type": "assistant", "message": ["role": "assistant", "id": "answer",
+                    "content": [["type": "text", "text": "Imported answer"]]]]
+            ]
+        default: records = [[:]]
+        }
+        let lines = try records.map { String(decoding: try JSONSerialization.data(withJSONObject: $0), as: UTF8.self) }
+        try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        // NSOpenPanel.runModal presents a dialog. The nonmodal attach picker is a window.
+        let picker = app.dialogs["open-panel"].firstMatch
+        func openImport() {
+            let debug = app.menuBars.menuBarItems["Debug"]
+            debug.click()
+            debug.menuItems["Import Conversation…"].click()
+            XCTAssertTrue(picker.waitToExist(timeout: 10))
+        }
+        if kind == "invalid" {
+            openImport()
+            picker.buttons["Cancel"].click()
+            XCTAssertTrue(waitForDisappearance(picker, timeout: 5))
+            XCTAssertTrue(try boardTaskRecords().isEmpty)
+        }
+        openImport()
+        attachScreenshot(named: "Import picker", within: picker)
+        // The open dialog can be visible before it becomes key, just as in chooseFolder.
+        let field = app.sheets.firstMatch.textFields.firstMatch
+        for _ in 0..<3 {
+            picker.typeKey("g", modifierFlags: [.command, .shift])
+            if field.waitToExist(timeout: 3) { break }
+        }
+        XCTAssertTrue(field.exists)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(file.path)
+        field.typeKey(.return, modifierFlags: [])
+        let confirm = picker.buttons["Open"]
+        if waitUntil({ confirm.exists && confirm.isEnabled }, timeout: 5) { confirm.click() }
+        let message = kind == "invalid" ? "Couldn't import the conversation" : "Conversation imported"
+        XCTAssertTrue(app.staticTexts[message].firstMatch.waitToExist(timeout: 10))
+        attachScreenshot(named: "Import result")
+        app.buttons["OK"].firstMatch.click()
+        let tasks = try boardTaskRecords()
+        if kind == "invalid" {
+            XCTAssertTrue(tasks.isEmpty)
+            return
+        }
+        XCTAssertEqual(tasks.count, 1)
+        let id = try XCTUnwrap(tasks.first?["id"] as? String)
+        let title = element("task-title-\(id)")
+        XCTAssertTrue(title.waitToExist(timeout: 10))
+        XCTAssertEqual(element("task-card-\(id)").label, "Imported: \(identifier)")
+        let task = try XCTUnwrap(try runCLI(["task", "get", id])["result"] as? [String: Any])
+        XCTAssertEqual(task[kind == "codex" ? "codexThreadID" : "claudeSessionID"] as? String, identifier)
+        XCTAssertEqual(task["status"] as? String, "Waiting Response")
+        attachScreenshot(named: "Imported task", around: [element("task-card-\(id)")])
+        if kind == "claude" {
+            XCTAssertEqual(try historyTexts(taskID: id), ["Imported question", "Imported answer"])
+            clickTaskCardTitle(element("task-card-\(id)"))
+            XCTAssertTrue(waitUntil({ self.transcriptContains("Imported question") && self.transcriptContains("Imported answer") }, timeout: 10))
+            attachScreenshot(named: "Replayed Claude session")
+        }
     }
 }

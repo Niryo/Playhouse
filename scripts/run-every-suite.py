@@ -246,7 +246,7 @@ def fresh(name):
     return LOGS / f"{name}-{stamp()}"
 
 
-def runner(suite_id, selected, platforms):
+def runner(suite_id, selected, platforms, atoms=False):
     """(steps, {platform: expected case set or None}) for one suite."""
     contract = contract_ids()
     want = lambda platform: not platforms or platform in platforms  # noqa: E731
@@ -266,7 +266,7 @@ def runner(suite_id, selected, platforms):
         add(Step("macOS XCUITest suite in Tart", ["scripts/test-ui-tart.sh", *cases_arguments(selected)], env=TART,
                  parse="xcresult"), set(contract))
     elif suite_id == "playwright":
-        add(Step("Electron Playwright suite in Tart", ["scripts/test-ui-tart.sh", "--electron", *cases_arguments(selected)],
+        add(Step("Electron Playwright suite in Tart", ["scripts/test-ui-tart.sh", "--electron", *(["--atoms"] if atoms else []), *cases_arguments(selected)],
                  env=TART, parse="playwright-tart"), set(contract))
         output = fresh("linux-electron")
         linux_cases = set(electron_linux_cases())
@@ -548,7 +548,10 @@ def main():
     parser.add_argument("--batch", help="K/N: run the K-th of N equal case batches of one case-based suite.")
     parser.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     parser.add_argument("--list", action="store_true", help="Print each suite's commands without running them.")
+    parser.add_argument("--atoms", action="store_true", help="Also capture atom fixtures in the focused macOS Playwright run.")
     args = parser.parse_args()
+    if args.atoms and (args.suite != ["playwright"] or args.platform != ["macOS"] or not args.case):
+        parser.error("--atoms requires --suite playwright --platform macOS and at least one --case.")
     matrix = json.loads(MATRIX.read_text(encoding="utf-8"))
     inventory = [suite["id"] for suite in matrix["suites"]]
     unknown = sorted(set(args.suite) - set(inventory))
@@ -578,7 +581,7 @@ def main():
     if len(set(selected)) != len(selected):
         parser.error("Duplicate case selection.")
     for suite_id in args.suite:
-        steps, expected = runner(suite_id, selected, args.platform)
+        steps, expected = runner(suite_id, selected, args.platform, args.atoms)
         if not steps or set(args.platform) - set(expected):
             parser.error(f"{suite_id} cannot run on the requested platform.")
         universe = set().union(*(ids for ids in expected.values() if ids is not None))
@@ -592,13 +595,13 @@ def main():
                 parser.error(f"No step of {suite_id} contains {missing}: {[step.label for step in steps]}")
     if args.list:
         for suite_id in chosen:
-            steps, _ = runner(suite_id, selected, args.platform)
+            steps, _ = runner(suite_id, selected, args.platform, args.atoms)
             for step in chosen_steps(steps, args.step):
                 print(f"{suite_id:22} {step.platform:6} {step.command()}")
         return 0
     failed = []
     for suite_id in chosen:
-        steps, expected = runner(suite_id, selected, args.platform)
+        steps, expected = runner(suite_id, selected, args.platform, args.atoms)
         if not steps:
             continue
         runs, cases, labels = {}, {}, {}

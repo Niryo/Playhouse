@@ -1482,5 +1482,17 @@
   {
     "id": "test_conversation_artifact_previews",
     "expectation": "Agent declarations create ordered tabs scoped to one conversation. A declared deliverable shows Generating during its turn. Published PDF, self-contained HTML, and MP4 previews preserve their tabs, and a replacement refreshes the existing tab. Missing, invalid, linked, or cross-conversation publications fail without replacing a valid preview. The pane opens below a full-width conversation header, with tabs and a close button in its first row. Closing a tab keeps its artifact, and showing the sidebar again brings closed tabs back. Opening or resizing it preserves the header width. The sidebar controls name their actions, and the pane closes and reopens at the right edge, sliding in both directions on macOS. Published artifacts remain available after reopening or restarting."
+  },
+  {
+    "id": "test_import_conversation_codex",
+    "expectation": "Import Conversation links a Codex rollout to one Waiting Response task and preserves its thread ID."
+  },
+  {
+    "id": "test_import_conversation_claude",
+    "expectation": "Import Conversation replays the Claude prompt and answer and preserves the session ID on the Waiting Response task."
+  },
+  {
+    "id": "test_import_conversation_invalid",
+    "expectation": "Canceling Import Conversation or choosing an invalid session leaves the board unchanged. Invalid files report an error."
   }
 ]

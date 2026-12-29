@@ -154,7 +154,7 @@ export function agentsInfoTree(model: AgentsInfoModel, collapsed: boolean, actio
           testID: `${id}-${agent.provider}-account`, help: agent.identityHelp
         })] : [])
       ]),
-      b.node('Spacer', { minLength: 0 }),
+      b.node('Spacer', { minLength: agent.canSwitch ? 8 : 0 }),
       ...(agent.canSwitch ? [b.node('Button', {
         testID: `${id}-switch-${agent.provider}`, label: `Switch ${agent.name} account`, help: `Switch ${agent.name} account`, width: 16, height: 16
       }, [b.node('Icon', { name: 'person.2', size: 9, color: 'secondary' })], press(() => actions.switchAccount(agent.provider)), ['onPress'])] : [])

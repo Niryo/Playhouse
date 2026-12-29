@@ -163,9 +163,12 @@ function openWindow() {
   const bounds = first ? restoredBounds(preferences.windowFrame) : { width: 1280, height: 820 }
   const win = createWindow('', {
     ...bounds, title, minWidth: minimumSize.width, minHeight: minimumSize.height, show: false,
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 12, y: 10 } } : { frame: false })
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hidden' as const, trafficLightPosition: { x: 9, y: 9 } } : { frame: false })
   })
   boards.add(win)
+  // A Settings panel can be key while Chromium still reports focus in the board document.
+  win.on('focus', () => win.webContents.send('board-focus', true))
+  win.on('blur', () => win.webContents.send('board-focus', false))
   win.on('closed', () => boards.delete(win))
   if (first) {
     if (preferences.windowFrame?.maximized) win.maximize()
@@ -885,6 +888,22 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     if (typeof id === 'string') pluginHost.choose(id, openCatalog)
   })
+  async function importConversation() {
+    const window = BrowserWindow.getFocusedWindow()
+    if (!window) return
+    const chosen = await dialog.showOpenDialog(window, {
+      title: 'Import Conversation', properties: ['openFile', 'showHiddenFiles'],
+      defaultPath: join(homedir(), '.claude', 'projects')
+    })
+    if (chosen.canceled || !chosen.filePaths.length) return
+    try {
+      const detail = await daemon.importConversation(chosen.filePaths[0])
+      await dialog.showMessageBox({ message: 'Conversation imported', detail })
+    } catch (error) {
+      dialog.showErrorBox("Couldn't import the conversation", String(error))
+    }
+  }
+
   function buildMenu() { Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ label: 'Playhouse', submenu: [
       { role: 'about' as const },
@@ -908,14 +927,22 @@ if (primary) app.whenReady().then(() => {
       { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
       { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'delete' }, { type: 'separator' },
       { id: 'select-all', label: 'Select All', accelerator: 'CmdOrCtrl+A',
-        click: (_item, window) => { if (window instanceof BrowserWindow) window.webContents.send('select-all') } }
+        click: (_item, window) => { if (window instanceof BrowserWindow) window.webContents.send('select-all') } },
+      { type: 'separator' },
+      { id: 'search-tasks', label: 'Search Tasks', accelerator: 'CmdOrCtrl+F',
+        click: (_item, window) => { if (window instanceof BrowserWindow) window.webContents.send('search-tasks') } }
     ] },
     { label: 'Plugins', submenu: pluginHost.menu(openCatalog) },
     { label: 'Debug', submenu: [
+      ...(process.platform === 'darwin' ? [
+        { id: 'import-conversation', label: 'Import Conversation…', click: () => void importConversation() }
+      ] : []),
       { id: 'highlight-native-atoms', label: 'Highlight Native Atoms', type: 'checkbox', checked: preferences.highlightNativeAtoms,
         click: item => setHighlight(item.checked) }
     ] },
-    { role: 'windowMenu' }
+    ...(process.platform === 'darwin' ? [{ label: 'View', submenu: [{ role: 'togglefullscreen' as const }] }] : []),
+    { role: 'windowMenu' },
+    ...(process.platform === 'darwin' ? [{ role: 'help' as const, submenu: [] }] : [])
   ])) }
   buildMenu()
   void daemon.watch(() => {

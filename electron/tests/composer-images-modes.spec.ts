@@ -299,6 +299,7 @@ test('test_conversation_sends_image_attachments', { annotation: { type: 'app-foc
   expect(twoDraftImages[0]).not.toBe(twoDraftImages[1])
   await attachScreenshot(page, IMAGES, 'Composer: two images attached, each with its own remove badge')
   await attachElementScreenshot(el(page, 'pending-chat-images'), IMAGES, 'Composer close-up: two attached images before removing the first')
+  if (process.platform === 'darwin') await expect(el(page, 'remove-pending-chat-image-0').locator('[data-atom="Icon"]')).toHaveCSS('color', 'rgb(0, 0, 0)')
   await el(page, 'remove-pending-chat-image-0').click()
   await page.waitForTimeout(1_000)
   await expect(el(page, 'chat-image-full-size'), "The first image's remove badge must not open the next image instead.").toHaveCount(0)
@@ -906,6 +907,11 @@ test('test_plan_mode_renders_markdown_in_conversation', { annotation: { type: 'a
     const codeBlockLanguageLabel = page.locator('[data-testid^="assistant-markdown-code-block-language-"]').first()
     await expect(codeBlockLanguageLabel, 'The fenced code block should render with a visible language label.').toBeAttached({ timeout: 5_000 })
     await expect(codeBlockLanguageLabel, "The fenced code block's declared language should be displayed.").toHaveText('Javascript')
+    if (process.platform === 'darwin') {
+      const string = page.locator('[data-testid^="assistant-markdown-code-block-"] pre .hl-s').first()
+      await expect(string).toContainText('Hello')
+      await expect(string).toHaveCSS('color', /rgb\((196, 26, 22|152, 195, 121)\)/)
+    }
     const codeBlockCopyButton = page.locator('[data-testid^="assistant-markdown-code-block-copy-"]').first()
     await expect(codeBlockCopyButton, 'The fenced code block should render with a copy button.').toBeAttached({ timeout: 5_000 })
     expect(await revealInConversation(page, codeBlockCopyButton), "The code block's copy button should scroll into view.").toBe(true)
@@ -959,6 +965,17 @@ test('test_plan_mode_renders_markdown_in_conversation', { annotation: { type: 'a
     const quote = page.locator('[data-testid^="assistant-markdown-quote-"]').first()
     await expect(quote, 'A > quote should render as its own quote block.').toBeAttached({ timeout: 5_000 })
     await expect(quote, 'The quote shows its text without the > marker.').toHaveText('A quoted note: keep the fixture deterministic.')
+    if (process.platform === 'darwin') {
+      await expect(quote).toHaveCSS('line-height', '22px')
+      const opacity = await quote.evaluate(node => {
+        const context = document.createElement('canvas').getContext('2d')!
+        context.fillStyle = getComputedStyle(node, '::before').backgroundColor
+        context.fillRect(0, 0, 1, 1)
+        return context.getImageData(0, 0, 1, 1).data[3]
+      })
+      expect(opacity).toBeGreaterThan(30)
+      expect(opacity).toBeLessThan(80)
+    }
     const rule = page.locator('[data-testid^="assistant-markdown-rule-"]').first()
     await expect(rule, 'A --- line between blocks should render as a rule.').toBeAttached({ timeout: 5_000 })
     expect(await transcriptContains(page, '> A quoted note'), "The quote's raw marker should not be shown as text.").toBe(false)
