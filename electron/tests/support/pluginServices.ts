@@ -365,10 +365,16 @@ export const serviceFocusPluginSource = `function Panel() {
   var props = Playhouse.useProps();
   var state = props.state || {};
   return h(Stack, { spacing: 4 },
+    h(Text, { testID: "service-timer" }, "ticks " + (state.ticks || 0)),
     h(Text, { testID: "service-focused" }, "focused " + (state.focused || 0)),
     h(Text, { testID: "service-heard" }, "heard " + (state.heard || []).join(",")),
     h(Text, { testID: "service-active" }, "service " + Playhouse.service.active));
 }
+Playhouse.service.on("plugin.timer", function () {
+  return Playhouse.setState("ticks", ((Playhouse.props.state || {}).ticks || 0) + 1);
+});
+// Never runs: the timer is for background halves only.
+Playhouse.on("plugin.timer", function () { return Playhouse.setState("mountedTicks", true); });
 Playhouse.service.on("app.focus", async function (event) {
   var state = Playhouse.props.state || {};
   await Playhouse.setState("focused", (state.focused || 0) + 1);
@@ -379,6 +385,15 @@ Playhouse.service.on("plugin.stateChanged", async function (event) {
   await Playhouse.setState("heard", heard.concat([event.payload.pluginID + ":" + event.key]));
 });
 Playhouse.render(h(Panel));
+`
+
+/** PlayhouseUITests.serviceSlowTimerPluginSource: holds its timer run open while the server at its state's `holdURL` accepts but never answers. */
+export const serviceSlowTimerPluginSource = `Playhouse.service.on("plugin.timer", async function () {
+  var state = Playhouse.props.state || {};
+  await Playhouse.setState("started", (state.started || 0) + 1);
+  try { await fetch(state.holdURL, { timeout: 50 }); } catch (error) {}
+  await Playhouse.setState("finished", (state.finished || 0) + 1);
+});
 `
 
 /** PlayhouseUITests.serviceQuietPluginSource. */

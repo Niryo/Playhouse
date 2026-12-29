@@ -1028,10 +1028,16 @@ function Panel() {
   var props = Playhouse.useProps();
   var state = props.state || {};
   return h(Stack, { spacing: 4 },
+    h(Text, { testID: "service-timer" }, "ticks " + (state.ticks || 0)),
     h(Text, { testID: "service-focused" }, "focused " + (state.focused || 0)),
     h(Text, { testID: "service-heard" }, "heard " + (state.heard || []).join(",")),
     h(Text, { testID: "service-active" }, "service " + Playhouse.service.active));
 }
+Playhouse.service.on("plugin.timer", function () {
+  return Playhouse.setState("ticks", ((Playhouse.props.state || {}).ticks || 0) + 1);
+});
+// Never runs: the timer is for background halves only.
+Playhouse.on("plugin.timer", function () { return Playhouse.setState("mountedTicks", true); });
 Playhouse.service.on("app.focus", async function (event) {
   var state = Playhouse.props.state || {};
   await Playhouse.setState("focused", (state.focused || 0) + 1);
@@ -1042,6 +1048,15 @@ Playhouse.service.on("plugin.stateChanged", async function (event) {
   await Playhouse.setState("heard", heard.concat([event.payload.pluginID + ":" + event.key]));
 });
 Playhouse.render(h(Panel));
+"""#
+    /// Holds its timer run open while the server at its state's `holdURL` accepts but never answers.
+    static let serviceSlowTimerPluginSource = #"""
+Playhouse.service.on("plugin.timer", async function () {
+  var state = Playhouse.props.state || {};
+  await Playhouse.setState("started", (state.started || 0) + 1);
+  try { await fetch(state.holdURL, { timeout: 50 }); } catch (error) {}
+  await Playhouse.setState("finished", (state.finished || 0) + 1);
+});
 """#
     static let serviceQuietPluginSource = #"""
 Playhouse.service.on("app.focus", function () { return Playhouse.setState("focused", true); });
@@ -1196,7 +1211,7 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ self.isPlayhouseFrontmost }, timeout: 5), "Playhouse comes back to the front.")
     }
 
-    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown (opening the app raises app.launched alone on macOS, so an app.focus is always a return to it); a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one.
+    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown (opening the app raises app.launched alone on macOS, so an app.focus is always a return to it); a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes. A service whose previous timer run is still going skips that minute, so its runs never overlap, and hears the next one after it finishes. A timer sent with plugin event reaches the same services, and no domain event subscriber or mounted UI hears it.
     func test_plugin_service_events_targeting_and_state() throws {
         try writeInstalledPlugin("bad-events", source: Self.serviceQuietPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["app.focus", "app.focus", "nope"], "mcpTools": ["slack_read"]])
@@ -1204,7 +1219,9 @@ Playhouse.render(h(DMs));
         try writeInstalledPlugin("headless-service", source: Self.serviceQuietPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["task.statusChanged", "agent.finished"], "mcpTools": ["mcp__claude_ai_Slack__slack_read_channel"]])
         try writeInstalledPlugin("focus-service", source: Self.serviceFocusPluginSource, placement: "mainSidebar", presentation: "popover",
-                                 name: "Focus Service", icon: "bolt", extra: ["events": ["app.focus", "plugin.stateChanged"]])
+                                 name: "Focus Service", icon: "bolt", extra: ["events": ["app.focus", "plugin.stateChanged", "plugin.timer"]])
+        try writeInstalledPlugin("slow-timer", source: Self.serviceSlowTimerPluginSource, placement: "composerActions", presentation: "headless",
+                                 extra: ["events": ["plugin.timer"]])
         try writeInstalledPlugin("other-service", source: Self.serviceQuietPluginSource, placement: "mainSidebar", presentation: "popover",
                                  name: "Other Service", icon: "moon", extra: ["events": ["plugin.stateChanged", "task.statusChanged"]])
         try writeInstalledPlugin("focus-control", source: Self.serviceFocusPluginSource, placement: "mainSidebar", presentation: "popover",
@@ -1253,7 +1270,7 @@ Playhouse.render(h(DMs));
         XCTAssertEqual(try callResult(["--event", "call-mcp:onPress", "--event", "@app.focus"]), "mcp unavailable")
         XCTAssertEqual(try callResult(["--event", "call-agent:onPress", "--mock", #"agent.run={"runID":"run-ui"}"#]), "run run-ui")
         let services = try XCTUnwrap((try runCLI(["plugin", "services"])["result"] as? [String: Any])?["services"] as? [[String: Any]])
-        XCTAssertEqual(Set(services.compactMap { $0["pluginID"] as? String }), ["focus-service", "other-service", "focus-control", "headless-service"],
+        XCTAssertEqual(Set(services.compactMap { $0["pluginID"] as? String }), ["focus-service", "other-service", "focus-control", "headless-service", "slow-timer"],
                        "Only valid, enabled plugins with events have a background half.")
 
         func focusCount(_ id: String = "focus-service") -> Int { ((try? pluginState(id))?["focused"] as? Int) ?? 0 }
@@ -1318,6 +1335,47 @@ Playhouse.render(h(DMs));
                       "The popover shows the service's state: \(accessibleLabelOrValue(of: focused))")
         XCTAssertEqual(pluginText(element("service-active")), "service false", "Playhouse.service.on does nothing in the mounted UI.")
         attachScreenshot(named: "The popover shows the focus count its background half saved")
+        // A listener that never accepts: a connected request waits until it closes, then fails at once.
+        let hold = try Self.openHoldingSocket()
+        var isHolding = true
+        defer { if isHolding { close(hold.descriptor) } }
+        _ = try runCLI(["plugin", "state", "--id", "slow-timer", "--key", "holdURL", "--value", "\"http://127.0.0.1:\(hold.port)/\""])
+        // The open popover shows each timer its background half hears: one per minute.
+        let timer = element("service-timer")
+        for (second, count) in [("00:01", 1), ("00:31", 1), ("01:01", 2)] {
+            _ = try runCLI(["schedule", "tick", "--now", "2026-01-01T10:\(second)Z"])
+            XCTAssertTrue(waitUntil({ self.pluginText(timer) == "ticks \(count)" }, timeout: 15), "The first tick of each minute runs: \(pluginText(timer))")
+            if second == "00:31" {
+                // A second run in this minute would take a moment to show.
+                RunLoop.current.run(until: Date().addingTimeInterval(1))
+                XCTAssertEqual(pluginText(timer), "ticks 1", "The same minute runs once.")
+            }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertEqual(pluginText(timer), "ticks 2")
+        XCTAssertNil(try pluginState("focus-control")["ticks"])
+        attachAppWindowScreenshot(named: "The service receives one timer event per minute")
+        attachElementScreenshot(element("plugin-surface-focus-service"), named: "The popover counts two timer events after three ticks")
+        // The slow service's first run was still going at the second minute, so it skipped that one.
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains {
+                $0["event"] as? String == "plugin.event.dropped" && $0["target"] as? String == "slow-timer" && $0["reason"] as? String == "previous-timer-running"
+            }
+        }, timeout: 15), "A timer that arrives during the last run is skipped.")
+        XCTAssertEqual(try pluginState("slow-timer")["started"] as? Int, 1)
+        XCTAssertNil(try pluginState("slow-timer")["finished"])
+        close(hold.descriptor)
+        isHolding = false
+        XCTAssertTrue(waitUntil({ (try? self.pluginState("slow-timer"))?["finished"] as? Int == 1 }, timeout: 15), "The slow run finishes once.")
+        XCTAssertTrue(waitUntil({
+            ((try? self.diagnosticEvents()) ?? []).contains { $0["event"] as? String == "plugin.service.handled" && $0["pluginID"] as? String == "slow-timer" }
+        }, timeout: 15), "The slow run ends without an error.")
+        // Sent by hand, the timer reaches the same services, and the open popover's own listener never hears it.
+        _ = try runCLI(["plugin", "event", "plugin.timer"])
+        XCTAssertTrue(waitUntil({ self.pluginText(timer) == "ticks 3" }, timeout: 15), "The timer sent by hand wakes its services: \(pluginText(timer))")
+        XCTAssertTrue(waitUntil({ (try? self.pluginState("slow-timer"))?["finished"] as? Int == 2 }, timeout: 15), "A finished service hears the next timer.")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertNil(try pluginState("focus-service")["mountedTicks"], "The timer is for background halves only.")
         // A state change is targeted at its plugin: its own service hears it and the open popover re-renders.
         _ = try runCLI(["plugin", "state", "--id", "focus-service", "--key", "note", "--value", #""hello""#])
         let heard = element("service-heard")
@@ -1353,6 +1411,27 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ focusCount("focus-control") > control }, timeout: 15), "The focus reaches an enabled plugin.")
         RunLoop.current.run(until: Date().addingTimeInterval(6))
         XCTAssertEqual(focusCount(), before, "A disabled plugin's service isn't woken.")
+    }
+
+    /// A loopback socket that listens but never accepts, so a request to its port waits until it's closed.
+    static func openHoldingSocket() throws -> (descriptor: Int32, port: UInt16) {
+        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let isListening = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(descriptor, $0, length) == 0 && listen(descriptor, 8) == 0 && getsockname(descriptor, $0, &length) == 0
+            }
+        }
+        guard descriptor >= 0, isListening else {
+            let code = POSIXErrorCode(rawValue: errno) ?? .EIO
+            if descriptor >= 0 { close(descriptor) }
+            throw POSIXError(code)
+        }
+        return (descriptor, UInt16(bigEndian: address.sin_port))
     }
 
     func focusCountIs(_ count: Int, of pluginID: String) -> Bool {
