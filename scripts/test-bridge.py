@@ -817,6 +817,14 @@ Playhouse.render(h(Fetcher));
 
 
 class TimedTestResult(unittest.TextTestResult):
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        # Update cases stage full app copies. A later failure in another
+        # case should not retain gigabytes of successful fixtures.
+        if (test._testMethodName.startswith("test_update_")
+                and os.environ.get("PLAYHOUSE_E2E_KEEP_ARTIFACTS") != "1"):
+            shutil.rmtree(test.data_directory, ignore_errors=True)
+
     def startTest(self, test):
         self.case_started = time.monotonic()
         super().startTest(test)

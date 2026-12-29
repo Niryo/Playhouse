@@ -44,6 +44,9 @@ with tempfile.TemporaryDirectory(prefix="playhouse-prune-check-") as directory:
     bridge = base / "bridge"
     bridge.mkdir()
     stale = make(bridge / "playhouse-bridge.stale1", age_hours=3)
+    active = make(bridge / "playhouse-bridge.active")
+    (active / ".runner-pid").write_text(str(os.getpid()))
+    os.utime(active, (time.time() - 3 * 3600,) * 2)
     fresh = make(bridge / "playhouse-bridge.fresh1")
     current = make(bridge / "playhouse-bridge.current", age_hours=3)
     unrelated = make(bridge / "playhouse-bridge-workspaces", age_hours=3)
@@ -65,17 +68,20 @@ with tempfile.TemporaryDirectory(prefix="playhouse-prune-check-") as directory:
     assert "Pruned 1 test artifact directory" in result.stderr, result.stderr
 
     # run-id mode ages by the timestamp in the name; mtime is ignored.
+    assert active.is_dir(), "A live bridge run was pruned"
     runs = base / "runs"
     runs.mkdir()
     now = datetime.now(timezone.utc)
     name = lambda moment, pid: f"{moment.strftime('%Y%m%dT%H%M%SZ')}-{pid}"
-    old_run = make(runs / name(now - timedelta(hours=3), 101))
+    active_run = make(runs / name(now - timedelta(hours=3), os.getpid()))
+    old_run = make(runs / name(now - timedelta(hours=3), 2000000000))
     new_run = make(runs / name(now - timedelta(minutes=5), 102), age_hours=3)
     kept_run = make(runs / name(now - timedelta(hours=3), 103))
     odd_name = make(runs / "not-a-run-id", age_hours=3)
     impossible_time = make(runs / "20261399T000000Z-105", age_hours=3)
     result = prune(runs, "--age-from", "run-id", "--keep", kept_run.name)
     assert result.returncode == 0, result.stderr
+    assert active_run.is_dir(), "A live UI run was pruned"
     assert not old_run.exists(), "A stale UI run was not pruned"
     assert new_run.is_dir() and kept_run.is_dir() and odd_name.is_dir(), "A fresh, current or unrecognised entry was pruned"
     assert impossible_time.is_dir(), "An entry with an invalid run-id time was pruned"

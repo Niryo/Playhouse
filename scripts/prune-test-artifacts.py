@@ -16,7 +16,7 @@ import stat
 import sys
 import time
 
-DEFAULT_RETENTION_HOURS = 48
+DEFAULT_RETENTION_HOURS = 12
 RETENTION_VARIABLE = "PLAYHOUSE_TEST_ARTIFACT_RETENTION_HOURS"
 # scripts/test-ui-tart.sh names each run `<UTC timestamp>-<pid>`.
 RUN_ID = re.compile(r"(\d{8}T\d{6}Z)-\d+")
@@ -48,6 +48,23 @@ def started_at(entry, info, age_from):
     except ValueError:
         return None
     return moment.replace(tzinfo=timezone.utc).timestamp()
+
+
+def runner_alive(entry, age_from):
+    try:
+        if age_from == "run-id":
+            pid = int(entry.name.rsplit("-", 1)[1])
+        else:
+            marker = Path(entry.path) / ".runner-pid"
+            if not marker.is_file() or marker.is_symlink():
+                return marker.is_symlink()
+            pid = int(marker.read_text())
+        os.kill(pid, 0)
+    except (ProcessLookupError, FileNotFoundError):
+        return False
+    except (OSError, ValueError, OverflowError):
+        return True
+    return True
 
 
 def directory_size(path):
@@ -87,7 +104,7 @@ def main():
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
             continue
         start = started_at(entry, info, arguments.age_from)
-        if start is None or start >= cutoff:
+        if start is None or start >= cutoff or runner_alive(entry, arguments.age_from):
             continue
         size = directory_size(entry.path)
         shutil.rmtree(entry.path, ignore_errors=True)
