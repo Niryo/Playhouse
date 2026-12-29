@@ -97,6 +97,9 @@ export function pluginRecords(playhouse: Playhouse): Record<string, Record<strin
 export async function refocusApp(app: ElectronApplication) {
   const left = await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]
+    // Only a window that has shown itself can be left: until then the app is still launching.
+    const shown = Date.now() + 10_000
+    while (!window.isVisible() && Date.now() < shown) await new Promise(resolve => setTimeout(resolve, 50))
     window.minimize()
     const deadline = Date.now() + 5_000
     while (BrowserWindow.getFocusedWindow() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50))
