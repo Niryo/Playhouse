@@ -268,6 +268,30 @@ export function changedBox(before: Bitmap, after: Bitmap, threshold = 48): Rect 
 }
 
 /**
+ * A help tag's frame within a capture that shows it over what `before` shows: from its border's first
+ * row and column to its last, as the accessibility frame the native case crops. Its shadow, which
+ * only darkens parts of the rows below it, stays out.
+ */
+export function helpTagBox(before: Bitmap, after: Bitmap, threshold = 16): Rect | undefined {
+  const box = changedBox(before, after, threshold)
+  if (!box) return
+  const changed = (x: number, y: number) => {
+    const shown = pixel(after, x, y)
+    return Math.max(...pixel(before, x, y).map((channel, index) => Math.abs(channel - shown[index]))) > threshold
+  }
+  const span = (from: number, length: number) => Array.from({ length }, (_, index) => from + index)
+  const mostly = (line: boolean[]) => line.filter(Boolean).length >= line.length * 0.8
+  const [columns, rows] = [span(box.x, box.width), span(box.y, box.height)]
+  const borderRows = rows.filter(y => mostly(columns.map(x => changed(x, y))))
+  if (borderRows.length < 2) return box
+  const [top, bottom] = [borderRows[0], borderRows.at(-1)!]
+  const borderColumns = columns.filter(x => mostly(span(top, bottom - top + 1).map(y => changed(x, y))))
+  if (borderColumns.length < 2) return box
+  const [left, right] = [borderColumns[0], borderColumns.at(-1)!]
+  return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 }
+}
+
+/**
  * A menu's, popover's or help tag's pixels, as the native case's popupPixels: the brightest
  * channel at its corners (`inset` points in, outside its rounded corners; 0 for a square popup, whose
  * outermost pixels are where a black surround would show), for each band (a row range in

@@ -122,7 +122,7 @@
   --ph-duration-meter: 1.2s;
   --ph-ease-standard: cubic-bezier(0.42, 0, 0.58, 1);
   --ph-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ph-spinner-period: 1s;
+  --ph-spinner-period: 0.8s;
 }
 
 /* The main window's tint (WorkspaceTheme.accent), as AppKit draws a borderless pull-down's title in it: the dark value is AppKit's rendering, sampled from the original window. */
