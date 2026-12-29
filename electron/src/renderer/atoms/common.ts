@@ -13,9 +13,13 @@ import type { Dispatch } from './types'
 export type Axis = 'v' | 'h' | 'z'
 const AXIS = Symbol('ph-parent-axis')
 const DISPATCH = Symbol('ph-dispatch')
+const GROUPED = Symbol('ph-grouped-section')
 
 export function setParentAxis(axis: Axis) { setContext(AXIS, axis) }
 export function parentAxis(): Axis { return getContext<Axis>(AXIS) ?? 'v' }
+/** Whether an atom sits in a grouped form's section, whose switches are mini as the grouped form style draws them. */
+export function setGroupedSection() { setContext(GROUPED, true) }
+export function inGroupedSection(): boolean { return getContext<boolean>(GROUPED) ?? false }
 export function setDispatch(dispatch: Dispatch) { setContext(DISPATCH, dispatch) }
 export function getDispatch(): Dispatch { return getContext<Dispatch>(DISPATCH) ?? (() => {}) }
 const LINKS = Symbol('ph-link-opener')
@@ -108,6 +112,13 @@ export function accessibility(props: Record<string, any> = {}): Record<string, s
   if (props.passThrough === true) attributes['data-pass-through'] = ''
   return attributes
 }
+
+/**
+ * The CSS blur that draws as SwiftUI's shadow of `radius`: a CSS blur is twice the Gaussian's
+ * standard deviation, and SwiftUI's is a little under its radius (0.945 of it, fitted to the
+ * native shadows of radius 8 and 18).
+ */
+export function shadowBlur(radius: number): number { return +(1.89 * radius).toFixed(1) }
 
 /** Joins CSS declaration strings, skipping empty ones. */
 export function css(...parts: (string | false | undefined | null)[]): string {

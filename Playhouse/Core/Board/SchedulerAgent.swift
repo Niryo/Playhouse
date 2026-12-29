@@ -1,18 +1,6 @@
 import Foundation
 import GRDB
 
-package enum ScheduleFormatting {
-    /// "Today 15:00", "Tomorrow 09:00", or "Mon, Nov 9, 09:00" (in the display locale).
-    package static func relativeTime(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        let time = date.playhouseFormatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
-        if calendar.isDate(date, inSameDayAs: now) { return "Today \(time)" }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
-            return "Tomorrow \(time)"
-        }
-        return "\(date.playhouseFormatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))), \(time)"
-    }
-}
-
 /// The background agent that runs `playhouse-cli schedule tick` each minute, so schedules fire
 /// while the app is closed. It's registered only while a schedule is active, so Playhouse
 /// leaves nothing running in the background otherwise. `PlatformServices` registers it: a

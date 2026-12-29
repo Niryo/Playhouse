@@ -12,6 +12,10 @@ package struct AtomSnapshotInputs: Decodable {
         package var nodeIDs: [String]?
         package var events: [Event]?
         package var hosted: Bool?
+        /// The atoms cast vertically offset shadows, which the macOS tool draws as their window does.
+        package var offsetShadows: Bool?
+        /// AppKit draws the atom from bitmap artwork, which the macOS tool takes at the fixture's scale.
+        package var scaledArtwork: Bool?
         package var theme: String
         package var scale: Int32
         package var width: Int32
@@ -21,7 +25,8 @@ package struct AtomSnapshotInputs: Decodable {
             id.range(of: #"^[a-z0-9]+(?:[._-][a-z0-9]+)*$"#, options: .regularExpression) != nil &&
                 [1, 2].contains(scale) && (1...2048).contains(width) && (1...2048).contains(height) &&
                 ["light", "dark"].contains(theme) && ((page == nil) != (atom == nil)) &&
-                (events == nil || page != nil)
+                (events == nil || page != nil) && (offsetShadows != true || hosted == true)
+                && (scaledArtwork != true || hosted == true)
         }
     }
 

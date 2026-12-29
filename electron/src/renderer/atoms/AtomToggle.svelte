@@ -1,7 +1,7 @@
 <!--
   Toggle (AtomToggle): AppKit's switch (Bits UI Switch). It is controlled: `isOn` is what it shows
   and a click (or Space) raises onToggle, whose owner flips the state. `size` is mini, small or
-  regular (the default); the on track takes the control accent under a white lozenge knob.
+  regular (the default, but mini in a grouped form's section); the on track takes the control accent under a white lozenge knob.
   `style` "checkbox" draws a check box and "menuItem" a menu row with a checkmark; `showsLabel`
   shows the accessibility `label` beside it; `disabled` dims it and takes no clicks.
 -->
@@ -9,7 +9,7 @@
   import { Switch } from 'bits-ui'
   import AtomOutline from './AtomOutline.svelte'
   import PHIcon from '../design/PHIcon.svelte'
-  import { accessibility, css, frameStyle, getDispatch, parentAxis } from './common'
+  import { accessibility, css, frameStyle, getDispatch, inGroupedSection, parentAxis } from './common'
     import type { PluginNode } from './types'
 
   let { node }: { node: PluginNode } = $props()
@@ -19,7 +19,8 @@
 
   const isOn = $derived(prop.isOn === true)
   const disabled = $derived(prop.disabled === true)
-  const size: 'mini' | 'small' | 'regular' = $derived(prop.size === 'mini' || prop.size === 'small' ? prop.size : 'regular')
+  const grouped = inGroupedSection()
+  const size: 'mini' | 'small' | 'regular' = $derived(prop.size === 'mini' || prop.size === 'small' ? prop.size : grouped && prop.size !== 'regular' ? 'mini' : 'regular')
   const variant = $derived(prop.style === 'checkbox' ? 'checkbox' : prop.style === 'menuItem' ? 'menuItem' : 'switch')
   const label = $derived(typeof prop.label === 'string' ? prop.label : '')
   const showsLabel = $derived((prop.showsLabel === true || variant !== 'switch') && label !== '')
@@ -61,7 +62,7 @@
 <style>
   :global(.ph-atom.ph-toggle) {
     display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; margin: 0; padding: 0; border: none; background: none;
-    color: var(--ph-color-primary); font: inherit; font-size: 13px; cursor: pointer; user-select: none; -webkit-user-select: none;
+    color: var(--ph-color-primary); font: inherit; font-size: 13px; --ph-line-height: 16px; cursor: pointer; user-select: none; -webkit-user-select: none;
   }
   :global(.ph-atom.ph-toggle:disabled) { cursor: default; }
   .track {

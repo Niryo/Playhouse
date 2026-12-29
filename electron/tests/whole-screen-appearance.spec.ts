@@ -9,19 +9,22 @@ import { accentMean, accentShare, decodePNG, pixelAt } from './support/pixels'
 import { clickStop, openTask, returnToBoard, revealWholeTranscript, wheel } from './support/transcript'
 import { closeSettings, openSettings, showFolderChooser, showSettingsSurfaces } from './support/settings'
 import { openCatalog } from './support/catalog'
+import { expectConversationFillsPanel } from './support/conversationLayout'
 import { openNewTaskConversation } from './support/repositories'
 import { openSkillsPage, selectKind } from './support/skills'
 import { openRulesPage } from './support/rules'
 import { relaunch } from './support/transcript-resume'
 import { sendFromComposer } from './support/turns'
 import {
-  appMenus, bringToFront, captureScreen, changedBox, contentBounds, movePointer,
+  appMenus, bringToFront, captureScreen, changedBox, contentBounds, helpTagBox, movePointer,
   pageRegion, popupPixels, pressCommandKey, pressEscape, screenFrame, type Rect
 } from './support/screen'
 import { desktopThemePixels, desktopThemeProbe, titleInk } from './support/x11'
 
 const CASE = 'test_whole_screen_appearance'
 const linux = process.platform === 'linux'
+/** The Plugin Catalog window's size in the native capture, where AppKit doesn't open it at its default 1000 × 760. */
+const nativeCatalogSize = { width: 1114, height: 680 }
 
 /** Whether the display fits the 1680 × 900 reference canvas, as the native case's isReferenceDisplay. */
 async function isReferenceDisplay(app: ElectronApplication) {
@@ -35,10 +38,10 @@ async function applyTheme(app: ElectronApplication, playhouse: Playhouse, page: 
   await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme), {
     timeout: 10_000, message: 'The open window follows the saved appearance by itself.'
   }).toBe(theme)
-  await openSettings(app, page)
-  await expect(page.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
+  const settings = await openSettings(app, page)
+  await expect(settings.getByTestId('appearance-picker'), 'Settings shows the saved theme.')
     .toHaveAttribute('data-accessibility-value', theme === 'dark' ? 'Dark' : 'Light', { timeout: 10_000 })
-  await closeSettings(page)
+  await closeSettings(app, settings)
 }
 
 async function assertCanvas(page: Page, theme: 'dark' | 'light') {
@@ -84,7 +87,7 @@ function expectNoBlackCorners(corners: number[], popup: string) {
 }
 
 // It drives the menu bar, the system pointer and the folder chooser, so no other app may take the front meanwhile.
-// case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme, and an open window follows a saved change by itself. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors.
+// case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme, and an open window follows a saved change by itself. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors. The Done archive offers no pull request for a done task without a repository, a task given a repeating schedule leaves the board and its epic, and the Scheduled Tasks popover shows each next run on the 24-hour clock, as its rule does.
 test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(900_000)
   // The capture folder marks that this case ran, so the comparison fails when a small display
@@ -111,7 +114,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   }
   const capture = async (surface: string, theme: string) => {
     if (['settings', 'theme-menu', 'board', 'repository-popover'].includes(surface)) await expectNoDesktopTheme(surface, theme)
-    if (reference) await captureWindow(page, CASE, `screen-${surface}-${theme}`)
+    if (!reference) return
+    // macOS's Settings is a window over the board, so it is read from the screen with the board's.
+    if (!linux && ['settings', 'theme-menu'].includes(surface)) captureScreen(await contentBounds(app), join(captures, `screen-${surface}-${theme}.png`))
+    else await captureWindow(page, CASE, `screen-${surface}-${theme}`)
   }
   /** A capture of the window's content from the screen, for what the system draws over it (the folder chooser). */
   const captureScreenWindow = async (surface: string, theme: string) => {
@@ -163,6 +169,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await expect(page.getByTestId('message-composer')).toBeVisible()
     await settle(page)
     await capture('task-conversation', theme)
+    await expectConversationFillsPanel(page, `The empty conversation in ${theme}`, 'empty')
     // The task's repository popover.
     const repository = page.getByTestId('conversation-repository-badge-primary')
     await expect(repository).toBeVisible({ timeout: 10_000 })
@@ -316,6 +323,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await page.getByTestId('done-archive-button').click()
   await expect(page.getByTestId(`done-archive-task-${ids.colors}`), 'The archive lists the done task.').toBeVisible({ timeout: 10_000 })
   await expect(page.getByTestId('done-archive-panel')).toBeVisible()
+  await expect(page.getByTestId(`done-archive-create-pr-${ids.colors}`), 'A done task without a repository offers no pull request.').toHaveCount(0)
   await settle(page)
   await capture('done-archive', 'dark')
   await page.getByTestId('close-done-archive-button').click()
@@ -364,6 +372,13 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await openSchedules()
   for (const schedule of fixture.schedules)
     await expect(page.getByTestId(`scheduled-task-row-${ids[schedule.task]}`), `The popover lists the ${schedule.title} schedule.`).toBeVisible({ timeout: 10_000 })
+  // Each next run reads on the 24-hour clock, as the rule before it does.
+  for (const schedule of fixture.schedules)
+    await expect(page.getByTestId(`scheduled-task-summary-${ids[schedule.task]}`)).toHaveText(new RegExp(`at ${schedule.time} · Next .* ${schedule.time}$`))
+  // Repeating schedules are off the board, and off the epic one of them was in.
+  await expect(page.getByTestId(`epic-waiting-${epic}`), 'The epic counts only the task it still shows.').toHaveAttribute('aria-label', '1 waiting', { timeout: 10_000 })
+  for (const schedule of fixture.schedules)
+    await expect(page.getByTestId(`task-card-${ids[schedule.task]}`), 'A repeating schedule has no card.').toHaveCount(0)
   await settle(page)
   await capture('scheduled-popover', 'dark')
   await closeSchedules()
@@ -435,7 +450,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect.poll(() => (hintBox = changedBox(beforeHint, captureScreen(hintArea), 16)) !== undefined,
     { timeout: 10_000, intervals: [300], message: "The Chat row's hover hint shows." }).toBe(true)
   await page.waitForTimeout(300)
-  hintBox = changedBox(beforeHint, captureScreen(hintArea), 16)!
+  hintBox = helpTagBox(beforeHint, captureScreen(hintArea))!
   const tooltip: Rect = { x: hintArea.x + hintBox.x, y: hintArea.y + hintBox.y, width: hintBox.width, height: hintBox.height }
   const hoverSpan = [rowFrame.x + rowFrame.width * 0.35, rowFrame.x + rowFrame.width * 0.65]
   expect(tooltip.x >= window.x && tooltip.y >= hover.y && tooltip.y <= hover.y + 32
@@ -467,6 +482,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(question, 'The structured question waits for its answer.').toBeVisible({ timeout: 20_000 })
   await settle(page)
   await capture('transcript', 'dark')
+  await expectConversationFillsPanel(page, 'The transcript', 'messages')
   // The short message's bubble spans the transcript's 620-point message column.
   const bubble = page.locator('[data-testid^="user-message-"][aria-label="Ask a structured question."]')
   await expect(bubble, "The question's bubble shows.").toBeVisible({ timeout: 10_000 })
@@ -494,6 +510,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(firstMessage, 'The transcript shows its first message at the top.').toBeInViewport({ timeout: 10_000 })
   await settle(page)
   await capture('transcript-history', 'dark')
+  await expectConversationFillsPanel(page, 'The whole transcript', 'messages')
   await returnToBoard(page)
 
   // The composer while a turn runs, with its Stop button.
@@ -507,6 +524,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     { timeout: 20_000, message: 'The held turn shows Stop.' }).toBe(true)
   await settle(page)
   await capture('running-turn', 'dark')
+  await expectConversationFillsPanel(page, 'The running turn', 'messages')
   await crop(stop, 'element-stop-button')
   const glyph = brightCentroid(await stop.screenshot({ scale: 'css' }))
   expect(glyph, 'The Stop button draws its glyph.').toBeTruthy()
@@ -522,6 +540,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await openNewTaskConversation(page)
   await settle(page)
   await capture('new-task', 'dark')
+  await expectConversationFillsPanel(page, 'New Task', 'empty')
   // The provider, the model and Send sit at the toolbar's trailing edge.
   const composerColumn = (await page.getByTestId('chat-composer').boundingBox())!
   const sendFrame = (await page.getByTestId('send-message-button').boundingBox())!
@@ -540,7 +559,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const effort = page.getByTestId('model-effort-slider')
   await expect(effort).toBeVisible({ timeout: 5_000 })
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running'))
-  await crop(page.getByTestId('model-picker-popover'), 'model-picker')
+  // The native crop is the popover's window, which leaves its arrow and shadow 13 points on every side.
+  const picker = await frame(page.getByTestId('model-picker-popover'))
+  const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
+  if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })
   await page.getByTestId('model-picker-menu').click()
   await expect(effort).toHaveCount(0, { timeout: 5_000 })
   await returnToBoard(page)
@@ -549,8 +571,17 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const catalog = await openCatalog(app)
   await expect(catalog.getByTestId('plugin-catalog-atom-Stack')).toBeVisible({ timeout: 10_000 })
   await settle(catalog)
-  if (reference) await catalog.screenshot({ path: join(captures, 'plugin-catalog-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide' })
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))?.focus())
+  // The whole window with its title bar, at the size of the native capture (macOS; X11 captures the page).
+  const catalogFrame = await app.evaluate(({ BrowserWindow }, size) => {
+    const window = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#catalog'))!
+    if (size) window.setSize(size.width, size.height)
+    window.focus()
+    return window.getBounds()
+  }, linux ? undefined : nativeCatalogSize)
+  if (!linux) expect(catalogFrame).toMatchObject(nativeCatalogSize)
+  await settle(catalog)
+  if (reference && linux) await catalog.screenshot({ path: join(captures, 'plugin-catalog-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide' })
+  else if (reference) captureScreen(catalogFrame, join(captures, 'plugin-catalog-dark.png'))
   await pressCommandKey(app, 'w')
   await expect.poll(() => app.windows().some(window => !window.isClosed() && window.url().endsWith('#catalog')), { timeout: 10_000 }).toBe(false)
 

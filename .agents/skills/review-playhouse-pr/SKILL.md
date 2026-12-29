@@ -5,6 +5,6 @@ description: "Review a Niryo/Playhouse pull request from its GitHub link. Explai
 
 # Review a Playhouse pull request
 
-Use this workflow for a GitHub PR in `Niryo/Playhouse`. Explain the change in simple words, what it does, why it is needed, before and after. Ignore the PR description completely, explain the pr only by looking at the changes.
+Use this workflow for a GitHub PR in `Niryo/Playhouse`. given the pr url, you should explain in simple words what the pr is doing only by looking at the code changes (ignore and pr description), explain the before and after- what wasn't working or wasn't possible to do before, and now works or possible. you should check it, run all the regular verifier agents, run the cli tests and all the relevant ui tests (only relevant ui tests), and if the change is visible- add a showcase screenshots.
 
-Run all the verifiers and reviewers on this pr, and the tests. If the change is visual- add a screenshot that showcase the change. fix all review comments from the verifiers, fix all tests, commit and push.
+Fix all review comments from the verifiers, fix all failing tests, commit and push.

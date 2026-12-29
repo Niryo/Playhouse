@@ -302,7 +302,7 @@ test('test_epic_colors_are_distinct_and_recycled', async ({ playhouse }) => {
 })
 
 const DELETE = 'test_epic_delete_keeps_or_deletes_its_tasks'
-// case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. Deleting an unknown epic is rejected.
+// case-contract: test_epic_delete_keeps_or_deletes_its_tasks | Deleting an epic keeps its tasks by default: they stay on the board as ordinary tasks with no epic. Deleting it with its Backlog tasks deletes only Backlog members through the task delete path. Fresh CLI reads find In Progress, Review and Done members at their original statuses with no epic, and tasks outside the epic stay. A member given a repeating schedule is off the board, so its epic neither lists nor counts it until the schedule is removed, and deleting the epic with its Backlog tasks keeps it scheduled, with no epic. An epic marked done without its repeating schedule returns to the Backlog, needing a new Mark Done, once that schedule becomes a task again. Deleting an unknown epic is rejected.
 test('test_epic_delete_keeps_or_deletes_its_tasks', async ({ playhouse }) => {
   const app = await playhouse.launch()
   const page = await app.firstWindow()
@@ -310,18 +310,34 @@ test('test_epic_delete_keeps_or_deletes_its_tasks', async ({ playhouse }) => {
   const el = (id: string) => page.getByTestId(id)
   const keptTitles = ['Kept task one', 'Kept task two']
   const memberTitles = ['Backlog member', 'Review member', 'Done member', 'In Progress member']
-  const created = Object.fromEntries([...keptTitles, ...memberTitles, 'Bystander task']
+  const created = Object.fromEntries([...keptTitles, ...memberTitles, 'Bystander task', 'Scheduled member']
     .map(title => [title, playhouse.createTaskFixture(title, { roots: [playhouse.repository('primary')] })]))
   const kept = keptTitles.map(title => created[title])
   const members = memberTitles.map(title => created[title])
+  const scheduled = created['Scheduled member']
   const keeping = playhouse.cli<Epic>('epic', 'create', '--title', 'Keep my tasks', '--task', kept[0], '--task', kept[1]).id
-  const deleting = playhouse.cli<Epic>('epic', 'create', '--title', 'Delete my tasks', ...members.flatMap(id => ['--task', id])).id
+  const deleting = playhouse.cli<Epic>('epic', 'create', '--title', 'Delete my tasks', ...[...members, scheduled].flatMap(id => ['--task', id])).id
   playhouse.seedTaskStatus('Review', [members[1]])
   playhouse.seedTaskStatus('Done', [members[2]])
   playhouse.seedTaskStatus('In Progress', [members[3]])
   await expect(el(`epic-${deleting}`)).toBeVisible({ timeout: 10_000 })
   await el(`epic-toggle-${deleting}`).click()
   await expect(el(`epic-done-${deleting}`), 'The done member still counts in its epic.').toHaveAttribute('aria-label', '1 done', { timeout: 10_000 })
+  // A member that becomes a repeating schedule leaves the board, and its epic until it is one no more.
+  const waiting = el(`epic-waiting-${deleting}`), scheduledCard = el(`task-card-${scheduled}`)
+  const expectScheduledMember = async (shown: boolean) => {
+    await expect(waiting, 'The epic counts a repeating schedule only once it is a task again.').toHaveAttribute('aria-label', shown ? '2 waiting' : '1 waiting', { timeout: 10_000 })
+    await expect(scheduledCard).toHaveCount(shown ? 1 : 0, { timeout: 10_000 })
+  }
+  const schedule = () => playhouse.cli('schedule', 'set', scheduled, '--prompt', 'Summarize the day.', '--repeat', 'daily', '--time', '09:00', '--title', 'Scheduled member')
+  await expectScheduledMember(true)
+  schedule()
+  await expectScheduledMember(false)
+  await attachScreenshot(page, DELETE, 'open-epic-without-its-repeating-schedule')
+  playhouse.cli('schedule', 'clear', scheduled)
+  await expectScheduledMember(true)
+  schedule()
+  await expectScheduledMember(false)
   await el(`epic-toggle-${deleting}`).click()
   await expect(el(`epic-tasks-${deleting}`), "The epic closes again, so its card's right-click is the epic's.").toHaveCount(0)
   await expectTaskIn(page, memberTitles[1], 'Review')
@@ -364,6 +380,8 @@ test('test_epic_delete_keeps_or_deletes_its_tasks', async ({ playhouse }) => {
   await expect(el(`epic-${deleting}`)).toHaveCount(0, { timeout: 10_000 })
   expect(playhouse.cliFailure('epic', 'get', deleting).code).toBe('not_found')
   expect(playhouse.cliFailure('task', 'get', members[0]).code).toBe('not_found')
+  expect(taskRecord(playhouse, scheduled).schedule?.kind, 'Deleting the Backlog tasks keeps the repeating schedule.').toBe('recurring')
+  expect(taskRecord(playhouse, scheduled).epicID ?? null).toBeNull()
   await expect(el(`task-card-${members[0]}`)).toHaveCount(0)
   await expectTaskIn(page, memberTitles[1], 'Review')
   await expectTaskIn(page, memberTitles[3], 'In Progress')
@@ -375,4 +393,23 @@ test('test_epic_delete_keeps_or_deletes_its_tasks', async ({ playhouse }) => {
   await expectTaskIn(page, 'Bystander task', 'Backlog')
   await el(`task-card-${members[1]}`).scrollIntoViewIfNeeded()
   await attachScreenshot(page, DELETE, 'review-task-remains-after-deleting-its-epic')
+
+  // An epic can be marked done without its repeating schedule; the task returning once the
+  // schedule is removed is work again, so the epic returns too and needs a new Mark Done.
+  playhouse.cli('schedule', 'clear', scheduled)
+  const finished = playhouse.cli<Epic>('epic', 'create', '--title', 'Finish without it', '--task', kept[0], '--task', scheduled).id
+  playhouse.seedTaskStatus('Done', [kept[0]])
+  schedule()
+  const markDone = el(`epic-mark-done-${finished}`)
+  await expect(markDone, "A repeating schedule doesn't keep its epic unfinished.").toBeVisible({ timeout: 10_000 })
+  await markDone.click()
+  await expect(el(`epic-${finished}`), 'A done epic leaves the Backlog.').toHaveCount(0, { timeout: 10_000 })
+  await expect.poll(() => epic(playhouse, finished).completedAt ?? null, { timeout: 20_000, message: 'Marking the epic done is saved.' }).not.toBeNull()
+  playhouse.cli('schedule', 'clear', scheduled)
+  await expect(el(`epic-${finished}`), 'The returning task brings its epic back.').toBeVisible({ timeout: 10_000 })
+  await expect(markDone, 'The returned task is unfinished.').toHaveCount(0)
+  playhouse.seedTaskStatus('Done', [scheduled])
+  await expect(markDone, 'Finishing the returned task offers Mark Done instead of marking the epic done by itself.').toBeVisible({ timeout: 10_000 })
+  expect(epic(playhouse, finished).completedAt ?? null).toBeNull()
+  await attachScreenshot(page, DELETE, 'reopened-epic-asks-to-be-marked-done-again')
 })

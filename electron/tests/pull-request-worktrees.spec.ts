@@ -406,7 +406,13 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', { annotation:
   for (const number of [731, 733]) playhouse.cli('task', 'pr', 'link', abandoned, '--url', `https://github.com/playhouse-test/linked/pull/${number}`)
   playhouse.cli('task', 'dependency', 'add', stillWaiting, '--on', abandoned)
   playhouse.seedTaskStatus('Review', [abandoned])
-  const closed = el(`task-pr-link-${abandoned}-733`)
+  // The board shows the prerequisite where it was moved, with both of its links: a Backlog card
+  // already holds them, unseen until the pointer is over it.
+  const review = el('column-review')
+  await expect(review.getByTestId(`task-card-${abandoned}`)).toBeVisible({ timeout: 10_000 })
+  await expect(review.getByTestId(`task-pr-link-${abandoned}-731`)).toBeVisible()
+  const closed = review.getByTestId(`task-pr-link-${abandoned}-733`)
+  await expect(closed).toBeVisible()
   await expect(closed).toHaveAttribute('data-accessibility-value', 'closed', { timeout: 15_000 })
   await expect(el(`task-complete-merged-pr-${abandoned}`)).toHaveCount(0)
   expect(playhouse.cli('task', 'dependency', 'list', stillWaiting).waiting).toBe(true)

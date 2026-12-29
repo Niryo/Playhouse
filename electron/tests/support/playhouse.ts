@@ -433,9 +433,13 @@ export function referenceSize(): [number, number] {
 
 /** Sizes the window's content to the reference canvas, as the native case sizes its window. */
 export async function sizeWindow(app: ElectronApplication, page: Page, [width, height] = referenceSize()) {
-  await app.evaluate(({ BrowserWindow }, [w, h]) => {
+  await app.evaluate(({ BrowserWindow, screen }, [w, h]) => {
     const window = BrowserWindow.getAllWindows()[0]
-    window.setPosition(0, 0)
+    // On macOS, where the native case puts its window: against the display's trailing edge, 100
+    // points down. The menu bar's menus are translucent, so what lies under them is in their crops.
+    const display = screen.getPrimaryDisplay().size
+    const fits = process.platform === 'darwin' && display.width >= w && display.height >= h + 100
+    window.setPosition(fits ? display.width - w : 0, fits ? 100 : 0)
     window.setContentSize(w, h)
   }, [width, height])
   await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([width, height])

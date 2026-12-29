@@ -62,12 +62,13 @@
   .drawer { position: absolute; inset: 0; z-index: 1; display: flex; justify-content: flex-end; pointer-events: none; }
   .drawer.leading { justify-content: flex-start; }
   .drawer.presented > .panel { pointer-events: auto; }
+  /* The CSS blur for SwiftUI's shadow radius of 18 (shadowBlur in common.ts). */
   .panel {
     box-sizing: border-box; flex-shrink: 0; height: 100%; display: flex; flex-direction: column; align-items: flex-start;
-    background: var(--ph-color-window); box-shadow: -6px 0 18px rgb(0 0 0 / 0.16), inset 1px 0 0 color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
+    background: var(--ph-color-window); box-shadow: -6px 0 34px rgb(0 0 0 / 0.16), inset 1px 0 0 color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
   }
   .panel.leading {
-    box-shadow: 6px 0 18px rgb(0 0 0 / 0.16), inset -1px 0 0 color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
+    box-shadow: 6px 0 34px rgb(0 0 0 / 0.16), inset -1px 0 0 color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
   }
   .panel > :global(*) { flex-shrink: 0; }
   /* A row with a Spacer is flexible across the column, as SwiftUI's is. */

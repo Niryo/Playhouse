@@ -64,9 +64,10 @@
   .column { display: flex; flex-direction: column; align-items: flex-start; }
   .clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
   .clip.presented { pointer-events: auto; }
+  /* The CSS blur for SwiftUI's shadow radius of 16 (shadowBlur in common.ts). */
   .sheet {
     position: absolute; inset: 0; box-sizing: border-box; background: var(--ph-color-window);
-    box-shadow: -4px 0 16px rgb(0 0 0 / 0.25);
+    box-shadow: -4px 0 30.2px rgb(0 0 0 / 0.25);
   }
   .sheet > :global(*) { flex-shrink: 0; }
   /* A row with a Spacer is flexible across the column, as SwiftUI's is. */

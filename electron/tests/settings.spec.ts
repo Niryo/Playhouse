@@ -8,14 +8,15 @@ import { expect, test, type Playhouse } from './support/playhouse'
 import { repositoryFixture, openNewTaskConversation } from './support/repositories'
 import { cancelPanel, chooseInPanel, folderPanel } from './support/systemPanels'
 import {
-  box, closeSettings, fieldInput, openSettings, replaceFieldText, settingsPage, settingsValue, themeButton
+  attachSettings, box, chooseTheme, closeSettings, fieldInput, openSettings, replaceFieldText, settingsFrame, settingsPage, settingsValue, themeButton
 } from './support/settings'
 
 /**
- * Settings (WorkspaceSettingsView) in the Electron window: Electron shows it as the Linux app
- * does, a page over the board (the native macOS app opens a Settings window), so the geometry the
- * native cases check against the 420-point window is checked against the page, as the GTK cases do.
+ * Settings (WorkspaceSettingsView): on macOS a window of its own over the board, whose form is 420
+ * points tall and sets its width, as the native cases check; on Linux a page over the board, whose
+ * form fills it, as the GTK cases check.
  */
+const mac = process.platform === 'darwin'
 
 const PARENT = 'test_default_parent_settings_read_write_clear_and_validation'
 const PROMPTS = 'test_settings_system_prompts_customize_and_reset'
@@ -85,22 +86,23 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
   expect(settingsValue(playhouse, 'defaultParentFolder'), 'Choosing a folder in the prompt saves it as the default parent.').toBe(playhouse.stored(fixture.parent))
   playhouse.cli('settings', 'clear-parent')
 
-  await openSettings(app, page)
-  const picker = page.getByTestId('appearance-picker')
+  const settings = await openSettings(app, page)
+  const picker = settings.getByTestId('appearance-picker')
   await expect(picker, 'Workspace Settings should expose the Dark and Light theme choices.').toBeVisible({ timeout: 5_000 })
-  await expect(page.getByTestId('pr-conflict-action-picker'), 'Workspace Settings should no longer expose automatic PR conflict behavior.').toHaveCount(0)
+  await expect(settings.getByTestId('pr-conflict-action-picker'), 'Workspace Settings should no longer expose automatic PR conflict behavior.').toHaveCount(0)
   expect(settingsValue(playhouse, 'appearance')).toBe('dark')
-  await themeButton(page).click()
-  await page.getByRole('menuitemcheckbox', { name: 'Light', exact: true }).click()
+  await chooseTheme(app, settings, 'Light')
   await expect.poll(() => settingsValue(playhouse, 'appearance'), { timeout: 5_000 }).toBe('light')
-  await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme), { message: 'Choosing Light repaints the window.' }).toBe('light')
-  await attachScreenshot(page, PARENT, 'workspace-settings-and-board-in-light-appearance')
-  await attachElementScreenshot(settingsPage(page), PARENT, 'workspace-settings-in-light-appearance')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme), { message: 'Choosing Light repaints the board.' }).toBe('light')
+  await expect.poll(() => settings.evaluate(() => document.documentElement.style.colorScheme), { message: 'Choosing Light repaints Settings.' }).toBe('light')
+  await attachSettings(app, settings, PARENT, 'workspace-settings-window-in-light-appearance')
+  await attachSettings(app, settings, PARENT, 'workspace-settings-in-light-appearance', settings.getByTestId('workspace-settings'))
   playhouse.cli('settings', 'set-appearance', 'dark')
   await expect.poll(() => picker.getAttribute('data-accessibility-value'), { timeout: 5_000, message: 'An external CLI write should update the open appearance picker.' }).toBe('Dark')
-  await expect(themeButton(page)).toHaveAccessibleName('Theme: Dark')
+  await expect(themeButton(settings)).toHaveAccessibleName('Theme: Dark')
   expect(settingsValue(playhouse, 'appearance')).toBe('dark')
-  await closeSettings(page)
+  if (mac) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.setPosition(60, 90))
+  await closeSettings(app, settings)
   const canvas = page.getByTestId('board-columns-scroll-view')
   await expect(canvas, 'The board workspace should be visible.').toBeVisible({ timeout: 5_000 })
   await expect.poll(async () => {
@@ -108,28 +110,47 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
     return rgb.every(channel => Math.abs(channel - 30) <= 20)
   }, { message: 'The board is drawn dark again.' }).toBe(true)
 
-  await openSettings(app, page)
-  const chooseParent = page.getByTestId('choose-default-parent-folder-button')
+  const reopened = await openSettings(app, page)
+  if (mac) expect(await settingsFrame(app), 'Settings reopens where it was left.').toMatchObject({ x: 60, y: 90, width: 560 })
+  const chooseParent = reopened.getByTestId('choose-default-parent-folder-button')
   await expect(chooseParent).toBeVisible({ timeout: 10_000 })
   await expect(chooseParent).toHaveText('Choose…')
   // Choose… opens the folder panel; the folder picked there is saved and shown.
   await chooseInPanel(app, folderPanel, fixture.parent, () => chooseParent.click())
-  await expect.poll(() => shownFolder(page), { timeout: 10_000 }).toBe(playhouse.stored(fixture.parent))
+  await expect.poll(() => shownFolder(reopened), { timeout: 10_000 }).toBe(playhouse.stored(fixture.parent))
   expect(settingsValue(playhouse, 'defaultParentFolder')).toBe(playhouse.stored(fixture.parent))
   await expect(chooseParent, 'With a folder chosen the button offers Change….').toHaveText('Change…')
 
   const missing = join(fixture.root, 'missing-parent')
   expect(playhouse.cliFailure('settings', 'set-parent', missing).code).toBe('invalid_argument')
-  expect(await shownFolder(page)).toBe(playhouse.stored(fixture.parent))
+  expect(await shownFolder(reopened)).toBe(playhouse.stored(fixture.parent))
   playhouse.createTaskFixture('Roots survive settings', { roots: [fixture.primary, fixture.secondary] })
-  await page.getByTestId('clear-default-parent-folder-button').click()
+  await reopened.getByTestId('clear-default-parent-folder-button').click()
   await expect.poll(() => settingsValue(playhouse, 'defaultParentFolder') ?? null).toBeNull()
-  await expect.poll(() => shownFolder(page)).toBe('No folder selected')
-  await expect(page.getByTestId('clear-default-parent-folder-button'), 'Clear goes once no folder is set.').toHaveCount(0)
-  await expect(staticText(page, 'Suggestions from'), 'Settings names the folder Suggestions from.').toBeVisible()
-  await expect(staticText(page, 'Repository root')).toHaveCount(0)
-  await attachScreenshot(page, PARENT, 'workspace-settings-can-be-changed-and-cleared')
-  await closeSettings(page)
+  await expect.poll(() => shownFolder(reopened)).toBe('No folder selected')
+  await expect(reopened.getByTestId('clear-default-parent-folder-button'), 'Clear goes once no folder is set.').toHaveCount(0)
+  await expect(staticText(reopened, 'Suggestions from'), 'Settings names the folder Suggestions from.').toBeVisible()
+  await expect(staticText(reopened, 'Repository root')).toHaveCount(0)
+  await attachSettings(app, reopened, PARENT, 'workspace-settings-can-be-changed-and-cleared')
+  await closeSettings(app, reopened)
+  if (mac) {
+    // Settings opens with its first control focused only while macOS's Keyboard navigation is on.
+    try {
+      for (const mode of [0, 2]) {
+        await app.evaluate(({ systemPreferences }, value) => systemPreferences.setUserDefault('AppleKeyboardUIMode', 'integer', value), mode)
+        const again = await openSettings(app, page)
+        if (mode) await expect(themeButton(again), 'Keyboard navigation starts on the Theme pop-up.').toBeFocused()
+        else {
+          await expect(themeButton(again)).toBeVisible()
+          await again.waitForTimeout(500)
+          await expect(themeButton(again), 'Nothing is focused without Keyboard navigation.').not.toBeFocused()
+        }
+        await closeSettings(app, again)
+      }
+    } finally {
+      await app.evaluate(({ systemPreferences }) => systemPreferences.removeUserDefault('AppleKeyboardUIMode'))
+    }
+  }
   await expect(page.getByTestId('board-title'), 'The main board should remain open when Settings closes.').toBeVisible()
   // Roots already saved on a task survive clearing the default parent.
   await card(page, 'Roots survive settings').click()
@@ -239,11 +260,10 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   await expect(page.getByTestId('board-title')).toBeVisible()
-  // Electron shows Settings as a page of the main window, with the General and System Prompts tabs
-  // in a row above the chosen tab's form.
-  await openSettings(app, page)
-  const general = page.getByTestId('workspace-settings-tab-general')
-  const promptsTab = page.getByTestId('workspace-settings-tab-system-prompts')
+  // The General and System Prompts tabs sit in a row above the chosen tab's form.
+  const settings = await openSettings(app, page)
+  const general = settings.getByTestId('workspace-settings-tab-general')
+  const promptsTab = settings.getByTestId('workspace-settings-tab-system-prompts')
   await expect(promptsTab, 'Settings should have a System Prompts tab.').toBeVisible({ timeout: 5_000 })
   await expect(general, 'The System Prompts tab sits beside General.').toBeVisible()
   await expect(general).toHaveAccessibleName('General')
@@ -254,55 +274,75 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   expect(promptsBox.x, 'System Prompts comes after General in the row.').toBeGreaterThanOrEqual(generalBox.right)
   await expect(general, 'Settings opens on General.').toHaveAttribute('data-accessibility-value', 'selected')
   await expect(promptsTab).not.toHaveAttribute('data-accessibility-value', 'selected')
-  const generalForm = page.getByTestId('workspace-settings-general-form')
+  const generalForm = settings.getByTestId('workspace-settings-general-form')
   await expect(generalForm, 'Settings opens on General.').toBeVisible({ timeout: 5_000 })
-  // Each tab's form scrolls inside the height the page gives it: the page below the tab row, down
-  // to the window's bottom (macOS's Settings window is 420 points tall).
-  const windowHeight = await page.evaluate(() => innerHeight)
+  // Each tab's form scrolls inside the height Settings gives it, below the tab row down to the
+  // window's bottom: 420 points in macOS's Settings window.
+  const windowHeight = await settings.evaluate(() => innerHeight)
   const form = await box(generalForm)
   expect(form.y, "General's form sits below the tabs.").toBeGreaterThanOrEqual(generalBox.bottom)
-  expect(Math.abs(form.bottom - windowHeight), `General's form fills the page to the window's bottom: ${JSON.stringify(form)}`).toBeLessThanOrEqual(4)
-  expect(form.height).toBeGreaterThan(420)
+  expect(Math.abs(form.bottom - windowHeight), `General's form fills Settings to its bottom: ${JSON.stringify(form)}`).toBeLessThanOrEqual(4)
+  if (mac) {
+    expect(Math.abs(form.height - 420), `General's form fills the 420-point Settings window: ${JSON.stringify(form)}`).toBeLessThanOrEqual(2)
+    expect((await settingsFrame(app))?.width, "General's form sets the window's width.").toBe(560)
+    await expect(page.getByTestId('board-title'), 'The board stays in sight behind Settings.').toBeVisible()
+  } else expect(form.height).toBeGreaterThan(420)
+  // The sections come in the native order, Updates last.
+  expect(await generalForm.locator('.section-title').allTextContents()).toEqual(
+    ['Appearance', 'Sounds', 'Suggestions', 'Token usage', 'CPU usage', 'Context compaction', 'Suggestions from', 'Updates'])
   expect(await generalForm.locator('.form-viewport').evaluate(element => getComputedStyle(element).overflowY), "General's form scrolls inside its height.").toBe('auto')
   // General's rows are grouped form rows: a row's label at its leading inset and its control at
   // its trailing one, so the Theme label leads the appearance picker's row and a toggle's label
   // runs on one line to its switch.
-  const picker = await box(themeButton(page))
-  const themeLabel = await box(page.getByTestId('appearance-picker').getByText('Theme', { exact: true }))
+  const picker = await box(themeButton(settings))
+  const themeLabel = await box(settings.getByTestId('appearance-picker').getByText('Theme', { exact: true }))
   expect(Math.abs(themeLabel.midY - picker.midY), 'The Theme label shares the picker\'s row.').toBeLessThanOrEqual(4)
   expect(themeLabel.right, 'The Theme label leads the picker.').toBeLessThanOrEqual(picker.x)
   expect(themeLabel.x - form.x, 'The Theme label sits at the row\'s leading inset.').toBeLessThanOrEqual(40)
   expect(form.right - picker.right, 'The picker sits at the row\'s trailing edge.').toBeLessThanOrEqual(40)
-  const soundsToggle = await box(page.getByTestId('status-sounds-toggle').locator('.track'))
-  const soundsLabel = await box(page.getByTestId('status-sounds-toggle').getByText('Play a sound when a task needs attention', { exact: true }))
+  const soundsToggle = await box(settings.getByTestId('status-sounds-toggle').locator('.track'))
+  const soundsLabel = await box(settings.getByTestId('status-sounds-toggle').getByText('Play a sound when a task needs attention', { exact: true }))
   expect(form.right - soundsToggle.right, 'The switch sits at the row\'s trailing edge.').toBeLessThanOrEqual(40)
   expect(soundsLabel.x - form.x, 'The toggle\'s label starts at the row\'s leading inset.').toBeLessThanOrEqual(40)
   expect(Math.abs(soundsLabel.midY - soundsToggle.midY), 'The toggle\'s label shares its switch\'s row.').toBeLessThanOrEqual(4)
   expect(soundsLabel.height, 'The toggle\'s label runs on one line.').toBeLessThanOrEqual(24)
-  await attachScreenshot(page, PROMPTS, 'general-tab-with-grouped-rows')
-  await attachElementScreenshot(page.getByTestId('workspace-settings-bar'), PROMPTS, 'settings-tab-row')
+  await attachSettings(app, settings, PROMPTS, 'general-tab-with-grouped-rows')
+  await attachSettings(app, settings, PROMPTS, 'settings-tab-row', settings.getByTestId('workspace-settings-bar'))
 
   await promptsTab.click()
   await expect(promptsTab).toHaveAttribute('data-accessibility-value', 'selected')
-  const promptsForm = page.getByTestId('workspace-settings-system-prompts-form')
+  const promptsForm = settings.getByTestId('workspace-settings-system-prompts-form')
   await expect(promptsForm, 'The System Prompts tab shows its form.').toBeVisible({ timeout: 5_000 })
   await expect(generalForm, "The System Prompts form takes General's place.").toHaveCount(0, { timeout: 5_000 })
   const promptsFormBox = await box(promptsForm)
-  expect(Math.abs(promptsFormBox.bottom - windowHeight), 'The System Prompts form fills the page to the window\'s bottom.').toBeLessThanOrEqual(4)
-  expect(promptsFormBox.height).toBeGreaterThan(420)
-  const editorText = (id: string) => fieldInput(page, `system-prompt-editor-${id}`).inputValue()
-  const status = (id: string) => page.getByTestId(`system-prompt-status-${id}`).textContent()
+  expect(Math.abs(promptsFormBox.bottom - windowHeight), 'The System Prompts form fills Settings to its bottom.').toBeLessThanOrEqual(4)
+  if (mac) {
+    expect(Math.abs(promptsFormBox.height - 420), `The System Prompts form fills the 420-point Settings window: ${JSON.stringify(promptsFormBox)}`).toBeLessThanOrEqual(2)
+    await expect(settings.getByTestId('workspace-settings-title'), 'The window takes the tab\'s title.').toHaveText('System Prompts')
+    await expect.poll(async () => (await settingsFrame(app))?.width, { message: 'The wider System Prompts form widens the window.' }).toBe(640)
+    const title = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#settings'))!.getTitle())
+    expect(await title()).toBe('System Prompts')
+    const widened = (await settingsFrame(app))!
+    await settings.getByTestId('workspace-settings-tab-general').click()
+    await expect.poll(() => settingsFrame(app), { message: "General narrows the window again from the same top left corner." })
+      .toEqual({ ...widened, width: 560 })
+    expect(await title()).toBe('General')
+    await promptsTab.click()
+    await expect.poll(async () => (await settingsFrame(app))?.width).toBe(640)
+  } else expect(promptsFormBox.height).toBeGreaterThan(420)
+  const editorText = (id: string) => fieldInput(settings, `system-prompt-editor-${id}`).inputValue()
+  const status = (id: string) => settings.getByTestId(`system-prompt-status-${id}`).textContent()
   for (const id of ids) {
-    await expect(page.getByTestId(`system-prompt-editor-${id}`), `The tab shows the ${id} prompt.`).toBeAttached({ timeout: 5_000 })
+    await expect(settings.getByTestId(`system-prompt-editor-${id}`), `The tab shows the ${id} prompt.`).toBeAttached({ timeout: 5_000 })
     expect(await editorText(id), `The ${id} editor shows its default.`).toBe(defaults[id])
     expect(await status(id)).toBe('Default')
   }
-  await attachScreenshot(page, PROMPTS, 'system-prompts-tab-with-every-prompt-at-its-default')
+  await attachSettings(app, settings, PROMPTS, 'system-prompts-tab-with-every-prompt-at-its-default')
 
   // Editing the task title prompt and saving it stores it where the bridge reads it.
   const customTitle = 'Write a concise task title of at most 8 words, in the imperative mood, for this request. Return only the title:'
-  await replaceFieldText(page, 'system-prompt-editor-task-title', customTitle)
-  const saveTitle = page.getByTestId('system-prompt-save-task-title')
+  await replaceFieldText(settings, 'system-prompt-editor-task-title', customTitle)
+  const saveTitle = settings.getByTestId('system-prompt-save-task-title')
   await expect(saveTitle, 'An edited prompt can be saved.').toBeEnabled()
   await saveTitle.scrollIntoViewIfNeeded()
   await saveTitle.click()
@@ -311,20 +351,20 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   expect(prompt(playhouse, 'task-title').custom).toBe(true)
   await expect.poll(() => status('task-title'), { timeout: 5_000, message: 'A saved change shows Custom.' }).toBe('Custom')
   await expect(saveTitle, 'Nothing is left to save.').toBeDisabled()
-  await attachElementScreenshot(page.getByTestId('system-prompt-editor-task-title'), PROMPTS, 'task-title-prompt-edited-in-the-system-prompts-tab')
+  await attachSettings(app, settings, PROMPTS, 'task-title-prompt-edited-in-the-system-prompts-tab', settings.getByTestId('system-prompt-editor-task-title'))
 
   // A blank prompt is refused, and the saved one stays.
-  await replaceFieldText(page, 'system-prompt-editor-task-title', '')
+  await replaceFieldText(settings, 'system-prompt-editor-task-title', '')
   await saveTitle.click()
-  const saveError = page.getByRole('alertdialog')
+  const saveError = settings.getByRole('alertdialog')
   await expect(saveError, 'A blank prompt should be refused with an alert.').toBeVisible({ timeout: 5_000 })
   await expect(saveError).toContainText("Couldn't save system prompt")
-  await attachElementScreenshot(saveError, PROMPTS, 'a-blank-system-prompt-is-refused')
+  await attachSettings(app, settings, PROMPTS, 'a-blank-system-prompt-is-refused', saveError)
   await saveError.getByRole('button', { name: 'OK' }).click()
   await expect(saveError).toHaveCount(0)
   expect(prompt(playhouse, 'task-title').text, 'A refused prompt leaves the saved one alone.').toBe(customTitle)
-  await fieldInput(page, 'system-prompt-editor-task-title').click()
-  await page.keyboard.insertText(customTitle)
+  await fieldInput(settings, 'system-prompt-editor-task-title').click()
+  await settings.keyboard.insertText(customTitle)
   await expect(saveTitle, 'The editor is back on the saved prompt.').toBeDisabled()
 
   // The saved prompt is what title generation sends, followed by the request.
@@ -347,12 +387,12 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   playhouse.cli('settings', 'set-prompt', 'pr-description', '--text', changelog)
   await expect.poll(async () => await editorText('pr-description') === changelog && await status('pr-description') === 'Custom',
     { timeout: 5_000, message: 'The open tab follows a change made through the CLI.' }).toBe(true)
-  await page.getByTestId('system-prompt-status-pr-description').scrollIntoViewIfNeeded()
-  await attachScreenshot(page, PROMPTS, 'system-prompts-tab-showing-two-changed-prompts')
+  await settings.getByTestId('system-prompt-status-pr-description').scrollIntoViewIfNeeded()
+  await attachSettings(app, settings, PROMPTS, 'system-prompts-tab-showing-two-changed-prompts')
 
   // Reset to Default returns each prompt to its default.
   for (const id of ['pr-description', 'task-title']) {
-    const reset = page.getByTestId(`system-prompt-reset-${id}`)
+    const reset = settings.getByTestId(`system-prompt-reset-${id}`)
     await reset.scrollIntoViewIfNeeded()
     await reset.click()
     await expect.poll(() => prompt(playhouse, id).custom, { timeout: 5_000, message: `Reset to Default clears the ${id} change.` }).toBe(false)
@@ -360,19 +400,19 @@ test('test_settings_system_prompts_customize_and_reset', async ({ playhouse }) =
   }
   expect(generatedTitlePrompt('Add dark mode'), 'A reset prompt sends the default again.').toBe(`${defaultTitle}\n\nAdd dark mode`)
   expect(playhouse.cliFailure('settings', 'set-prompt', 'unknown', '--text', 'Anything').code).toBe('invalid_argument')
-  await attachScreenshot(page, PROMPTS, 'system-prompts-tab-after-reset-to-default')
+  await attachSettings(app, settings, PROMPTS, 'system-prompts-tab-after-reset-to-default')
 
   // The saved prompts persist across a relaunch of the window: a changed prompt reads Custom again.
   playhouse.cli('settings', 'set-prompt', 'green', '--text', 'Fix the failing checks briefly.')
-  await closeSettings(page)
+  await closeSettings(app, settings)
   await app.close()
   const relaunched = await playhouse.launch()
   const second = await relaunched.firstWindow()
   await expect(second.getByTestId('board-title')).toBeVisible()
-  await openSettings(relaunched, second)
-  await second.getByTestId('workspace-settings-tab-system-prompts').click()
-  await expect.poll(() => fieldInput(second, 'system-prompt-editor-green').inputValue(), { timeout: 5_000 }).toBe('Fix the failing checks briefly.')
-  await expect(second.getByTestId('system-prompt-status-green')).toHaveText('Custom')
-  await expect(second.getByTestId('system-prompt-status-task-title')).toHaveText('Default')
-  await closeSettings(second)
+  const reopened = await openSettings(relaunched, second)
+  await reopened.getByTestId('workspace-settings-tab-system-prompts').click()
+  await expect.poll(() => fieldInput(reopened, 'system-prompt-editor-green').inputValue(), { timeout: 5_000 }).toBe('Fix the failing checks briefly.')
+  await expect(reopened.getByTestId('system-prompt-status-green')).toHaveText('Custom')
+  await expect(reopened.getByTestId('system-prompt-status-task-title')).toHaveText('Default')
+  await closeSettings(relaunched, reopened)
 })

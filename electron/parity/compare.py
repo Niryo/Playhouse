@@ -32,7 +32,15 @@ ATOM_REFERENCES = ROOT / "scripts/atom-snapshots/macos"
 LIMITS = ("maxChannelDelta", "maxChangedFraction", "maxSizeDelta")
 
 
-def manifest(matrix, screens):
+def gate(entry, linux):
+    """The fixture's gate, or only a measurement on Linux where its `linuxAdvisory` says why it draws another surface."""
+    if linux and entry.get("linuxAdvisory"):
+        return {"comparison": "advisory", "reason": entry["linuxAdvisory"]}
+    return {"comparison": entry.get("electron", "pending"), "reason": entry.get("reason", ""),
+            **{key: entry[key] for key in LIMITS if key in entry}}
+
+
+def manifest(matrix, screens, linux):
     fixtures = []
     for native in screens["fixtures"]:
         entry = matrix["visual"].get(native["id"], {})
@@ -40,9 +48,7 @@ def manifest(matrix, screens):
         if mode == "pending":
             continue
         fixture = {key: native[key] for key in ("id", "screen", "crop", "element", "requiresForeground") if key in native}
-        fixture.update({"comparison": mode, "platforms": ["macos", "linux"],
-                        "reason": entry.get("reason", "")})
-        fixture.update({key: entry[key] for key in LIMITS if key in entry})
+        fixture.update({"platforms": ["macos", "linux"], **gate(entry, linux)})
         fixtures.append(fixture)
     return fixtures
 
@@ -117,7 +123,8 @@ def main():
 def compare_screens(matrix, screens, artifacts):
     captures = artifacts / screens["case"].removeprefix("test_")
     report = artifacts / "comparison"
-    fixtures = manifest(matrix, screens)
+    # Each runner compares its own captures: the Tart runner on the Mac, the Linux one in its container.
+    fixtures = manifest(matrix, screens, sys.platform.startswith("linux"))
     pending = sorted(name for name, entry in matrix["visual"].items()
                      if entry.get("electron") == "pending" and not name.startswith("atom:"))
     # Only the whole-screen case captures the fixtures; a run that did not select it has nothing to compare.

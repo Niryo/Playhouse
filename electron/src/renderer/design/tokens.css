@@ -17,31 +17,37 @@
   --ph-color-panel: light-dark(#ffffff, #252526);
   --ph-color-control: light-dark(#ffffff, #252526);
   --ph-color-input: light-dark(#ffffff, #3c3c3c);
-  --ph-color-text: light-dark(#1a1a1a, #c5c5c5);
+  --ph-color-text: light-dark(rgb(0 0 0 / 0.847), #c5c5c5);
   --ph-color-theme-accent: #007acc;
 
   /* AppKit's label colors: hierarchical foregrounds that blend over any surface. */
-  --ph-color-primary: light-dark(rgb(0 0 0 / 0.85), rgb(255 255 255 / 0.85));
-  --ph-color-secondary: light-dark(rgb(0 0 0 / 0.5), rgb(255 255 255 / 0.55));
-  --ph-color-tertiary: light-dark(rgb(0 0 0 / 0.3), rgb(255 255 255 / 0.33));
+  --ph-color-primary: light-dark(rgb(0 0 0 / 0.847), rgb(255 255 255 / 0.847));
+  --ph-color-secondary: light-dark(rgb(0 0 0 / 0.498), rgb(255 255 255 / 0.549));
+  --ph-color-tertiary: light-dark(rgb(0 0 0 / 0.259), rgb(255 255 255 / 0.247));
   --ph-color-quaternary: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
   --ph-color-separator: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
-  /* controlAccentColor for the default blue accent. */
-  --ph-color-accent: light-dark(#007aff, #0a84ff);
+  /* controlAccentColor for the default blue accent, which AppKit keeps in dark mode too. */
+  --ph-color-accent: #007aff;
   --ph-color-on-accent: #ffffff;
   --ph-color-selection: light-dark(rgb(0 122 255 / 0.2), rgb(10 132 255 / 0.35));
 
-  /* System colors (NSColor.system*), and GitHub's merged purple. */
-  --ph-color-red: light-dark(#ff3b30, #ff453a);
-  --ph-color-green: light-dark(#28cd41, #32d74b);
-  --ph-color-orange: light-dark(#ff9500, #ff9f0a);
-  --ph-color-yellow: light-dark(#ffcc00, #ffd60a);
-  --ph-color-blue: var(--ph-color-accent);
+  /* System colors (SwiftUI's named colors as a macOS 26 window draws them), and GitHub's merged purple. */
+  --ph-color-red: light-dark(#ff383c, #ff4245);
+  --ph-color-green: light-dark(#34c759, #30d158);
+  --ph-color-orange: light-dark(#ff8d28, #ff9230);
+  --ph-color-yellow: light-dark(#ffcc00, #ffd600);
+  --ph-color-blue: light-dark(#0088ff, #0091ff);
   --ph-color-gray: light-dark(#8e8e93, #98989d);
   --ph-color-purple: rgb(163 112 247);
   --ph-color-white: #ffffff;
   --ph-color-black: #000000;
   --ph-color-clear: transparent;
+
+  /* A Stack's materials: SwiftUI's tint over what is behind it, fitted to the native material over
+     white, gray and black. The bar material is opaque in a window. */
+  --ph-material-regular: light-dark(rgb(233 233 233 / 0.635), rgb(41 41 41 / 0.612));
+  --ph-material-ultra-thin: light-dark(rgb(239 239 239 / 0.373), rgb(48 48 48 / 0.416));
+  --ph-material-bar: var(--ph-color-window);
 
   /* Controls (AppKit bezels). */
   /* AppKit's control accent stays #007aff in dark mode too (the native prominent bezel, on switch
@@ -74,14 +80,16 @@
   --ph-modal-backdrop: rgb(0 0 0 / 0.35);
   --ph-hover-fill: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.08));
 
-  /* Typography: SF Pro and SF Mono on macOS; Linux swaps in Inter and JetBrains Mono (fonts.css). */
+  /* Typography: SF Pro and SF Mono on macOS; Linux swaps in Inter and JetBrains Mono (fonts.css).
+     Chromium knows no ui-monospace, so SF Mono is the face fonts.css loads from the system. */
   --ph-font-system: -apple-system, system-ui, 'Inter Variable', sans-serif;
-  --ph-font-monospaced: ui-monospace, 'SF Mono', 'JetBrains Mono', monospace;
+  --ph-font-monospaced: 'System SF Mono', 'JetBrains Mono', monospace;
   --ph-font-rounded: ui-rounded, -apple-system, system-ui, sans-serif;
   /* NSFont.systemFontSize. Text styles and weights live in typography.ts (AtomFont), the one source atoms read. */
   --ph-text-size: 13px;
   /* SwiftUI's line height: the font's ascent and descent (1.193 em for SF Pro), rounded up to a pixel.
-     Text atoms set it on themselves, so it resolves against their own size. */
+     Text atoms set it on themselves, so it resolves against their own size. fontStyle (typography.ts)
+     overrides it at the sizes where AppKit rounds the two apart. */
   --ph-line-height: round(up, 1.193em, 1px);
 
   /* Spacing: SwiftUI's default stack spacing is 8 points. */
@@ -115,7 +123,7 @@
   --ph-duration-meter: 1.2s;
   --ph-ease-standard: cubic-bezier(0.42, 0, 0.58, 1);
   --ph-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --ph-spinner-period: 1s;
+  --ph-spinner-period: 0.8s;
 }
 
 /* The main window's tint (WorkspaceTheme.accent), as AppKit draws a borderless pull-down's title in it: the dark value is AppKit's rendering, sampled from the original window. */
@@ -140,8 +148,19 @@
   font-size: var(--ph-text-size);
   line-height: 1.193;
   color: var(--ph-color-primary);
-  -webkit-font-smoothing: antialiased;
+  /* AppKit's stem weight; `antialiased` draws text thinner than native windows do. */
+  -webkit-font-smoothing: auto;
   text-rendering: optimizeLegibility;
+}
+
+/* How far a Text's glyphs start before its frame. Skia rounds a glyph's position to the nearest
+   quarter of a device pixel and Core Graphics rounds it down, so an eighth of a device pixel makes
+   both pick the same one. */
+:root { --ph-glyph-nudge: 0px; --ph-device-pixel: 1px; }
+:root[data-platform='darwin'] { --ph-glyph-nudge: -0.125px; }
+@media (min-resolution: 2dppx) {
+  :root { --ph-device-pixel: 0.5px; }
+  :root[data-platform='darwin'] { --ph-glyph-nudge: -0.0625px; }
 }
 
 /* Keyboard focus shows AppKit's ring; pointer focus shows nothing. */

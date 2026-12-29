@@ -276,6 +276,14 @@ test('test_conversation_repository_picker_add_and_replace_buttons', async ({ pla
   // The row's text stops 64 points (plus its 7-point padding) before its trailing edge, where the hover buttons sit.
   const rowFrame = await box(primaryRow), addFrame = await box(primaryAdd)
   expect(maxX(rowFrame) - addFrame.x, 'The plus button should sit in the space the row\'s text leaves clear.').toBeLessThanOrEqual(71)
+  // Glyph positions, since a capped text's frame stays put while its text moves inside it.
+  const starts = await primaryRow.locator('[data-atom=Text]').evaluateAll(texts => texts.map(text => {
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    return Math.min(...[...range.getClientRects()].map(line => line.left))
+  }))
+  expect(starts.length, 'The row shows its name and its path.').toBe(2)
+  for (const start of starts) expect(Math.abs(start - rowFrame.x - 7), "The name and the path both start at the row's 7-point padding.").toBeLessThanOrEqual(1)
   // The list's overlay scroller covers about the last 15 points of each row.
   expect(maxX(rowFrame) - maxX(addFrame), "The plus button should sit clear of the list's scroller.").toBeGreaterThanOrEqual(15)
   await attachScreenshot(page, BUTTONS, 'hovered-repository-row-shows-its-plus-button')

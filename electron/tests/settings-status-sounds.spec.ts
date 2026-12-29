@@ -1,7 +1,5 @@
-import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
-import { clickMenuItem } from './support/catalog'
-import { closeSettings, settingsPage, settingsValue } from './support/settings'
+import { attachSettings, closeSettings, openSettings, settingsPage, settingsValue } from './support/settings'
 import { completeTaskWithFixtureAnswers } from './support/turns'
 
 /**
@@ -9,8 +7,7 @@ import { completeTaskWithFixtureAnswers } from './support/turns'
  * PlayhouseUITests+Cases30.test_settings_status_sounds_toggle_mutes_task_sounds: the daemon's
  * BoardTaskManager plays (or records as muted) Ping and Glass as a task waits for a response and
  * settles in Review, and records each in Diagnostics.jsonl, which this case reads as the native
- * diagnosticEvents() does. Electron shows Settings as a page over the board (closed with its Back
- * button) where the native macOS app opens a Settings window (Command-comma, Command-W).
+ * diagnosticEvents() does.
  */
 
 const CASE = 'test_settings_status_sounds_toggle_mutes_task_sounds'
@@ -29,15 +26,13 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
   const events = (taskID: string, event: string) => playhouse.diagnostics()
     .filter(entry => entry.event === event && String(entry.taskID ?? '').toUpperCase() === taskID.toUpperCase())
   const sounds = (taskID: string, event: string) => events(taskID, event).map(entry => entry.sound).filter(sound => typeof sound === 'string')
-  const toggle = page.getByTestId('status-sounds-toggle')
+  let settings = page
+  let toggle = page.getByTestId('status-sounds-toggle')
   async function soundsToggle() {
-    // Command-comma: a menu click sent before the board window listens for it is lost, so it is retried.
-    await expect(async () => {
-      if (!await settingsPage(page).isVisible()) await clickMenuItem(app, 'settings')
-      await expect(settingsPage(page), 'Workspace Settings did not open.').toBeVisible({ timeout: 3_000 })
-    }).toPass({ timeout: 15_000 })
-    await expect(settingsPage(page).getByTestId('status-sounds-toggle'), 'Settings should expose the status sounds toggle.').toBeVisible({ timeout: 5_000 })
-    return toggle
+    settings = await openSettings(app, page)
+    await expect(settingsPage(settings), 'Workspace Settings did not open.').toBeVisible({ timeout: 5_000 })
+    toggle = settingsPage(settings).getByTestId('status-sounds-toggle')
+    await expect(toggle, 'Settings should expose the status sounds toggle.').toBeVisible({ timeout: 5_000 })
   }
 
   expect(storedSounds(), 'Status sounds are on by default.').toBe(true)
@@ -47,7 +42,8 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
   await toggle.click()
   await expect.poll(storedSounds, { timeout: 10_000, message: 'The visible toggle should turn sounds off in the settings the CLI reads.' }).toBe(false)
   await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  await closeSettings(page)
+  await closeSettings(app, settings)
+  await expect(page.getByTestId('board-title'), 'The board shows once Settings closes.').toBeVisible()
 
   const rejected = playhouse.cliFailure('settings', 'set-status-sounds', 'maybe')
   expect(rejected.status).toBe(2)
@@ -66,8 +62,8 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
 
   await soundsToggle()
   await expect(toggle, 'The toggle should reopen showing sounds off.').toHaveAttribute('aria-checked', 'false')
-  await attachScreenshot(page, CASE, 'Workspace Settings with task sounds turned off')
-  await attachElementScreenshot(toggle, CASE, 'Task sounds toggle turned off')
+  await attachSettings(app, settings, CASE, 'Workspace Settings with task sounds turned off')
+  await attachSettings(app, settings, CASE, 'Task sounds toggle turned off', toggle)
   await toggle.click()
   await expect.poll(storedSounds, { timeout: 10_000, message: 'The visible toggle should turn sounds back on.' }).toBe(true)
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
@@ -75,8 +71,8 @@ test('test_settings_status_sounds_toggle_mutes_task_sounds', async ({ playhouse 
   await expect(toggle, 'The open toggle should follow a change made through the CLI.').toHaveAttribute('aria-checked', 'false', { timeout: 5_000 })
   playhouse.cli('settings', 'set-status-sounds', 'on')
   await expect(toggle).toHaveAttribute('aria-checked', 'true', { timeout: 5_000 })
-  await attachElementScreenshot(toggle, CASE, 'Task sounds toggle turned back on')
-  await closeSettings(page)
+  await attachSettings(app, settings, CASE, 'Task sounds toggle turned back on', toggle)
+  await closeSettings(app, settings)
 
   const audibleID = playhouse.createTaskFixture('Audible status sound', { roots: [primary] })
   expect(playhouse.taskID('Audible status sound')).toBe(audibleID)

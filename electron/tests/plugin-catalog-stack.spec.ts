@@ -142,6 +142,16 @@ test('test_plugin_stack_surface_composes_panel_and_choice_bar', async ({ playhou
   ])
 })
 
+/** Checks the catalog in light and in dark, then gives it its own appearance back. */
+async function inEachAppearance(catalog: Page, check: (appearance: 'light' | 'dark') => Promise<void>) {
+  const own = await catalog.evaluate(() => document.documentElement.style.colorScheme)
+  for (const appearance of ['light', 'dark'] as const) {
+    await catalog.evaluate(value => { document.documentElement.style.colorScheme = value }, appearance)
+    await check(appearance)
+  }
+  await catalog.evaluate(value => { document.documentElement.style.colorScheme = value }, own)
+}
+
 const PROPS_CASE = 'test_plugin_composite_props_and_new_atoms'
 // case-contract: test_plugin_composite_props_and_new_atoms | The atoms the native composites are built from cover their layout, styling and the two controls composition can't make. On the Plugin Catalog's Stack page, a Stack with axis z layers its children (a badge at the top trailing corner of the base it is drawn over), a Stack with material regular, a 12-point clip and an 8-point shadow draws its translucent surface, a row with an onHover handler reports the pointer entering it (its label turns hovering, and leaving turns it back to idle), and a stretched row capped by maxWidth 160 is 160 points wide and keeps its frameAlign trailing, paddingTop 6 and paddingLeading 12. The Text page's selectable text keeps selectable. The TextField page's secure field hides what is typed while onChange still reports it (Secret length), Escape in it runs onEscape (Key: escape), its multiline monospaced field keeps multiline, size and design, and each Focus the note press raises focusRequest, which moves the keyboard into the note. The Segmented page also shows the same choice as a pop-up menu (style menu) and radio buttons (style radio), each running onChange with the chosen value. The new ResizeHandle page's 9-point invisible handle along a pane's right edge raises onDrag with the drag's translation, which widens the pane (Width: 240 after 40 points, clamped at 320), and onDragEnd once the drag ends (Drags ended: 1); the DatePicker page shows a date and time field, a date field and a time field for the same value, and editing a field runs onChange with the new date in seconds since 1970. `plugin render` reports these props and events, each event one commit; a ResizeHandle given an onPress handler, a Stack given an onPress handler, a DatePicker without a date or with a mistyped one, a mistyped Segmented style or a mistyped Stack shadow is reported in errors.
 test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
@@ -163,6 +173,11 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   const screen = await screenRGB(catalog)
   const [near, far] = [2, 24].map(offset => screen(materialBox.x + materialBox.width + offset, materialBox.y + materialBox.height / 2).reduce((sum, channel) => sum + channel, 0))
   expect(near, 'The Stack shadow darkens the background outside the material bounds.').toBeLessThan(far)
+  await expect(material, "The shadow falls 3 points down with SwiftUI's radius of 8.").toHaveCSS('box-shadow', /rgba\(0, 0, 0, 0\.2\) 0px 3px 15\.1px 0px/)
+  await inEachAppearance(catalog, async appearance => {
+    await expect(material, `The regular material's ${appearance} tint lies over what is behind it.`)
+      .toHaveCSS('background-color', appearance === 'light' ? /^rgba\(233, 233, 233, 0\.63\d*\)$/ : /^rgba\(41, 41, 41, 0\.61\d*\)$/)
+  })
   await attachScreenshot(catalog, PROPS_CASE, 'Stack atom: translucent surface in the catalog')
   await attachElementScreenshot(material, PROPS_CASE, 'Stack atom: material, clip and shadow')
 
@@ -182,6 +197,8 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   await sidebarStack.hover()
   await expect.poll(() => shows('hover this row'), { timeout: 5_000, message: 'Leaving the row turns it back to idle.' }).toBe(true)
   expect(Math.abs((await box(catalog.getByTestId('stack-edges'))).width - 160), 'maxWidth caps the stretched row at 160 points.').toBeLessThanOrEqual(1)
+  const [edgesBox, edgesText] = [await box(catalog.getByTestId('stack-edges')), await box(catalog.getByTestId('stack-edges-text'))]
+  expect(Math.abs(edgesText.x + edgesText.width - edgesBox.x - edgesBox.width), "frameAlign trailing puts the text at the capped row's trailing edge.").toBeLessThanOrEqual(1)
 
   // Text: selectable.
   await open(catalog, 'Text')
@@ -195,6 +212,39 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   await expect.poll(async () => (await app.evaluate(({ clipboard }) => clipboard.readText())).trim(), { timeout: 5_000, message: 'Copy places the selected text on the pasteboard.' })
     .toBe('selectable')
   await attachScreenshot(catalog, PROPS_CASE, 'Text atom: selected text in the catalog')
+
+  // Text: AppKit's metrics. A width frames the text as SwiftUI's frame does: it hugs its widest line,
+  // rounded up to a whole pixel, in the middle of the frame, whatever `align` does to its lines.
+  const textRow = (text: string) => catalog.locator('[data-atom=Text]').filter({ hasText: text })
+  const inset = (text: string) => textRow(text).evaluate(element => {
+    const range = document.createRange()
+    range.selectNodeContents(element.querySelector('.shifted') ?? element.firstChild!)
+    return Math.min(...[...range.getClientRects()].map(line => line.left)) - element.getBoundingClientRect().left
+  })
+  if (process.platform === 'darwin') {
+    expect(await catalog.evaluate(() => document.fonts.check('11px "System SF Mono"')), "The system's SF Mono loads from its file.").toBe(true)
+    expect(Math.abs((await box(selectable)).width - 266), 'Monospaced text has SF Mono\'s advance (0.618 em), not the bundled fallback\'s.').toBeLessThanOrEqual(1)
+    const face = (text: string) => textRow(text).evaluate(element => {
+      const style = getComputedStyle(element)
+      return { axes: style.fontVariationSettings.replaceAll('"', "'"), smoothing: style.getPropertyValue('-webkit-font-smoothing') }
+    })
+    expect(await face('Label: 10 semibold'), "Semibold draws at AppKit's weight, with its smoothing.").toEqual({ axes: "'wght' 590", smoothing: 'auto' })
+    const medium = (await face('1.2M (monospaced')).axes
+    expect(medium, "Medium monospaced text draws at AppKit's weight and stroke.").toContain("'wght' 483.54")
+    expect(medium).toContain("'YAXS' 320.7")
+    expect((await face('Detail: 10 secondary')).axes, 'Regular text sets no axes.').toBe('normal')
+    expect(Math.abs(await inset('wrap: true') - 3), 'Wrapped text sits in the middle of its 220-point frame.').toBeLessThanOrEqual(0.6)
+    expect(Math.abs(await inset('lineLimit: 2') - 3), 'Cut-off text sits there too, its ellipsis included.').toBeLessThanOrEqual(0.6)
+    for (const name of ['red', 'orange', 'blue', 'accent']) {
+      const pixels = await catalog.locator('[data-atom=Text]').filter({ hasText: new RegExp(`^${name}$`) }).first()
+        .evaluate(element => (element as HTMLElement).getBoundingClientRect().width * devicePixelRatio)
+      expect(Math.abs(pixels - Math.round(pixels)), `The text "${name}" is a whole number of pixels wide.`).toBeLessThanOrEqual(0.05)
+    }
+  }
+  const cut = await box(textRow('lineLimit: 2'))
+  expect(Math.abs(cut.height - 26), 'lineLimit keeps two lines of a longer text.').toBeLessThanOrEqual(1)
+  await showInCatalog(catalog, textRow('wrap: true'))
+  await attachScreenshot(catalog, PROPS_CASE, 'Text atom: wrapped, cut-off and monospaced text')
 
   // TextField: secure, Escape, multiline, focus requests.
   await open(catalog, 'TextField')
@@ -251,6 +301,9 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   await expect(handle).toBeVisible({ timeout: 10_000 })
   const [paneBox, handleBox] = [await box(pane), await box(handle)]
   expect(Math.abs(paneBox.width - 200)).toBeLessThanOrEqual(1)
+  await inEachAppearance(catalog, async appearance => {
+    await expect(pane, `The pane fills with 12% of the accent, #007AFF in ${appearance} too.`).toHaveCSS('background-color', /^color\(srgb 0 0\.478\d* 1 \/ 0\.12\)$/)
+  })
   expect(Math.abs(handleBox.width - 9), 'The handle is a 9-point grab strip.').toBeLessThanOrEqual(1)
   expect(Math.abs(handleBox.x + handleBox.width / 2 - paneBox.x - paneBox.width), "The handle sits on the pane's right edge.").toBeLessThanOrEqual(2)
   expect(await pluginText(catalog.getByTestId('resize-handle-width'))).toBe('Width: 200')

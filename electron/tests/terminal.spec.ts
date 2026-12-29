@@ -228,6 +228,15 @@ test('test_task_terminal_opens_shell_in_task_worktree', { annotation: { type: 'a
   // Double-clicking a word selects it, as in Terminal.
   // xterm.js takes the mouse on its screen layer over the rows, so the double-click goes to the row's spot on screen.
   const wordRow = await box(terminal.locator('.xterm-rows > div').filter({ hasText: /^copyable-word\s*$/ }).last())
+  if (process.platform === 'darwin') {
+    const advance = await terminal.locator('.xterm-rows > div').filter({ hasText: /^copyable-word\s*$/ }).last().evaluate(row => {
+      const word = document.createTreeWalker(row, NodeFilter.SHOW_TEXT).nextNode()!, range = document.createRange()
+      range.setStart(word, 0)
+      range.setEnd(word, 'copyable-word'.length)
+      return range.getBoundingClientRect().width / 'copyable-word'.length
+    })
+    expect(Math.abs(advance - 7.42), `The shell's cells were measured in SF Mono at 12 points, whose advance is 7.42 points and not the fallback's 7.2: ${advance}.`).toBeLessThanOrEqual(0.1)
+  }
   await page.mouse.dblclick(wordRow.x + 24, wordRow.y + wordRow.height / 2)
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+C' : 'Control+Shift+C')
   await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 5_000, message: 'Copy puts the selected text on the clipboard.' })

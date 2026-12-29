@@ -652,9 +652,10 @@ extension PlayhouseUITests {
             XCTAssertEqual(result.error.contains("inherited from another Playhouse app"), ignored, result.error)
         }
         let runScript = try String(contentsOf: script.deletingLastPathComponent().appendingPathComponent("run.sh"), encoding: .utf8)
-        XCTAssertTrue(runScript.contains("playhouse_clear_inherited_bridge_overrides\nopen -n"),
+        XCTAssertTrue(runScript.contains("exec node_modules/.bin/electron ."))
+        XCTAssertTrue(runScript.contains("playhouse_clear_inherited_bridge_overrides\nif [[ \"$mode\" != --electron ]]; then\n  open -n"),
                       "run.sh must clear inherited bridge overrides right before it opens the app.")
-        XCTAssertTrue(runScript.contains("terminate_running_playhouse \"now that the new build is ready\"\nplayhouse_clear_inherited_bridge_overrides\nopen -n"),
+        XCTAssertTrue(runScript.contains("terminate_running_playhouse \"now that the new build is ready\"\nplayhouse_clear_inherited_bridge_overrides\nif [[ \"$mode\" != --electron ]]; then\n  open -n"),
                       "run.sh must stop a daemon started from the previous build right before it opens the app.")
         let buildIndex = try XCTUnwrap(runScript.range(of: "xcodebuild build")).lowerBound
         let relaunchStopIndex = try XCTUnwrap(runScript.range(of: "terminate_running_playhouse \"now that the new build is ready\"")).lowerBound

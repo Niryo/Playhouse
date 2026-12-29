@@ -107,8 +107,27 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             wait(0.6)
             return try until("The menu") { children(item).first { role($0) == kAXMenuRole } }
         }
-        func panelSheet() -> AXUIElement? {
-            (value(app, kAXWindowsAttribute) as? [AXUIElement])?.first.flatMap { sheets($0).first }
+        // Any window's: the folder chooser is a sheet of Settings' window, not always the front one.
+        func windowSheets() -> [AXUIElement] {
+            (value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).flatMap(sheets)
+        }
+        func panelSheet() -> AXUIElement? { windowSheets().first }
+        /// A pop-up button's open menu, which hangs from no menu bar title: the element its window shows.
+        func popUpMenu() throws -> AXUIElement {
+            try until("The pop-up menu") {
+                let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                for window in windows where window[kCGWindowOwnerPID as String] as? Int == Int(pid)
+                    && window[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow)) {
+                    guard let bounds = window[kCGWindowBounds as String] as? [String: CGFloat] else { continue }
+                    var hit: AXUIElement?
+                    let point = (x: bounds["X"]! + bounds["Width"]! / 2, y: bounds["Y"]! + bounds["Height"]! / 2 + 4)
+                    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success else { continue }
+                    var found = hit
+                    while let current = found, role(current) != kAXMenuRole { found = element(current, kAXParentAttribute) }
+                    if let found { return found }
+                }
+                return nil
+            }
         }
 
         switch arguments[0] {
@@ -129,6 +148,15 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             return windows.contains {
                 $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
             }
+        case "pop-up-menu":
+            let menu = try popUpMenu()
+            return ["menu": try frame(menu), "rows": try children(menu).map { row in
+                try frame(row).merging(["name": text(row, kAXTitleAttribute) ?? "", "checked": text(row, kAXMenuItemMarkCharAttribute)?.isEmpty == false]) { $1 }
+            }] as [String: Any]
+        case "pop-up-item":
+            guard let row = children(try popUpMenu()).first(where: { text($0, kAXTitleAttribute) == rest[0] }) else { throw Failure(text: "No \(rest[0]) in the menu") }
+            try press(row)
+            return true
         case "app-menu-item":
             // The app menu follows the Apple menu.
             let menu = try open(menuBarItems()[1])
@@ -149,7 +177,7 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             }
             throw Failure(text: "No menu item named")
         case "sheets":
-            return (value(app, kAXWindowsAttribute) as? [AXUIElement])?.first.map { sheets($0).count } ?? 0
+            return windowSheets().count
         case "panel-sheets":
             return panelSheet().map { sheets($0).count } ?? 0
         case "panel-location":
