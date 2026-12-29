@@ -33,6 +33,9 @@ export type PluginUIActions = {
   setMode?: (mode: string) => void
   openSkills?: (focus: SkillsFocus) => void
   editPlugin?: (pluginID: string) => void
+  /** Shows a task's native chat, or the main chat for null, beside the page. */
+  showChat?: (taskID: string | null) => void
+  hideChat?: () => void
   toggleChat?: () => void
 }
 
@@ -89,6 +92,15 @@ export async function answerHostCall(call: HostCall, actions: PluginUIActions, b
     case 'newTask':
       if (!actions.newTask) return unavailable('There is no board here to open a new task on.')
       actions.newTask(args.schedule === 'once' || args.schedule === 'recurring' ? args.schedule : null)
+      return done
+    case 'showChat':
+      if (!actions.showChat) return unavailable('Chat requires a main sidebar page.')
+      // The daemon has already refused a malformed ID and a task that doesn't exist.
+      actions.showChat(typeof args.taskID === 'string' ? args.taskID.toUpperCase() : null)
+      return done
+    case 'hideChat':
+      if (!actions.hideChat) return unavailable('Chat requires a main sidebar page.')
+      actions.hideChat()
       return done
     case 'toggleChat':
       if (!actions.toggleChat) return unavailable('Chat requires a main sidebar page.')

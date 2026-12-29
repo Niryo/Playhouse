@@ -188,6 +188,9 @@ package struct PluginModeBanner: PHView {
 /// plugin draws its own chrome and closes with `ui.close`.
 package struct PluginPresentationModifier: PHViewModifier {
     @PHBinding package var plugin: PluginRecord?
+    /// Another view, such as an open task, covers the placement: the plugin
+    /// doesn't show or run, but still follows its record until it is back.
+    package let isCovered: Bool
     package let props: (PluginRecord) -> [String: PluginValue]
     package let actions: PluginUIActions
     @PHEnvironment(PluginRegistry.self) private var registry
@@ -196,7 +199,7 @@ package struct PluginPresentationModifier: PHViewModifier {
     package var companion: PHAnyView?
 
     private func isPresenting(_ kind: PluginPresentation) -> Bool {
-        plugin?.presentationKind == kind
+        !isCovered && plugin?.presentationKind == kind
     }
 
     /// The presented container takes the atom's identifier, so it carries the
@@ -229,7 +232,7 @@ package struct PluginPresentationModifier: PHViewModifier {
 
     @PHViewBuilder
     private var surface: some PHView {
-        if let plugin {
+        if let plugin, !isCovered {
             var surfaceActions = actions
             let _ = surfaceActions.close = { self.plugin = nil }
             PluginPropsScope {
@@ -242,8 +245,9 @@ package struct PluginPresentationModifier: PHViewModifier {
         }
     }
 
-    package init(plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) {
+    package init(plugin: PHBinding<PluginRecord?>, isCovered: Bool = false, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) {
         self.companion = companion
+        self.isCovered = isCovered
         _plugin = plugin
         self.props = props
         self.actions = actions
@@ -251,8 +255,8 @@ package struct PluginPresentationModifier: PHViewModifier {
 }
 
 extension PHView {
-    package func pluginPresentation(_ plugin: PHBinding<PluginRecord?>, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) -> some PHView {
-        modifier(PluginPresentationModifier(plugin: plugin, props: props, actions: actions, companion: companion))
+    package func pluginPresentation(_ plugin: PHBinding<PluginRecord?>, isCovered: Bool = false, props: @escaping (PluginRecord) -> [String: PluginValue], actions: PluginUIActions, companion: PHAnyView? = nil) -> some PHView {
+        modifier(PluginPresentationModifier(plugin: plugin, isCovered: isCovered, props: props, actions: actions, companion: companion))
     }
 }
 

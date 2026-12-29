@@ -27,6 +27,9 @@
   import AgentsInfo from './agents/AgentsInfo.svelte'
   import Monitors from './monitors/Monitors.svelte'
   import ChatPanel from './ChatPanel.svelte'
+  import PageChatHeader from './PageChatHeader.svelte'
+  import PageChatPane from './PageChatPane.svelte'
+  import TaskView from './TaskView.svelte'
   import DoneArchive from './DoneArchive.svelte'
   import type { Navigation } from './navigation.svelte'
   import { AppShortcut, hint, useAppShortcut } from './shortcuts'
@@ -100,12 +103,60 @@
     newTask: schedule => void newTask(schedule === 'recurring' ? 'recurring' : undefined).then(result => { if (result && !result.ok) saveFailed(result.message) }),
     openLoginItems: () => void window.playhouse.openLoginItems()
   }
-  let pageChatID = $state<string>()
+  // The native chat beside a page plugin (Playhouse.ui.showChat): a task's, or the main chat for a null taskID.
+  let pageChat = $state<{ pageID: string; taskID: string | null }>()
   $effect(() => {
-    if (pageChatID !== openBoardPlugin?.id) pageChatID = undefined
+    if (pageChat && pageChat.pageID !== openBoardPlugin?.id) pageChat = undefined
   })
-  const pageActions: PluginUIActions = { ...boardPluginActions, toggleChat: () => { pageChatID = pageChatID ? undefined : openBoardPlugin?.id } }
-  const mainSidebarProps = () => ({ schedules: { needsLoginItemsApproval } })
+  const showPageChat = (taskID: string | null) => { if (openBoardPlugin) pageChat = { pageID: openBoardPlugin.id, taskID } }
+  const pageActions: PluginUIActions = {
+    ...boardPluginActions, openTask: id => void openTaskFromPage(id), showChat: showPageChat, hideChat: () => { pageChat = undefined },
+    toggleChat: () => { if (pageChat) pageChat = undefined; else showPageChat(null) }
+  }
+  const mainSidebarProps = (plugin: PluginRecord) => ({
+    schedules: { needsLoginItemsApproval },
+    ...(plugin.presentation === 'page' ? { chat: { visible: pageChat?.pageID === plugin.id, taskID: pageChat?.pageID === plugin.id ? pageTaskID : null } } : {})
+  })
+  /** The task whose chat the pane shows; a task being deleted gives way to the main chat, and comes back if its delete fails. */
+  const pageTaskID = $derived(pageChat?.taskID && !deleting.has(pageChat.taskID) ? pageChat.taskID : null)
+  // The pane's task follows the board's list. One the board doesn't list (a recurring schedule, a
+  // Done task) is read on its own at every store change. The main chat replaces a deleted task.
+  let pageTask = $state.raw<Task>()
+  const listedPageTask = $derived(pageTaskID ? tasks?.find(task => task.id === pageTaskID) : undefined)
+  $effect(() => { if (listedPageTask) pageTask = listedPageTask })
+  $effect(() => {
+    const id = pageTaskID
+    if (!id || listedPageTask) return
+    let closed = false, reads = 0
+    let retry: ReturnType<typeof setTimeout> | undefined
+    async function read() {
+      clearTimeout(retry)
+      const current = ++reads
+      try {
+        const found = await window.playhouse.task(id!)
+        if (closed || current !== reads) return
+        if (found) pageTask = found
+        else showPageChat(null)
+      } catch (error) {
+        console.error('The task beside the page could not be read; trying again.', error)
+        if (!closed && current === reads) retry = setTimeout(() => void read(), 1000)
+      }
+    }
+    void read()
+    const stop = window.playhouse.onChange(() => void read())
+    return () => { closed = true; clearTimeout(retry); stop() }
+  })
+  let pageTaskView = $state<TaskView>()
+  let pageWidth = $state(0)
+  /** Every way from the page to a full task: it reads the draft the pane leaves, so the draft is saved first. */
+  async function openTaskFromPage(taskID: string) {
+    try { await pageTaskView?.saveDraft() } catch (error) { console.error('The draft could not be saved.', error) }
+    boardPluginActions.openTask?.(taskID)
+  }
+  // One task has one live conversation: the pane's leaves as the full task opens, and comes back
+  // once the full one has closed and left its draft behind.
+  let boardInFront = $state(true)
+  $effect(() => { boardInFront = nav.route.kind === 'board' })
   const startAuthoring = (placement: string) => startPluginAuthoring(placement, nav, saveFailed)
   // A task card's modal, sidebar or page plugin, over the board with that card's task as its context.
   let openTaskItemPlugin = $state<PluginRecord>()
@@ -207,7 +258,10 @@
     deleting = new Set([...deleting, task.id])
     const result = await window.playhouse.deleteTask(task.id)
     if (!result.ok) fail("Couldn't delete task", result.message, 'Dismiss delete error', 'dismiss-delete-error-button')
-    else void forgetTaskPreferences(task.id)
+    else {
+      void forgetTaskPreferences(task.id)
+      if (pageChat?.taskID === task.id) showPageChat(null)
+    }
     refresh()
     // The card comes back if the delete failed; a deleted one leaves with the next list.
     if (!result.ok) deleting = new Set([...deleting].filter(id => id !== task.id))
@@ -382,13 +436,25 @@
       <DoneDrawer open={dragged != null && manualDoneSources.has(dragged.status)} drop={dropOn('Done')} />
       <LifecycleResetNotice ready={tasks !== undefined} />
     </div>
-    {#if nav.chatShown && !pageChatID}<ChatPanel {nav} />{/if}
+    {#if nav.chatShown && !pageChat}<ChatPanel {nav} />{/if}
     <!-- A sidebar entry's modal, sidebar or page plugin, over the board (PluginPresentationModifier). -->
-    {#snippet pageChat()}
-      <div class="page-chat" data-testid="plugin-page-chat"><ChatPanel {nav} embedded /></div>
+    {#snippet pageChatPane()}
+      {@const taskID = pageTaskID}
+      {@const task = pageTask?.id === taskID ? pageTask : undefined}
+      <PageChatPane available={pageWidth}>
+        <PageChatHeader taskTitle={taskID ? task?.title ?? '' : undefined} showMainChat={() => showPageChat(null)}
+          expand={() => { if (taskID) void openTaskFromPage(taskID) }} close={() => { pageChat = undefined }} />
+        <div class="page-chat-body">
+          {#if !taskID}
+            <ChatPanel {nav} embedded />
+          {:else if task && boardInFront && nav.route.kind === 'board'}
+            {#key taskID}<TaskView bind:this={pageTaskView} {nav} {task} isNew={false} embedded active={!nav.boardCovered} {refresh} />{/key}
+          {/if}
+        </div>
+      </PageChatPane>
     {/snippet}
-    <div class="plugin-layer" class:presenting={openBoardPlugin != null}>
-      <PluginPresentation bind:plugin={openBoardPlugin} props={mainSidebarProps} actions={pageActions} companion={pageChatID ? pageChat : undefined}>
+    <div class="plugin-layer" class:presenting={openBoardPlugin != null} bind:clientWidth={pageWidth}>
+      <PluginPresentation bind:plugin={openBoardPlugin} props={mainSidebarProps} actions={pageActions} companion={pageChat ? pageChatPane : undefined}>
         <div class="plugin-base"></div>
       </PluginPresentation>
     </div>
@@ -437,7 +503,7 @@
 </div>
 
 <style>
-  .page-chat { position: relative; flex: 0 0 min(460px, 48vw); align-self: stretch; min-height: 0; min-width: 0; }
+  .page-chat-body { position: relative; flex: 1 1 auto; min-height: 0; }
   .plugin-layer { position: absolute; inset: 0; display: flex; pointer-events: none; z-index: 4; }
   .plugin-layer.presenting { pointer-events: auto; }
   .plugin-layer > :global(*) { flex: 1 1 auto; }

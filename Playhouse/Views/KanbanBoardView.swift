@@ -163,6 +163,8 @@ package struct TaskConversationPanel: PHView, Equatable {
     package let isNewTask: Bool
     package let skillFixPrompt: String?
     package let presentScheduleOnAppear: TaskScheduleKind?
+    /// In the chat pane beside a plugin page rather than over the board.
+    package let embedded: Bool
     package let onOpenTask: (UUID, String) -> Void
     package let onBack: () -> Void
     /// Told, as Back starts, whether the conversation is idle enough for the board to keep it.
@@ -176,12 +178,13 @@ package struct TaskConversationPanel: PHView, Equatable {
         lhs.task === rhs.task && lhs.isNewTask == rhs.isNewTask
             && lhs.skillFixPrompt == rhs.skillFixPrompt
             && lhs.presentScheduleOnAppear == rhs.presentScheduleOnAppear
+            && lhs.embedded == rhs.embedded
     }
 
     private var mountedConversation: some PHView {
         TaskConversationView(
             task: task, isNewTask: isNewTask,
-            skillFixPrompt: skillFixPrompt,
+            skillFixPrompt: skillFixPrompt, isPluginPageChat: embedded,
             onOpenTask: onOpenTask,
             presentScheduleOnAppear: presentScheduleOnAppear,
             onBack: onBack,
@@ -210,15 +213,16 @@ package struct TaskConversationPanel: PHView, Equatable {
         #endif
     }
 
-    package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, onOpenTask: @escaping (UUID, String) -> Void, reportRetainable: @escaping (Bool) -> Void = { _ in }, onBack: @escaping () -> Void) {
+    package init(task: BoardTask, isNewTask: Bool, skillFixPrompt: String?, presentScheduleOnAppear: TaskScheduleKind?, embedded: Bool = false, onOpenTask: @escaping (UUID, String) -> Void, reportRetainable: @escaping (Bool) -> Void = { _ in }, onBack: @escaping () -> Void) {
         self.reportRetainable = reportRetainable
         #if !os(macOS)
-        _isConversationMounted = PHState(initialValue: isNewTask)
+        _isConversationMounted = PHState(initialValue: isNewTask || embedded)
         #endif
         self.task = task
         self.isNewTask = isNewTask
         self.skillFixPrompt = skillFixPrompt
         self.presentScheduleOnAppear = presentScheduleOnAppear
+        self.embedded = embedded
         self.onOpenTask = onOpenTask
         self.onBack = onBack
     }
@@ -386,8 +390,10 @@ package struct KanbanBoardView: PHView {
     @PHState package var boardContentWidth: CGFloat = 0
     /// Where the board's sidebar and columns start, below the header and its divider.
     @PHState package var boardBodyTop: CGFloat = 0
-    /// The page plugin showing the native standalone chat beside it (`Playhouse.ui.toggleChat`).
+    /// The page plugin showing a native chat beside it (`Playhouse.ui.showChat`).
     @PHState private var chatPageID: String?
+    /// The task whose chat `chatPageID`'s page shows; nil for the main chat.
+    @PHState private var chatPageTask: BoardTask?
     /// A modal, sidebar or page plugin opened from the board's sidebar.
     @PHState package var openBoardPlugin: PluginRecord?
     @PHState package var pluginSetupPlacement: PluginPlacement?
@@ -434,7 +440,9 @@ package struct KanbanBoardView: PHView {
         ) {
             self.skillFixPrompts[selectedTask.id] = nil
             #if os(macOS)
-            let retains = !self.isSelectedTaskNew && retainRecentPanels && self.closingTaskIsRetainable
+            // The pane beside a page mounts this task again, and one task has one live conversation.
+            let returnsToPane = self.pageChatTask === selectedTask
+            let retains = !self.isSelectedTaskNew && retainRecentPanels && self.closingTaskIsRetainable && !returnsToPane
             self.closingTaskIsRetainable = false
             self.closingTask = retains ? selectedTask : nil
             #endif
@@ -781,7 +789,8 @@ package struct KanbanBoardView: PHView {
                 PHEmptyView()
             }
             .pluginPresentation(
-                boardOnly($openTaskItemPlugin),
+                $openTaskItemPlugin,
+                isCovered: selectedTask != nil,
                 props: { PluginContext.props(plugin: $0, appearance: appearance, task: openTaskItemPluginTask.map { PluginTaskContext(task: $0) }, composer: nil) },
                 actions: taskItemPluginActions
             )
@@ -939,21 +948,54 @@ package struct KanbanBoardView: PHView {
             doneArchivePanel
         })
         .pluginPresentation(
-            boardOnly($openBoardPlugin),
+            $openBoardPlugin,
+            // Board plugin surfaces reappear when the open task closes.
+            isCovered: selectedTask != nil,
             props: mainSidebarPluginProps,
             actions: pageActions,
             companion: pageChat
         )
-        .onChange(of: openBoardPlugin?.id) { _, _ in chatPageID = nil }
+        .onChange(of: openBoardPlugin?.id) { _, _ in hidePageChat() }
     }
 
     private var pageActions: PluginUIActions {
         var actions = boardPluginActions
         actions.toggleChat = {
             guard let page = openBoardPlugin, page.presentationKind == .page else { return }
-            chatPageID = chatPageID == page.id ? nil : page.id
+            if chatPageID == page.id { hidePageChat() } else { chatPageID = page.id }
         }
+        actions.showChat = { showPageChat(of: $0) }
+        actions.hideChat = { hidePageChat() }
         return actions
+    }
+
+    /// Shows a task's chat, or the main chat for nil, beside the open page; false when the
+    /// task doesn't exist, which leaves the pane as it is.
+    private func showPageChat(of taskID: UUID?) -> Bool {
+        var task: BoardTask?
+        if let taskID {
+            guard !deletingTaskIDs.contains(taskID),
+                  let found = try? BoardTaskManager(modelContext: modelContext).taskModel(taskID) else { return false }
+            task = found
+        }
+        guard let page = openBoardPlugin, page.presentationKind == .page else { return true }
+        if let taskID, closingTask?.id == taskID { closingTask = nil }
+        chatPageTask = task
+        chatPageID = page.id
+        return true
+    }
+
+    private func hidePageChat() {
+        chatPageID = nil
+        chatPageTask = nil
+    }
+
+    /// The task in the pane; nil for the main chat, which also replaces a task that was deleted.
+    private var pageChatTask: BoardTask? {
+        guard hasPageChat, let chatPageTask, !deletingTaskIDs.contains(chatPageTask.id) else { return nil }
+        // A delete doesn't change the model's own fields, so the context's revision reports it.
+        _ = modelContext.changeRevision
+        return chatPageTask.persistenceState.isDeleted ? nil : chatPageTask
     }
 
     private var hasPageChat: Bool {
@@ -962,24 +1004,42 @@ package struct KanbanBoardView: PHView {
 
     private var pageChat: PHAnyView? {
         guard hasPageChat, selectedTask == nil else { return nil }
+        let task = pageChatTask
         return PHAnyView(AtomOverlay(props: OverlayProps(align: "trailing"), common: AtomCommon(testID: "plugin-page-chat", fillWidth: true, fillHeight: true)) {
-            if let chatTask {
-                StandaloneChatPanel(chat: chatTask, embedded: true, onOpenTask: openTask(_:sending:)) {
-                    self.chatPageID = nil
+            AtomStack(props: StackProps(spacing: 0), common: AtomCommon(fillWidth: true, fillHeight: true)) {
+                PluginPageChatHeader(
+                    task: task,
+                    onShowMainChat: { chatPageTask = nil },
+                    onExpand: { if let task { boardPluginActions.openTask(task.id) } },
+                    onClose: { hidePageChat() }
+                )
+                AtomStack(common: AtomCommon(fillWidth: true, fillHeight: true)) {
+                    if let task {
+                        // Nothing closes the pane from inside a task's chat; its header does.
+                        TaskConversationPanel(
+                            task: task, isNewTask: false, skillFixPrompt: nil, presentScheduleOnAppear: nil,
+                            embedded: true, onOpenTask: openTask(_:sending:), onBack: {}
+                        )
+                        .equatable()
+                        .id(task.id)
+                    } else if let chatTask {
+                        StandaloneChatPanel(chat: chatTask, embedded: true, onOpenTask: openTask(_:sending:)) { hidePageChat() }
+                            .equatable()
+                            .id(chatTask.id)
+                    } else {
+                        AtomSpinner()
+                    }
                 }
-                .equatable()
-                .id(chatTask.id)
-            } else {
-                AtomSpinner()
             }
-        } overlay: { PHEmptyView() }.task {
-            guard chatTask == nil else { return }
+            .environment(\.showTokenStats, ShowTokenStatsAction { taskShowingTokenStats = $0 })
+        } overlay: { PHEmptyView() }.task(id: task?.id) {
+            guard task == nil, chatTask == nil else { return }
             do {
                 let chat = try await loadStandaloneChat()
                 if !Task.isCancelled { chatTask = chat }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.chatPageID = nil
+                hidePageChat()
                 saveError = error.localizedDescription
             }
         })
@@ -1051,11 +1111,6 @@ package struct KanbanBoardView: PHView {
                 }
             }
         }
-    }
-
-    /// Board plugin surfaces reappear when the open task closes.
-    private func boardOnly(_ plugin: PHBinding<PluginRecord?>) -> PHBinding<PluginRecord?> {
-        PHBinding(get: { selectedTask == nil ? plugin.wrappedValue : nil }, set: { plugin.wrappedValue = $0 })
     }
 
     /// The columns, pinned to the top of the board's scroll view and centered across the viewport.
@@ -1399,7 +1454,13 @@ package struct KanbanBoardView: PHView {
             tasks: (try? BridgeValue.encoding(records)).map(PluginValue.init(bridge:))?.array ?? [],
             needsLoginItemsApproval: SchedulerAgent.requiresApproval
         )
-        return PluginContext.props(plugin: plugin, appearance: appearance, task: nil, composer: nil, schedules: schedules)
+        return PluginContext.props(plugin: plugin, appearance: appearance, task: nil, composer: nil, schedules: schedules, chat: pageChatContext(plugin))
+    }
+
+    /// `props.chat` for a page plugin: the pane beside it.
+    private func pageChatContext(_ plugin: PluginRecord) -> PluginChatContext {
+        guard hasPageChat, chatPageID == plugin.id else { return PluginChatContext() }
+        return PluginChatContext(visible: true, taskID: pageChatTask?.id.uuidString)
     }
 
     package var boardPluginActions: PluginUIActions {

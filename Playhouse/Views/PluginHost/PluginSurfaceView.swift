@@ -41,13 +41,7 @@ package struct PluginSurfaceView: PHView {
                     )
                 }
                 if plugin.presentationKind == .page {
-                    AtomStack(props: StackProps(axis: "h", spacing: 0), common: AtomCommon(fillWidth: true, fillHeight: true)) {
-                        surfaceBody(inset: inset)
-                        if let companion {
-                            AtomDivider()
-                            companion
-                        }
-                    }
+                    PluginPageSplit(companion: companion) { surfaceBody(inset: inset) }
                 } else {
                     surfaceBody(inset: inset)
                 }
