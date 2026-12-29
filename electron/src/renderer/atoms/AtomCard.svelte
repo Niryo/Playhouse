@@ -79,7 +79,7 @@
         {#each menu as item (item.id)}
           <ContextMenu.Item class="ph-card-menu-item" data-destructive={item.destructive === true ? '' : undefined}
             data-testid={item.testID} title={item.title.replaceAll('…', '')} onSelect={() => raise('onMenu', item.id)}>
-            <PHIcon name={item.icon ?? 'circle'} size={13} />
+            <span class="menu-icon"><PHIcon name={item.icon ?? 'circle'} size={13} /></span>
             <span>{item.title}</span>
           </ContextMenu.Item>
         {/each}
@@ -119,14 +119,15 @@
     transition: clip-path var(--ph-duration-meter) var(--ph-ease-standard);
   }
   :global(.ph-card-menu) {
-    min-width: 160px; padding: 5px; border-radius: 6px; background: var(--ph-menu-fill); z-index: 1000;
-    box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 8px 24px rgb(0 0 0 / 0.2); backdrop-filter: blur(20px);
+    min-width: 116px; padding: 5px; border-radius: 12px; background: var(--ph-menu-fill); z-index: 1000;
+    box-shadow: inset 0 0 0 1px light-dark(#0003, #fff4), 0 8px 24px rgb(0 0 0 / 0.2); backdrop-filter: blur(20px);
     font: 13px var(--ph-font-system); color: var(--ph-color-primary); outline: none;
   }
   :global(.ph-card-menu-item) {
-    display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px; border-radius: 4px;
+    display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 4px;
     cursor: default; outline: none; user-select: none;
   }
-  :global(.ph-card-menu-item[data-destructive]) { color: var(--ph-color-red); }
+  .menu-icon { display: inline-flex; width: 18px; justify-content: center; color: var(--ph-color-accent); }
+  :global(.ph-card-menu-item[data-highlighted]) .menu-icon { color: inherit; }
   :global(.ph-card-menu-item[data-highlighted]) { background: var(--ph-color-accent); color: var(--ph-color-on-accent); }
 </style>

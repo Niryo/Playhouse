@@ -180,7 +180,7 @@ export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['m
   const effortTitle = picker.effortChoices.find(choice => choice.value === picker.selectedEffort)
   const models = picker.models.map(option => b.node('Button', {
     testID: prefix + option.testID, value: option.checked ? 'Selected' : 'Not selected', help: options.customModel ? undefined : option.help,
-    ...(options.customModel ? { fillWidth: true, label: option.title } : {})
+    fillWidth: true, ...(options.customModel ? { label: option.title } : {})
   }, [
     b.node('Stack', { axis: 'h', minHeight: 32, fillWidth: true }, [
       b.node('Text', { text: option.title }),
@@ -204,7 +204,7 @@ export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['m
     ], () => on.toggleModelPicker(), ['onPress']),
     b.node('Stack', { axis: 'v', spacing: 0, align: 'leading', padding: 13, paddingX: 5, fillWidth: true }, [
       ...list,
-      b.node('Divider', { paddingY: 8 }),
+      b.node('Stack', { paddingY: 8, fillWidth: true }, [b.node('Divider', {})]),
       b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: `${prefix}selected-model-effort` }),
       b.keyed(`${prefix}model-effort-slider`, 'StepSlider', { options: picker.effortChoices, selected: picker.selectedEffort, testID: `${prefix}model-effort-slider`, label: 'Model effort' },
         [], (_event, value) => { if (value !== undefined) on.selectEffort(value) }, ['onChange'])

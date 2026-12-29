@@ -37,6 +37,12 @@ test('test_plugin_fetch_reaches_the_network', async ({ playhouse }) => {
       await expect.poll(() => pluginText(status), { timeout: 15_000, message }).toBe(expected)
     }
     await press('fetch-get', '200 playhouse hello from the fixture', 'A GET resolves with its status, a header and a JSON body.')
+    await expect(page.getByTestId('kanban-header')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => {
+      const title = document.querySelector('[data-testid="window-title-bar"]')!
+      const sheet = document.querySelector('.board [data-atom="Page"] .clip.presented')!
+      return sheet.getBoundingClientRect().top - title.getBoundingClientRect().bottom
+    })).toBe(0)
     await attachScreenshot(page, CASE, 'A plugin page showing what it fetched from the network')
     await press('fetch-post', 'POST secret {"n":1}', 'A POST sends its method, header and body to the server.')
     await attachScreenshot(page, CASE, "The plugin's POST, echoed back by the server")

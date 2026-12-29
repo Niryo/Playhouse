@@ -943,13 +943,17 @@ extension PlayhouseUITests {
         openDelete(keeping)
         XCTAssertTrue(element("confirm-delete-epic-keep-tasks-button").waitToExist(timeout: 5), "Deleting an epic asks what to do with its tasks.")
         XCTAssertTrue(element("confirm-delete-epic-and-tasks-button").exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(element("cancel-delete-epic-button").waitForNonExistence(timeout: 5))
+        openDelete(keeping)
         element("cancel-delete-epic-button").click()
         XCTAssertTrue(element("epic-\(keeping)").exists)
         XCTAssertNotNil(try epicCLI(["epic", "get", keeping])["id"])
 
         // Keep Tasks: the epic goes and its tasks are ordinary Backlog cards.
         openDelete(keeping)
-        element("confirm-delete-epic-keep-tasks-button").click()
+        XCTAssertTrue(element("confirm-delete-epic-keep-tasks-button").waitToExist(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(waitUntil({ !self.element("epic-\(keeping)").exists }, timeout: 10), "The deleted epic leaves the Backlog.")
         for (id, title) in zip(kept, keptTitles) {
             assertTaskVisible(title, inColumn: "Backlog")

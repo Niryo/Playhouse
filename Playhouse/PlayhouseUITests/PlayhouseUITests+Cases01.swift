@@ -322,6 +322,13 @@ extension PlayhouseUITests {
         XCTAssertTrue(sheet.buttons["Switch Account"].exists)
         XCTAssertTrue(sheet.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", "1 Codex task is running", "1 Codex task is running")).firstMatch.exists, "The confirmation should name the running task.")
         attachScreenshot(named: "Switching the Codex account asks first while a Codex task runs")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(waitForDisappearance(sheet))
+        XCTAssertEqual(try Data(contentsOf: codexAccount), codexAccountBeforeCancel)
+        element("agents-info-switch-codex").click()
+        XCTAssertTrue(sheet.waitToExist(timeout: 5))
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertFalse(sheet.waitForNonExistence(timeout: 1), "Return leaves a destructive confirmation without a default open.")
         sheet.buttons["Cancel"].click()
         XCTAssertTrue(waitForDisappearance(sheet))
         // A switch would sign out through the fixture, which records the change in its account file.

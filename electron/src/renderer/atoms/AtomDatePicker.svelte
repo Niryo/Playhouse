@@ -9,7 +9,7 @@
 <script lang="ts">
   import AtomOutline from './AtomOutline.svelte'
   import { accessibility, css, frameStyle, getDispatch, parentAxis } from './common'
-    import type { PluginNode } from './types'
+  import type { PluginNode } from './types'
 
   type Part = 'month' | 'day' | 'year' | 'hour' | 'minute' | 'period'
 
@@ -22,6 +22,23 @@
   const date = $derived(new Date(seconds * 1000))
   const components = $derived(prop.components === 'date' || prop.components === 'time' ? prop.components : 'dateTime')
   const FIGURE = '\u2007'
+  let calendar: HTMLDivElement
+  let month = $state(new Date())
+  $effect(() => { month = new Date(date.getFullYear(), date.getMonth(), 1) })
+  const days = $derived(new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate())
+  function showCalendar(field: HTMLElement) {
+    if (components === 'time') return
+    month = new Date(date.getFullYear(), date.getMonth(), 1)
+    const box = field.getBoundingClientRect()
+    calendar.style.left = Math.max(4, Math.min(box.left, innerWidth - 200)) + 'px'
+    calendar.style.top = (box.bottom + 220 < innerHeight ? box.bottom + 5 : Math.max(0, box.top - 220)) + 'px'
+    if (!calendar.matches(':popover-open')) calendar.showPopover()
+  }
+  function candidate(day: number) {
+    const next = new Date(date)
+    next.setFullYear(month.getFullYear(), month.getMonth(), day)
+    return next
+  }
   let typed = ''
   let typedPart: Part | undefined
   let typedAt = 0
@@ -120,8 +137,22 @@
   {#each layout as [part, literal] (part)}
     <span class="part" role="spinbutton" tabindex="0" aria-label={labels[part]} aria-valuenow={numeric(part, date)}
       aria-valuemin={ranges[part][0]} aria-valuemax={ranges[part][1]} aria-valuetext={value(part, date)}
+      onclick={event => showCalendar(event.currentTarget.parentElement!)}
       onkeydown={event => keydown(event, part)}>{value(part, date)}</span>{#if literal}<span class="literal">{literal}</span>{/if}
   {/each}
+  <div popover="auto" class="calendar" bind:this={calendar} role="group" aria-label="Calendar">
+    <button aria-label="Previous month" onclick={() => month = candidate(0)}>‹</button>
+    <strong>{month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong>
+    <button aria-label="Next month" onclick={() => month = candidate(days + 1)}>›</button>
+    {#each 'SMTWTFS'.split('') as label}<span>{label}</span>{/each}
+    {#each Array(new Date(month.getFullYear(), month.getMonth(), 1).getDay()) as _}<span></span>{/each}
+    {#each Array(days) as _, index}
+      {@const next = candidate(index + 1)}
+      <button aria-pressed={next.toDateString() === date.toDateString()}
+        disabled={typeof prop.min === 'number' && candidate(index + 2).setHours(0,0,0,0) <= prop.min * 1000}
+        onclick={() => { commit(next); calendar.hidePopover() }}>{index + 1}</button>
+    {/each}
+  </div>
   <AtomOutline atom="DatePicker" />
 </div>
 
@@ -132,6 +163,15 @@
     color: var(--ph-color-primary); font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: pre; cursor: default;
     user-select: none; -webkit-user-select: none;
   }
+  .calendar { position: fixed; inset: auto; margin: 0; padding: 9px; border: 1px solid var(--ph-color-separator);
+    border-radius: 12px; box-shadow: 0 6px 22px #0003; background: var(--ph-color-window); color: var(--ph-color-primary);
+    grid-template-columns: repeat(7, 25px); grid-auto-rows: 24px; text-align: center; align-items: center; font-size: 12px; }
+  .calendar:popover-open { display: grid; }
+  .calendar strong { grid-column: span 5; }
+  .calendar button { border: none; border-radius: 50%; background: transparent; color: inherit; height: 24px; padding: 0; }
+  .calendar button:disabled { opacity: .35; }
+  .calendar button:hover { background: var(--ph-control-fill); }
+  .calendar button[aria-pressed=true] { background: var(--ph-control-accent); color: white; }
   .part { border-radius: 3px; outline: none; }
   .part:focus { background: var(--ph-control-accent); color: #ffffff; }
 </style>

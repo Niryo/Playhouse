@@ -1,3 +1,4 @@
+import { captureCatalogFrame } from './support/catalog'
 import type { Locator } from '@playwright/test'
 import { attachScreenshot } from './support/board'
 import { openCatalog, selectExample } from './support/catalog'
@@ -17,7 +18,7 @@ const shows = async (row: Locator, text: string) =>
 
 const CASE = 'test_plugin_done_archive_renders_from_atoms_like_native'
 // case-contract: test_plugin_done_archive_renders_from_atoms_like_native | The Plugin Catalog's Done Archive page shows the board's Done archive composed in JavaScript from atoms above the native SwiftUI archive the board presents, built from the same atoms and sample model, each opened by the board header's archive button (the bordered Button atom with the archivebox icon, labelled Done tasks) into a 340-point SidePanel over the trailing edge of a 560 by 460 point stand-in for the board, open at first. Both show the Done tasks title and its close button, the search field with its Search tasks and conversations placeholder, and a list of five rows, each a button opening its task with the done checkmark, its title and its date, beside its pull request actions: a #227 link valued merged (its PR's state, which also ends its help), a PR button beside a #228 link, a PRs button, a disabled busy PR button showing a spinner, and nothing for a task without repositories, each at the same size in both and with the board archive's identifiers (done-archive-task, done-archive-create-pr, done-archive-pr-link, done-archive-search, and done-archive-list valued 5 tasks loaded). The JavaScript tree uses only atoms (SidePanel, Stack, Text, Icon, Button, Link, Spinner, Spacer, Divider, TextField, Scroll), its search a plain TextField on a rounded Stack. The list's end is in view, so its onEndReached runs on both sides (End reached). Typing in the JavaScript search runs onChange (Last: search followed by the text), narrows the rows to the matching title and shows the clear button, which clears the search and brings every row back; a search that matches nothing shows No matching tasks instead of the list. A PR button runs its handler with its task (Last: create pr followed by the title), a row runs open (Last: open followed by the title) and slides the panel away, the archive button opens it again (Last: toggle open), and the close button closes it (Last: close), while the native archive keeps its own state. The list raises no onPress, so pressing it is refused as invalid_argument.
-test('test_plugin_done_archive_renders_from_atoms_like_native', async ({ playhouse }) => {
+test('test_plugin_done_archive_renders_from_atoms_like_native', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const app = await playhouse.launch()
   await app.firstWindow()
   const catalog = await openCatalog(app)
@@ -85,6 +86,7 @@ test('test_plugin_done_archive_renders_from_atoms_like_native', async ({ playhou
   await expect.poll(() => pluginText(js('js-end-reached')), { timeout: 5_000, message: "The JavaScript list's end is in view, so onEndReached ran." }).toBe('End reached')
   await expect.poll(() => pluginText(native('native-end-reached')), { timeout: 5_000, message: "The native list's end is in view too." }).toBe('End reached')
   await attachScreenshot(catalog, CASE, 'Done archive: JavaScript above native')
+  await captureCatalogFrame(app, catalog, CASE, 'framed-done-archive')
 
   // Searching narrows the rows; clearing brings them back.
   const search = js('done-archive-search').locator('input')
