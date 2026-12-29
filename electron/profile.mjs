@@ -42,7 +42,7 @@ export function profile(directory, packaged, appData, overrides = process.env, {
   const service = (testBuild && overrides.PLAYHOUSE_BRIDGE_SERVICE_NAME) || id + '.bridge'
   const socket = ((testBuild || shared) && overrides.PLAYHOUSE_BRIDGE_SOCKET_PATH) ||
     bridgeSocket(service, process.platform, { ...process.env, ...overrides }, process.getuid())
-  const dataDirectory = shared ? overrides.PLAYHOUSE_DATA_DIRECTORY : !packaged ? join(root, 'data') : process.platform === 'darwin'
+  const dataDirectory = shared ? /** @type {string} */ (overrides.PLAYHOUSE_DATA_DIRECTORY) : !packaged ? join(root, 'data') : process.platform === 'darwin'
     ? join(appData, 'Playhouse', 'Worktrees', 'we1ec700000000001')
     : join(root, 'playhouse')
   const request = packaged || shared ? { dataDirectory } : {

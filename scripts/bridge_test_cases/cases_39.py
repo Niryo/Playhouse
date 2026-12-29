@@ -79,7 +79,7 @@ class BridgeTestCases39:
         # The login item that runs monitors while the app is closed: a test build registers none,
         # so no window shows the Login Items notice.
         agent = self.assert_success(self.call_cli("schedule", "agent")[0])
-        self.assertEqual(agent, {"status": "unavailable", "needsLoginItemsApproval": False, "hasScheduledWork": False})
+        self.assertEqual(agent, {"status": "unavailable", "needsLoginItemsApproval": False})
         self.call_cli("schedule", "agent", "extra", expected_status=2)
         config = self.monitor_config().read_text(encoding="utf-8")
         monitor = self.assert_success(self.call_cli(
@@ -88,7 +88,6 @@ class BridgeTestCases39:
         monitor_id = monitor["id"]
         self.assertTrue(monitor["enabled"])
         self.assertEqual(monitor["configuration"]["timeoutSeconds"], 600)
-        self.assertTrue(self.assert_success(self.call_cli("schedule", "agent")[0])["hasScheduledWork"])
         saved_config = self.monitor("get", monitor_id)["configuration"]
         submitted_config = json.loads(config)
         for field in ("intervalSeconds", "stopCondition", "action"):

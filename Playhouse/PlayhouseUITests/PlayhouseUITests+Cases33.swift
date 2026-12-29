@@ -1211,7 +1211,7 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ self.isPlayhouseFrontmost }, timeout: 5), "Playhouse comes back to the front.")
     }
 
-    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown; a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes. A service whose previous timer run is still going skips that minute, so its runs never overlap, and hears the next one after it finishes. A timer sent with plugin event reaches the same services, and no domain event subscriber or mounted UI hears it. An enabled plugin that lists the timer counts as scheduled work in schedule agent, enabling or disabling a plugin rechecks the scheduler, and with every such plugin disabled no scheduled work is left.
+    // case-contract: test_plugin_service_events_targeting_and_state | A plugin.json may list "events" (app events from PluginEvent's names, agent.finished included) for a background half next to any presentation, and a headless plugin is valid with only events; an unknown or repeated event, an mcpTools entry that isn't mcp__<server>__<tool>, or a headless plugin with neither commands nor events is reported in its errors. `plugin service --file` runs the script's Playhouse.service.on handlers headlessly in a fresh service runtime per event, where Playhouse.render does nothing: bridge calls are answered, ui calls are refused as unavailable, plugin.services is refused as invalid_argument, mcp.call and agent.run are unavailable unless --mock answers them (also by tool), agent.finished is injected with a fake result whose fields and context reach the handler beside payload, an unknown event is invalid_argument, and the report lists each event's handler count, the bridge calls, the state written and a throwing handler's error (exit 1). In a mounted UI (plugin render) Playhouse.service.on does nothing and mcp.call or agent.run is unavailable unless mocked. In the daemon, app.focus (from the window's activation or plugin event) wakes only the enabled plugins whose manifest lists it, collapsing quick repeats into one trailing run after the cooldown; a plugin's state change is targeted at it, so its own service hears a change made elsewhere while another plugin's service doesn't, and a service never hears its own writes, so a handler that saves on every change doesn't loop; two services that each write the other's state whenever their own changes stop after a bounded chain of events, each running four times for the eight events a chain may reach, instead of waking each other for as long as the daemon lives; the service writes state that the popover shows from its props, and a disabled plugin's service isn't woken by a focus that still reaches an enabled one. The first schedule tick of each minute delivers plugin.timer only to subscribed services. The popover shows two ticks after three calls across two minutes. A service whose previous timer run is still going skips that minute, so its runs never overlap, and hears the next one after it finishes. A timer sent with plugin event reaches the same services, and no domain event subscriber or mounted UI hears it.
     func test_plugin_service_events_targeting_and_state() throws {
         try writeInstalledPlugin("bad-events", source: Self.serviceQuietPluginSource, placement: "composerActions", presentation: "headless",
                                  extra: ["events": ["app.focus", "app.focus", "nope"], "mcpTools": ["slack_read"]])
@@ -1372,13 +1372,6 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ (try? self.pluginState("slow-timer"))?["finished"] as? Int == 2 }, timeout: 15), "A finished service hears the next timer.")
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         XCTAssertNil(try pluginState("focus-service")["mountedTicks"], "The timer is for background halves only.")
-        // A timer plugin keeps the scheduler's login item wanted, so it also runs with the app closed.
-        func hasScheduledWork() throws -> Bool? { (try runCLI(["schedule", "agent"])["result"] as? [String: Any])?["hasScheduledWork"] as? Bool }
-        func schedulerRechecks(_ command: String) -> Int {
-            ((try? diagnosticEvents()) ?? []).filter { $0["event"] as? String == "scheduler.agent.sync" && $0["command"] as? String == command }.count
-        }
-        _ = try runCLI(["plugin", "disable", "--id", "slow-timer"])
-        XCTAssertEqual(try hasScheduledWork(), true, "Another enabled plugin still hears the timer.")
         // A state change is targeted at its plugin: its own service hears it and the open popover re-renders.
         _ = try runCLI(["plugin", "state", "--id", "focus-service", "--key", "note", "--value", #""hello""#])
         let heard = element("service-heard")
@@ -1407,8 +1400,6 @@ Playhouse.render(h(DMs));
         // Disabled, its service isn't woken, while the same focus reaches an enabled plugin.
         _ = try runCLI(["plugin", "disable", "--id", "focus-service"])
         XCTAssertTrue(waitForDisappearance(entry, timeout: 10), "Disabling the plugin removes its button.")
-        XCTAssertEqual(try hasScheduledWork(), false, "Disabled plugins need no scheduler.")
-        XCTAssertTrue(waitUntil({ schedulerRechecks("plugin.disable") == 2 }, timeout: 10), "Disabling a plugin rechecks the scheduler.")
         let before = focusCount()
         let control = focusCount("focus-control")
         RunLoop.current.run(until: Date().addingTimeInterval(5.5))
@@ -1416,9 +1407,6 @@ Playhouse.render(h(DMs));
         XCTAssertTrue(waitUntil({ focusCount("focus-control") > control }, timeout: 15), "The focus reaches an enabled plugin.")
         RunLoop.current.run(until: Date().addingTimeInterval(6))
         XCTAssertEqual(focusCount(), before, "A disabled plugin's service isn't woken.")
-        _ = try runCLI(["plugin", "enable", "--id", "focus-service"])
-        XCTAssertEqual(try hasScheduledWork(), true, "Enabled again, the timer plugin needs the scheduler.")
-        XCTAssertTrue(waitUntil({ schedulerRechecks("plugin.enable") == 1 }, timeout: 10), "Enabling a plugin rechecks the scheduler.")
     }
 
     /// A loopback socket that listens but never accepts, so a request to its port waits until it's closed.

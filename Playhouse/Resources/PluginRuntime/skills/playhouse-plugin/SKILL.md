@@ -303,10 +303,9 @@ The same `index.js` holds both halves:
   plugin's props (`plugin` and `state`), then is thrown away: keep everything
   between events in `Playhouse.setState`. `Playhouse.bridge` and `fetch` work;
   `Playhouse.ui` calls reject with `unavailable`. `app.focus` runs at most once
-  per 20 seconds. `plugin.timer` runs about once a minute, also while the app is
-  closed (once the user allows Playhouse in Login Items, if macOS asks), with an
-  empty payload. Missed minutes aren't replayed, a minute can
-  repeat after a restart, and a minute is skipped while the last run is still
+  per 20 seconds. `plugin.timer` runs about once a minute while Playhouse is
+  running, with an empty payload; don't rely on it while the app is closed.
+  Missed minutes aren't replayed, a minute can repeat after a restart, and a minute is skipped while the last run is still
   going. To check less often, save when you last ran in state and return early.
   A `plugin.stateChanged` reaches only the plugin whose state
   changed, so the two halves talk through state: the background half saves,

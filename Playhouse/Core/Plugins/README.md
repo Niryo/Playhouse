@@ -607,10 +607,9 @@ The daemon sends an empty payload on the first schedule tick of each minute. It 
 replay missed minutes, and a daemon restart can repeat one. A plugin whose last timer run is
 still going skips that minute (`plugin.event.dropped` with reason `previous-timer-running`).
 For a longer interval, save the last interval in plugin state and skip repeats.
-An enabled plugin that lists the timer counts as scheduled work, so `SchedulerAgent` keeps the
-login item registered and the timer fires with the app closed, once the user allows Playhouse in
-Login Items if macOS asks. Only services hear the timer: it isn't a domain event, so no monitor
-or mounted UI does, even when `plugin event plugin.timer` sends it by hand.
+The timer is for while Playhouse runs: a plugin that lists it isn't scheduled work, so it doesn't
+keep `SchedulerAgent`'s login item registered. Only services hear the timer: it isn't a domain
+event, so no monitor or mounted UI does, even when `plugin event plugin.timer` sends it by hand.
 
 Each name must be one of `PluginEvent.names` and listed once. The same
 `index.js` holds both halves. `Playhouse.service.on(name, handler)` registers a

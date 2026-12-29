@@ -43,13 +43,8 @@ package final class PlayhouseBridgeRuntime {
     /// Commands after which the scheduler agent is rechecked. The tick the agent itself runs and
     /// the schedule reads change nothing on macOS, where removing the login item from inside its
     /// own tick would end that tick; the Linux timer has always rechecked after every one.
-    static func changesSchedules(_ request: BridgeRequest) -> Bool {
-        let command = request.command
-        // An installed or enabled plugin may hear `plugin.timer`. The app's launch covers plugins
-        // that changed on disk while it was closed.
-        if ["task.delete", "task.move", "epic.delete", "plugin.enable", "plugin.disable", "plugin.save",
-            "plugin.discard", "plugin.restore", "plugin.delete", "plugin.refresh"].contains(command) { return true }
-        if command == "plugin.event" { return request.arguments["name"]?.string == PluginEvent.appLaunched }
+    static func changesSchedules(_ command: String) -> Bool {
+        if ["task.delete", "task.move", "epic.delete"].contains(command) { return true }
         guard command.hasPrefix("schedule.") else { return false }
         #if os(Linux)
         return true
@@ -475,14 +470,10 @@ package final class PlayhouseBridgeRuntime {
                 // The login item that runs schedules and monitors while the app is closed, as this
                 // daemon's platform services see it; a window shows the Login Items notice from it.
                 // Linux reads it with systemctl, so it's read once, off the main actor.
-                let disabledPlugins = settings.disabledPluginIDs
-                let (status, hasWork) = try await PlayhouseBackgroundOperation.run {
-                    (Platform.services.schedulerAgentStatus, SchedulerAgent.scheduledWork(in: container, disabledPlugins: disabledPlugins))
-                }
+                let status = try await PlayhouseBackgroundOperation.run { Platform.services.schedulerAgentStatus }
                 result = .object([
                     "status": .string(SchedulerAgent.name(of: status)),
-                    "needsLoginItemsApproval": .boolean(SchedulerAgent.needsApproval(status)),
-                    "hasScheduledWork": hasWork.map(BridgeValue.boolean) ?? .null
+                    "needsLoginItemsApproval": .boolean(SchedulerAgent.needsApproval(status))
                 ])
             case "schedule.set":
                 let taskID = try request.requiredUUID("taskID")
@@ -1715,10 +1706,10 @@ package final class PlayhouseBridgeRuntime {
                 throw BridgeCommandError(code: "unknown_command", message: "Unknown command '\(request.command)'. Run 'playhouse help' to list commands.")
             }
             // The scheduler agent (the user-session timer, the macOS login item) runs only while an
-            // active schedule, monitor or plugin timer exists, so recheck it after anything that can
-            // add, pause or remove one, including deleting or archiving its task. The native board also rechecks when it
+            // active schedule exists, so recheck it after anything that can add, pause or remove
+            // one, including deleting or archiving its task. The native board also rechecks when it
             // shows; this keeps a schedule set from the Electron window or the CLI registered.
-            if Self.changesSchedules(request) {
+            if Self.changesSchedules(request.command) {
                 PlayhouseDiagnostics.record("scheduler.agent.sync", fields: ["command": request.command])
                 await SchedulerAgent.sync(store: container)
             }
