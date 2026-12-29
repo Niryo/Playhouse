@@ -1427,7 +1427,10 @@ extension PlayhouseUITests {
         let replyFrame = reply.frame
         // Anchored to the messages' area: the list itself moves as it scrolls.
         let overList = transcript.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 60, dy: 0))
-        for _ in 0..<12 where last.frame.maxY > transcript.frame.maxY { overList.scroll(byDeltaX: 0, deltaY: -300) }
+        for _ in 0..<12 {
+            guard last.frame.maxY > transcript.frame.maxY else { break }
+            overList.scroll(byDeltaX: 0, deltaY: -300)
+        }
         XCTAssertLessThanOrEqual(last.frame.maxY, transcript.frame.maxY, "The list scrolls to its last todo.")
         XCTAssertEqual(reply.frame, replyFrame, "The messages stay in place while the list scrolls.")
         attachAppWindowScreenshot(named: "Tall todo list scrolled to its last todo")
