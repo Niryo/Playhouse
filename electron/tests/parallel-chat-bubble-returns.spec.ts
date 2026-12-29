@@ -64,7 +64,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
     await expect(composer, 'The main chat composer should be visible.').toBeVisible({ timeout: 15_000 })
     await composer.click()
     await page.keyboard.type(prompt)
-    await expect(composer, 'The composer holds the typed message.').toHaveValue(prompt)
+    await expect(composer, 'The composer holds the typed message.').toHaveText(prompt)
     const send = chatElement(page, 'send-message-button')
     await expect(send, 'Send is enabled for the typed message.').toBeEnabled({ timeout: 10_000 })
     await send.click()
@@ -117,7 +117,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   await expect(page.getByTestId('parallel-chat-bubble-progress').first(), 'The bubble shows a spinner while it answers.').toBeVisible({ timeout: 5_000 })
   expect(await valueOf(salad)).toBe('Answering')
   await expect(saladClose, "A bubble that is still answering can't close.").toBeDisabled()
-  await expect(composer, 'The question leaves the composer.').toHaveValue('')
+  await expect(composer, 'The question leaves the composer.').toHaveText('')
   const listed = parallelBubbles(playhouse)[0]
   expect(listed.prompt).toBe(saladPrompt)
   expect(listed.isRunning).toBe(true)

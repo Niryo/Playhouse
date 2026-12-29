@@ -1764,6 +1764,7 @@ extension PlayhouseUITests {
         let previous = app.menuItems["Prior chat"]
         XCTAssertTrue(previous.waitToExist(timeout: 5))
         XCTAssertTrue(app.menuItems["Latest chat"].exists, "History lists every page.")
+        attachScreenshot(named: "Page chat History menu")
         previous.click()
         XCTAssertTrue(waitForDisappearance(element("new-chat-page-separator"), timeout: 5))
         // The newest page's 24 replies push the prior page off screen until History jumps to it.

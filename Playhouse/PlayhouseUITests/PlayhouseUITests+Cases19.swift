@@ -396,6 +396,7 @@ extension PlayhouseUITests {
         composer.hover()
         XCTAssertTrue(followUpCopy.waitForNonExistence(timeout: 5), "A reply the pointer is not over hides its Copy message button.")
         XCTAssertTrue(followUpHeader.isHittable, "The follow-up reply stays on screen while its button is hidden.")
+        attachScreenshot(named: "Settled reply without hover")
         followUpHeader.hover()
         XCTAssertTrue(followUpCopy.waitToExist(timeout: 5), "Hovering a reply should reveal its Copy message button.")
         composer.hover()

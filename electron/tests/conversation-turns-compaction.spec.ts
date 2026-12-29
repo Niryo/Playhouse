@@ -399,6 +399,10 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
     return parts.length === 2 ? parts[0] * 60 + parts[1] : parts[parts.length - 1]
   }
   await expect.poll(async () => (await elapsedSeconds()) ?? 0, { timeout: 10_000, message: 'The timer advances before the restart.' }).toBeGreaterThanOrEqual(4)
+  const before = page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'Before restart.' })
+  await expect(before).toBeVisible()
+  expect((await before.boundingBox())!.y).toBeLessThan((await spinningRows.first().boundingBox())!.y)
+  await expect(page.getByTestId('codex-activity-thinking').locator('[data-atom="Spinner"]')).toBeVisible()
   await attachScreenshot(page, ONE_ROW, 'compaction-rows-3-compacting-before-restart')
   await attachElementScreenshot(spinningRows.first(), ONE_ROW, 'compaction-rows-3-compacting-row')
 

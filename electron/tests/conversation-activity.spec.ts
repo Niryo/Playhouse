@@ -89,6 +89,7 @@ test('test_conversation_shows_mcp_and_dynamic_tool_activity', async ({ playhouse
     await expect(activityDetails(page), 'Expanding Working for should list its tool activity.').toBeAttached({ timeout: 5_000 })
     await expect(page.getByTestId('codex-activity-row-item_fixture_mcp_call')).toBeAttached({ timeout: 10_000 })
     expect(await thinking(page).count(), 'Opening Working for should leave the live loader visible.').toBeGreaterThan(0)
+    await expect(thinking(page).first().locator('[data-atom="Spinner"]')).toBeVisible()
     await attachScreenshot(page, CASE, 'Expanded tool activity with Thinking')
 
     // Activity rows stay one line until expanded; their details and durations are shown in the
@@ -314,6 +315,7 @@ test('test_long_command_activity_title_is_previewed', async ({ playhouse }) => {
     expect(await textOf(longTitle), "The live row shows none of the heredoc's body.").not.toContain('Release note line')
     await expect(toggle, 'The live command row has no expand control.').toHaveCount(0)
     expect(await labelOf(longRow), "The live row's accessibility label keeps the whole command.").toContain(lastLine)
+    expect(await longTitle.evaluate(element => element.clientWidth >= element.scrollWidth)).toBe(true)
     await attachScreenshot(page, CASE, 'long-command-1-live-row-preview')
     await attachElementScreenshot(longRow, CASE, 'long-command-1-live-row-closeup')
     touch(`${hold}-release`)

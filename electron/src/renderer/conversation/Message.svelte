@@ -36,7 +36,17 @@
   /** The time above a reply and below a bubble: hour and minute, as the native label formats it. */
   const time = $derived(message.createdAt ? new Date(message.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : undefined)
   /** CollapsibleAutomaticMessageText: more than eight lines fold behind Show more; expansion is kept by text. */
-  const long = $derived(automatic !== undefined && text.split('\n').length > 8)
+  let measurement = $state<HTMLElement>()
+  let long = $state(false)
+  $effect(() => {
+    const element = measurement
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => {
+      long = entry.contentRect.height > parseFloat(getComputedStyle(element).lineHeight) * 8 + 1
+    })
+    observer.observe(element)
+    return () => observer.disconnect()
+  })
   const noticeKey = $derived(`notice:${text}`)
   const expanded = $derived(store.expanded.has(noticeKey))
   const preview = $derived(long && !expanded ? text.split('\n').slice(0, 8).join('\n') + '…' : text)
@@ -146,15 +156,16 @@
       role="group" aria-label={automatic !== undefined || text ? text : 'Attached image'}>
       <MessageImages {store} {message} reply={false} open={openImage} />
       {#if automatic !== undefined}
+        <span class="sender" data-testid={`playhouse-message-label-${message.id}`}><PHIcon name="gearshape.2" size={10} />{automatic}</span>
         <div class="automatic">
-          <span class="sender" data-testid={`playhouse-message-label-${message.id}`}><PHIcon name="gearshape.2" size={10} />{automatic}</span>
+          <div class="measure" aria-hidden="true"><div class="notice" bind:this={measurement}>{text}</div></div>
           <div class="notice" class:clamped={long && !expanded} data-selectable-region data-testid={long && !expanded ? `automatic-message-preview-${message.id}` : undefined}>{preview}</div>
           {#if long}
             <button type="button" class="more" data-testid={`automatic-message-toggle-${message.id}`}
               aria-label={expanded ? 'Collapse automatic message' : 'Expand automatic message to show all text'}
               data-accessibility-value={expanded ? 'expanded' : 'collapsed'} aria-expanded={expanded}
               onclick={() => store.toggle(noticeKey, !expanded)}>
-              {expanded ? 'Show less' : 'Show more'}<PHIcon name={expanded ? 'chevron.up' : 'chevron.down'} size={9} />
+              <PHIcon name={expanded ? 'chevron.up' : 'chevron.down'} size={9} />{expanded ? 'Show less' : 'Show more'}
             </button>
           {/if}
         </div>
@@ -230,8 +241,9 @@
     color: var(--ph-color-primary); font-size: 16px; line-height: 1.32; white-space: pre-wrap; overflow-wrap: anywhere;
     user-select: text; -webkit-user-select: text; cursor: text;
   }
+  .measure { position: absolute; inset: 0 16px; overflow: clip; visibility: hidden; pointer-events: none; }
   .automatic {
-    display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 11px 16px; border-radius: 10px;
+    position: relative;    display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; padding: 11px 16px; border-radius: 10px;
     background: color-mix(in srgb, var(--ph-color-primary) 4%, transparent);
     border: 1px dashed color-mix(in srgb, var(--ph-color-primary) 18%, transparent);
   }
@@ -246,7 +258,7 @@
     color: var(--ph-color-secondary); cursor: pointer;
   }
   .more:focus-visible, .copy:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
-  .time { font-size: 10px; color: var(--ph-color-tertiary); }
+  .time { line-height: normal; font-size: 10px; color: var(--ph-color-tertiary); }
   .reply { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 620px; min-width: 0; }
   /* The time, provider and call line share their first text baseline, so a call line that wraps in
      a narrow column keeps its first row on the time's line (firstTextBaseline). */

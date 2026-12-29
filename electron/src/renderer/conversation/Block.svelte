@@ -6,6 +6,7 @@
   transcript (an unanchored disclosure, the running process, unordered compactions, subagents).
 -->
 <script lang="ts">
+  import AtomSpinner from '../atoms/AtomSpinner.svelte'
   import type { ChatBubble, ConversationActivity } from '../../api'
   import PHIcon from '../design/PHIcon.svelte'
   import ActivityRow from './ActivityRow.svelte'
@@ -112,7 +113,7 @@
     {#each block.end.subagents as agent (agent.id)}<SubagentRow {agent} {store} />{/each}
     {#each block.end.compactions as compaction (compaction.id)}{@render compactionRow(compaction)}{/each}
     {#if block.end.thinking}
-      <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><span class="spinner"></span>Thinking…</span>
+      <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><AtomSpinner node={{ id: 0, type: 'Spinner', props: { size: 'mini' } }} />Thinking…</span>
     {/if}
   {/if}
 </div>
@@ -154,7 +155,7 @@
   }
   .recall:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
   .recall:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
-  .block { display: flex; flex-direction: column; gap: 16px; }
+  .block { line-height: normal; display: flex; flex-direction: column; gap: 16px; }
   .turn-tokens-row { display: flex; }
   /* TokenCounterButton: the hover capsule pads the hit area past the small text and overhangs it, so the row doesn't grow. */
   .turn-tokens {
@@ -176,8 +177,5 @@
   .compaction-note, .compaction-summary { font-size: 11px; color: var(--ph-color-secondary); }
   .compaction-summary { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .thinking { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 500; color: var(--ph-color-secondary); }
-  .spinner { width: 10px; height: 10px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ph-color-secondary) 35%, transparent);
-    border-top-color: var(--ph-color-secondary); animation: spin 0.9s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
 </style>

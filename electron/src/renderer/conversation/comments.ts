@@ -99,7 +99,7 @@ export function selectionSource(selection: Selection | null): TextSelection | un
     endBlockID: Number(end.block.getAttribute('data-md-block')), endOffset: end.offset
   }
   if (source.blockID === source.endBlockID && source.endOffset <= source.startOffset) return undefined
-  return { source, text, range: range.cloneRange(), raise: message.getAttribute('data-comment-role') === 'user' ? 16 : 0 }
+  return { source, text, range: rangeOf(message, source) ?? range.cloneRange(), raise: message.getAttribute('data-comment-role') === 'user' ? 16 : 0 }
 }
 
 /** The DOM range a source names inside its rendered message, or undefined when it isn't shown. */

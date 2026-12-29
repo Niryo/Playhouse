@@ -224,7 +224,7 @@ test('test_plugin_surfaces_receive_context_and_host_access', async ({ playhouse 
   await expect(popover.getByTestId('plugin-selection')).toHaveText('loud')
   await waitForStableFrame(popover, 'Finish positioning the standalone chat popover before clicking Uppercase.')
   await popover.getByTestId('plugin-upper').click()
-  await expect(input).toHaveValue('make this LOUD')
+  await expect(input).toHaveText('make this LOUD')
   await popover.getByTestId('plugin-close').click()
   await attachScreenshot(page, CASE, 'standalone-chat-plugin-selection')
   await chat.getByTestId('plugin-entry-chat-modal').click()

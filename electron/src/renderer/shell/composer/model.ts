@@ -23,6 +23,7 @@ export type ComposerToggle = { on: boolean; help: string }
 export type ComposerModel = {
   /** The Plan (Shift-Command-P) and Stop (Command-.) keyboard shortcuts are on (off while a page covers the view). */
   shortcuts?: boolean
+  parallel?: boolean
   /** The box shows its comments slot (the unsent review comments' chip) at its top. */
   comments?: boolean
   /** The box shows its header slot (the active goal's row) above the editor. */
@@ -115,6 +116,7 @@ function toolbar(b: TreeBuilder, model: ComposerModel, on: ComposerActions): Plu
   if (model.model) trailing.push(modelPicker(b, model.model, on))
   if (model.schedule) trailing.push(b.slot('schedule', true))
   const primaryGroup = [primary(b, model, on)]
+  if (model.parallel) primaryGroup.push(b.slot('parallel', true))
   if (model.queueDisabled !== undefined) {
     const disabled = model.queueDisabled
     primaryGroup.push(b.node('Button', { disabled, testID: 'composer-queue-message-button', label: 'Queue message', help: 'Queue this follow-up for after the current turn' }, [
@@ -124,6 +126,10 @@ function toolbar(b: TreeBuilder, model: ComposerModel, on: ComposerActions): Plu
   trailing.push(b.node('Stack', { axis: 'h', spacing: 5 }, primaryGroup))
 
   // Keyed, so the toolbar keeps its views (an open popover) while the controls before them change.
+  if (model.parallel) return b.keyed('composer-toolbar', 'Stack', { spacing: 8, fillWidth: true, testID: 'composer-toolbar' }, [
+    b.keyed('composer-toolbar-leading', 'Stack', { axis: 'h', spacing: 12 }, [...leading, b.node('Spacer', { minLength: 0 })]),
+    b.keyed('composer-toolbar-trailing', 'Stack', { axis: 'h', spacing: 12 }, [b.node('Spacer', { minLength: 0 }), ...trailing])
+  ])
   return b.keyed('composer-toolbar', 'Stack', { axis: 'h', spacing: 12, testID: 'composer-toolbar' }, [
     b.keyed('composer-toolbar-leading', 'Stack', { axis: 'h', spacing: 12 }, leading),
     b.keyed('composer-toolbar-spacer', 'Spacer', { minLength: 0 }),

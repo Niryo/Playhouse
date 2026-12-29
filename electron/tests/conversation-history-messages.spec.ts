@@ -84,6 +84,7 @@ test('test_codex_message_timestamps', async ({ playhouse }) => {
   const timestamp = page.getByTestId(`message-time-${reply.id}`)
   await expect(timestamp).toBeAttached({ timeout: 10_000 })
   await expect(timestamp, 'A restart shows the stored time.').toHaveText(recordedLabel)
+  expect((await timestamp.boundingBox())!.height).toBeLessThanOrEqual(14)
   await attachScreenshot(page, CASE, 'restored-codex-timestamp')
   await attachElementScreenshot(timestamp, CASE, 'restored-codex-timestamp-detail')
 
@@ -155,6 +156,9 @@ test('test_claude_long_automatic_notice_is_compact', async ({ playhouse }) => {
     expect(streamedPreviewBox.height, `The preview shows several lines: ${JSON.stringify(streamedPreviewBox)}`).toBeGreaterThan(120)
     expect(streamedPreviewBox.height, `The preview stops at eight lines: ${JSON.stringify(streamedPreviewBox)}`).toBeLessThan(240)
     await expect(streamedPreview, 'The preview ends in an ellipsis.').toHaveText(/…$/)
+    expect(await revealInConversation(page, streamedPreview)).toBe(true)
+    await expect(streamedPreview).toBeInViewport({ ratio: 0.95 })
+    await expect(streamedToggle).toBeInViewport()
     await attachScreenshot(page, CASE, 'long-notice-1-collapsed-while-streaming')
     const streamedToggleID = await streamedToggle.getAttribute('data-testid')
     await streamedToggle.click()

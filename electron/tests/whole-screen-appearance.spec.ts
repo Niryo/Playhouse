@@ -260,6 +260,19 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const chat = page.getByTestId('chat-sidebar')
     await expect(chat, 'The Chat row opens the standalone chat.').toBeVisible({ timeout: 10_000 })
     await settle(page)
+    for (const id of ['conversation-plan-button', 'conversation-goal-button', 'conversation-provider-menu', 'composer-send-in-parallel-button']) {
+      await expect(page.getByTestId('chat-sidebar').getByTestId(id)).toBeVisible()
+    }
+    const attach = (await chat.getByTestId('composer-attach-button').boundingBox())!
+    const provider = (await chat.getByTestId('conversation-provider-menu').boundingBox())!
+    const skills = (await chat.getByTestId('open-skills-button').boundingBox())!
+    expect(skills.x).toBeGreaterThanOrEqual(attach.x + attach.width)
+    expect(provider.y).toBeGreaterThan(attach.y + attach.height)
+    const empty = (await chat.getByTestId('conversation-scroll-view').boundingBox())!
+    const prompt = (await chat.getByTestId('model-prompt').boundingBox())!
+    // Native centers the icon and prompt inside 280 points with 38-point insets.
+    expect(Math.abs(prompt.y - (empty.y + 38 + 140 + 14))).toBeLessThan(12)
+    expect(Math.abs(prompt.x + prompt.width / 2 - empty.x - empty.width / 2)).toBeLessThan(2)
     await capture('standalone-chat', theme)
     await page.getByTestId('chat-sidebar-button').click()
     await expect(chat).toHaveCount(0, { timeout: 5_000 })
@@ -625,6 +638,16 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const prompt = question.locator('[data-atom="Markdown"] .prose').first()
     await expect(prompt).toHaveCSS('line-height', '22px')
     const choices = await question.locator('button[data-testid^="ai-question-option-question-1-"]').all()
+    const primaryColor = await question.evaluate(element => {
+      const probe = document.createElement('span')
+      probe.style.color = 'var(--ph-color-primary)'
+      element.append(probe)
+      const color = getComputedStyle(probe).color
+      probe.remove()
+      return color
+    })
+    await expect(question.getByTestId('ai-question-form-title')).toHaveCSS('color', primaryColor)
+    await expect(choices[0].locator('[data-atom="Text"]').first()).toHaveCSS('color', primaryColor)
     const [first, second] = await Promise.all(choices.slice(0, 2).map(choice => choice.boundingBox()))
     expect(Math.abs(second!.y - first!.y - 46)).toBeLessThanOrEqual(2)
   }
@@ -633,6 +656,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   // The short message's bubble spans the transcript's 620-point message column.
   const bubble = page.locator('[data-testid^="user-message-"][aria-label="Ask a structured question."]')
   await expect(bubble, "The question's bubble shows.").toBeVisible({ timeout: 10_000 })
+  expect((await bubble.boundingBox())!.width).toBe(620)
   await crop(bubble, 'element-user-bubble')
   // Answering ends the turn; then the whole conversation reads from its first message.
   const blue = page.getByTestId('ai-question-option-question-1-Blue')

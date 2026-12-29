@@ -119,7 +119,7 @@ test('test_standalone_chat_stays_loaded_behind_open_task', async ({ playhouse })
   await expect(earlyReply, 'The earlier messages are still rendered.').toBeVisible()
   const restoredReplyOffset = (await box(earlyReply))!.y - (await box(transcript))!.y
   expect(Math.abs(restoredReplyOffset - earlyReplyOffset), 'The chat keeps its scroll position within its viewport.').toBeLessThanOrEqual(2)
-  expect(await chatComposer.inputValue(), 'No typing reached the hidden chat.').not.toContain('Typed into the task.')
+  expect(await chatComposer.innerText(), 'No typing reached the hidden chat.').not.toContain('Typed into the task.')
   await expect(card, "Going back shows the board's cards again.").toBeVisible({ timeout: 5_000 })
   await expect(page.getByTestId(`task-card-${addedID}`), 'Going back shows the task added while the board was covered.').toBeVisible({ timeout: 5_000 })
   await page.waitForTimeout(1_000)

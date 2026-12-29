@@ -843,7 +843,7 @@ class BridgeTestCases01:
                                     "The reattached runner numbers its requests past the old daemon's.")
                     self.wait_for(lambda: not self.agent_process_alive(agent), "The stopped Claude run is killed by its verified pid.")
                     self.wait_for(lambda: not manifest_path.parent.exists(), "The stopped run's folder is removed.")
-    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
+    # case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. The early watcher receives the completed first block as progress before the next reply starts, and the window shows those replies separately. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     def test_turn_events_stream_to_a_watcher_that_did_not_send(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach-watch")
         environment = {"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)}
@@ -901,6 +901,11 @@ class BridgeTestCases01:
         self.assertEqual(self.assert_success(early_result), {"watched": True})
         self.assertEqual(early_events[0]["type"], "watching")
         self.assertEqual(early_events[-1]["type"], "completed", "The early watch ends with the turn it joined.")
+        updates = [(event["type"], event["payload"].get("text")) for event in early_events]
+        self.assertLess(updates.index(("assistant_progress", "Before restart.")),
+                        updates.index(("text_delta", "Live before release.")))
+        answers = [row["text"] for row in early_events[-1]["payload"]["history"]["messages"] if row["role"] == "assistant"]
+        self.assertLess(answers.index("Before restart."), answers.index("After restart."))
         early_text = [event["payload"].get("text") or "" for event in early_events]
         self.assertTrue(any("Before restart." in text for text in early_text),
                         f"The early watch streams the turn's first output: {early_text}")

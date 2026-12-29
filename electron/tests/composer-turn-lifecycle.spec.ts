@@ -10,7 +10,7 @@ import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playh
 import {
   clickStop, conversationRows, isVisibleIn, openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, wheel
 } from './support/transcript'
-import { scrollTranscriptUntilExists } from './support/transcript-history'
+import { revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, renderedFrame, transcriptMessage, visibleText } from './support/transcript-live'
 import { agentIsAlive, agentManifest, killDaemon, relaunch, waitForStatus } from './support/transcript-resume'
 import { waitForFile } from './support/transcript-tools'
@@ -893,6 +893,8 @@ test('test_conversation_history_defers_earlier_images', async ({ playhouse }) =>
   await scrollUp(visible(secondChatImage))
   await expect.poll(visible(secondChatImage), { timeout: 10_000, message: "The second turn's image loads once its message scrolls into view." }).toBe(true)
   await expect(page.getByTestId(`deferred-chat-image-${secondID}`), 'The loaded image replaces its placeholder.').toHaveCount(0)
+  await expect.poll(async () => (await secondChatImage.boundingBox())?.width).toBeGreaterThanOrEqual(219)
+  expect(await revealInConversation(page, secondChatImage)).toBe(true)
   await attachScreenshot(page, DEFERRED, "Deferred images: the second turn's image loaded on scroll")
   await scrollUp(visible(firstChatImage))
   await expect.poll(visible(firstChatImage), { timeout: 10_000, message: "The first turn's image loads once its message scrolls into view." }).toBe(true)
@@ -925,5 +927,7 @@ test('test_conversation_history_defers_earlier_images', async ({ playhouse }) =>
   await scrollUp(visible(firstChatImage))
   await expect.poll(visible(firstChatImage), { timeout: 10_000, message: "The first turn's image stays loaded after a later turn." }).toBe(true)
   expect(imageReadsSinceOpen(), 'Images already loaded are not read again after a later turn.').toHaveLength(loaded.length)
+  await expect.poll(async () => (await firstChatImage.boundingBox())?.width).toBeGreaterThanOrEqual(219)
+  expect(await revealInConversation(page, firstChatImage)).toBe(true)
   await attachScreenshot(page, DEFERRED, 'Deferred images: loaded images kept after a later turn')
 })

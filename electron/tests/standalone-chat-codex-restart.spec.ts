@@ -53,6 +53,8 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   expect(pageTexts(playhouse, earlierID), 'The earlier page keeps only its own turn.').toEqual(earlierTexts)
   const filed = chatEvents(playhouse, chat, 'chat.page.reattached_turn.filed')
   expect(filed.map(event => [event.pageID ?? '', event.signal ?? '']), 'The reattached filing is recorded in diagnostics.').toEqual([[pageID, 'close-turn']])
+  const recoveredReplies = page.getByTestId('chat-sidebar').locator('[data-testid^="assistant-message-"]')
+  await expect.poll(async () => (await recoveredReplies.allTextContents()).slice(-2).map(text => text.trim())).toEqual(['Before restart.', 'After restart.'])
   await attachScreenshot(page, CASE, 'standalone-chat-codex-restart-2-turn-filed-on-new-page')
 
   // A turn opens a new page with close-turn; then the window closes, its daemon dies, and

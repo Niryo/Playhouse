@@ -770,7 +770,7 @@ extension PlayhouseUITests {
             XCTAssertTrue(terminateAppAndWait(app))
         }
     }
-    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
+    // case-contract: test_turn_events_stream_to_a_watcher_that_did_not_send | `conversation watch` (conversation.events.subscribe) on a task with no running turn returns at once with watched=false, and fails for an unknown task. While a turn another caller sent is running, a watcher receives a `watching` event, the turn's live text deltas and its final `completed` history, while the sender still gets its own stream; the window streams such a turn the same way. The early watcher receives the completed first block as progress before the next reply starts, and the window shows those replies separately. A further delta grows that same live reply in place, both to the watcher and in the window, which shows it as one message and never twice, even after the turn's later text arrives. If the task folder disappears, trying to send the same prompt again leaves the original transcript intact and restores the repeated prompt to the durable draft and open composer.
     func test_turn_events_stream_to_a_watcher_that_did_not_send() throws {
         let executable = WorkspaceFixture.root.appendingPathComponent("claude-fixture-reattach").path
         claudeFixtureExecutable = executable
@@ -807,6 +807,8 @@ extension PlayhouseUITests {
         XCTAssertTrue(element("pause-response-button").exists)
         XCTAssertEqual(app.groups.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "assistant-message-", "Live before release.")).count, 1,
                        "The growing reply stays one message.")
+        XCTAssertEqual(grownReply.label, "Live before release. Still streaming.")
+        XCTAssertTrue(app.groups.matching(NSPredicate(format: "label == %@", "Before restart.")).firstMatch.exists)
         attachScreenshot(named: "watched-turn-running")
         attachElementScreenshot(grownReply, named: "watched-live-reply")
         touch(executable + ".reattach-release")
