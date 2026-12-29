@@ -190,11 +190,13 @@ async function expectFloatingSettings(app: ElectronApplication, page: Page, sett
   const frame = (await settingsFrame(app))!
   expect([frame.width, frame.height], 'Settings is a 560 × 508 window.').toEqual([560, 508])
   if (first) {
-    // Settings has not been moved yet. On the reference's 1920 × 1200 display the native window opens at (680, 410).
+    // Settings has not been moved yet. On the reference's 1920 × 1200 display the native window opens at
+    // (680, 410) with 584 points spare in the work area, 380 of them above it. The Dock grows and shrinks
+    // with its icons, so the same share of the current work area is what the native window would leave.
     const { bounds, workArea } = await app.evaluate(({ screen }) => screen.getPrimaryDisplay())
     const placed = JSON.stringify({ frame, bounds, workArea })
     expect(Math.abs(frame.x + frame.width / 2 - (workArea.x + workArea.width / 2)), `Settings opens centered across the display: ${placed}`).toBeLessThanOrEqual(1)
-    if (bounds.width === 1920 && bounds.height === 1200) expect(Math.abs(frame.y - 410), `Settings opens as high as the native window: ${placed}`).toBeLessThanOrEqual(2)
+    if (bounds.width === 1920 && bounds.height === 1200) expect(Math.abs(frame.y - (workArea.y + (workArea.height - 508) * 380 / 584)), `Settings opens as high as the native window: ${placed}`).toBeLessThanOrEqual(2)
   }
   await expect(settings.getByTestId('workspace-settings-title')).toHaveText('General')
   await expect(page.getByTestId('board-title'), 'The board stays behind Settings.').toBeVisible()

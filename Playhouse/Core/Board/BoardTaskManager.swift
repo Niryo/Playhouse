@@ -492,7 +492,7 @@ package final class BoardTaskManager {
                 return false
             }
             if let backlogEpicID {
-                guard task.epicID == backlogEpicID, task.status == .backlog else { return false }
+                guard task.epicID == backlogEpicID, task.status == .backlog, !task.isRecurringScheduleTemplate else { return false }
             }
             try await withRepositoryAllocationLocks(task.repositoryWorktrees.map(\.repositoryPath), timeout: Self.deleteLockTimeout) {
                 try await deleteTaskWhileLocked(task, diagnostics: diagnostics)
