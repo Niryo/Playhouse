@@ -202,3 +202,20 @@ export async function answerFixtureQuestionsIfAsked(page: Page) {
   await page.getByTestId('submit-ai-answers-button').click()
   await expect(form, 'The answered question form closes.').toHaveCount(0, { timeout: 10_000 })
 }
+
+/** The action group ends at the row's 12pt inset. Each neighbour is one 8pt stack gap away. */
+export async function expectRowActions(page: Page, kind: 'skill' | 'rule' | 'mcp', key: string) {
+  if (process.platform !== 'darwin') return
+  const row = page.getByTestId(`${kind}-row-${key}`)
+  await expect(row).toBeVisible()
+  const box = (await row.boundingBox())!
+  let edge = box.x + box.width
+  for (const id of kind === 'skill' ? ['actions', 'fix'] : ['actions', 'toggle', 'fix']) {
+    const control = row.getByTestId(`${kind}-${id}-${key}`)
+    await expect(control).toBeVisible()
+    const frame = (await control.boundingBox())!
+    const gap = edge - frame.x - frame.width
+    expect(Math.abs(gap - (id === 'actions' ? 12 : 8)), `${kind} ${id} gap: ${gap}`).toBeLessThanOrEqual(3)
+    edge = frame.x
+  }
+}

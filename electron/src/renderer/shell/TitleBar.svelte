@@ -95,6 +95,12 @@
     box-shadow: inset 0 -1px 0 var(--ph-color-separator);
     color: var(--ph-color-primary); user-select: none; -webkit-user-select: none; -webkit-app-region: drag;
   }
+  .title-bar:not(.linux) {
+    background: light-dark(white, #23292b);
+    box-shadow: none;
+    color: light-dark(#4c4c4c, #9fa5a7);
+  }
+  :global(html[data-inactive]) .title-bar:not(.linux) { color: light-dark(#bfbfbf, #646a6c); }
   .title-bar.linux { padding-left: 12px; }
   .title { font: 700 13px var(--ph-font-system); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .spacer { flex: 1 1 auto; }

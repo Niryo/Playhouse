@@ -1,3 +1,4 @@
+import { expectRowActions } from './support/skills'
 import { attachScreenshot } from './support/board'
 import { mcpClaudeState, mcpCodexConfig, mcpManaged, openMcpPage, repoServerID, writeMcpJSON } from './support/mcp'
 import { expect, test } from './support/playhouse'
@@ -50,6 +51,7 @@ test('test_mcp_fix_with_agent_starts_task_for_conflicting_servers', async ({ pla
   await expect(page.getByTestId('mcp-fix-clash')).toBeVisible({ timeout: 5_000 })
   await attachScreenshot(page, CASE, 'A conflicting global server offers Fix')
 
+  await expectRowActions(page, 'mcp', 'clash')
   await page.getByTestId('mcp-fix-clash').click()
   await expect(page.getByTestId('skills-page'), 'Fixing closes the page.').toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByTestId('task-view-title'), "The view switches to the fixing task's conversation.").toHaveText('Fix MCP server clash', { timeout: 15_000 })

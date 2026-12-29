@@ -444,6 +444,11 @@ package final class PlayhouseBridgeRuntime {
                 default:
                     result = try Self.value(updates.status())
                 }
+            #if os(macOS)
+            case "task.import-conversation":
+                let path = try request.requiredString("path")
+                result = .string(try await DebugConversationImporter.importConversation(at: URL(fileURLWithPath: path), tasks: taskManager))
+            #endif
             case "task.create":
                 let title = try request.requiredString("title")
                 let roots = try request.requiredStrings("roots")

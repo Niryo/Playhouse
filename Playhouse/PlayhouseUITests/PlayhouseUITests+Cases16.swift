@@ -599,9 +599,10 @@ extension PlayhouseUITests {
         try wideDraftBitmap.representation(using: .png, properties: [:])!.write(to: wideDraftImage)
         let pendingImages = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "pending-chat-image-"))
         for (index, pasted) in [attachImage, wideDraftImage].enumerated() {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setData(try Data(contentsOf: pasted), forType: .png)
             pasteComposer.click()
+            let data = try Data(contentsOf: pasted)
+            NSPasteboard.general.clearContents()
+            XCTAssertTrue(NSPasteboard.general.setData(data, forType: .png))
             pasteComposer.typeKey("v", modifierFlags: .command)
             XCTAssertTrue(waitUntil({ pendingImages.count == index + 1 }, timeout: 5), "Pasted image \(index + 1) should appear in the composer preview.")
         }

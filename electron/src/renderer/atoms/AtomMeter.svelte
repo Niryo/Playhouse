@@ -36,6 +36,6 @@
 <style>
   /* Greedy like SwiftUI's capsule: as wide as its parent lets it be. */
   .meter { display: flex; align-items: center; min-width: 0; }
-  .track { position: relative; width: 100%; height: 100%; border-radius: 9999px; overflow: hidden; }
+  .track { position: relative; width: 100%; height: 100%; border-radius: 9999px; }
   .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 9999px; transition: width var(--ph-duration-base) var(--ph-ease-standard); }
 </style>

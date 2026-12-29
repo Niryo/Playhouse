@@ -135,9 +135,11 @@ export function greedyWidth(node: { type: string; props?: Record<string, any>; c
   const prop = node.props ?? {}
   if (num(prop.width) != null || num(prop.maxWidth) != null) return false
   if (prop.fillWidth === true) return true
+  if (node.type === 'Stack' && prop.axis === 'h' &&
+      node.children?.some(child => child?.type === 'Spacer')) return true
   switch (node.type) {
     case 'Meter': case 'StepSlider': case 'TextField': case 'Editor': case 'Scroll': return true
-    case 'Stack': case 'Panel': case 'Card': case 'Disclosure':
+    case 'Stack': case 'Panel': case 'PressArea': case 'Card': case 'Disclosure':
       return (node.children ?? []).some(child => typeof child === 'object' && child != null && child.type !== '#text' && greedyWidth(child))
     default: return false
   }
@@ -158,8 +160,8 @@ export function flexibility(node: { type: string; props?: Record<string, any>; c
     case 'Divider': case 'ResizeHandle': width ||= axis !== 'h'; height ||= axis === 'h'; break
     case 'Scroll': width = true; height ||= prop.axis !== 'h'; break
     case 'TextField': case 'Editor': width = true; height ||= node.type === 'Editor'; break
-    case 'Meter': case 'StepSlider': width = true; break
-    case 'Stack': case 'Panel': case 'Card': case 'Disclosure': {
+    case 'Meter': case 'StepSlider': case 'Disclosure': width = true; break
+    case 'Stack': case 'Panel': case 'PressArea': case 'Card': {
       const inner: Axis = prop.axis === 'h' ? 'h' : prop.axis === 'z' ? 'z' : 'v'
       for (const child of node.children ?? []) {
         if (typeof child !== 'object' || !child || child.type === '#text') continue

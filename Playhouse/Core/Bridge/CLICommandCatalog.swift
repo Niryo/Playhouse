@@ -96,6 +96,7 @@ package enum CLICommandCatalog {
                 "Create a task that works in repositories, each checked out into its own worktree; --pr-mode presets its pull request mode (see task pr mode).", readBoard),
         command("task new", "[--provider <codex|claude|opencode>]",
                 "Create the empty Untitled task New Task opens; task delete --if-empty discards it while it is still empty.", internalUse),
+        command("task import-conversation", "--file <path>", "Import a Claude session or Codex rollout (macOS).", internalUse),
         command("task rename", "<task-id> --title <title>", "Rename a task.", readBoard),
         command("task prompt", "<task-id> --text <prompt>", "Replace a task's saved description without starting it.", readBoard),
         command("task prompt", "<task-id> --text <prompt> --status \"In Progress\" --submitted true", "Save a task's description and start the task with it.", board),

@@ -108,5 +108,6 @@
 </div>
 
 <style>
+  .card-host { --ph-text-wrap: balance; }
   .card-host { display: flex; flex-direction: column; align-self: stretch; }
 </style>

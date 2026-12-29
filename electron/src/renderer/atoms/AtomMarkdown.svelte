@@ -37,7 +37,7 @@
   // MarkdownStyle's measures (Swift's rounded() rounds halves away from zero, as Math.round does here for positives).
   const round = Math.round
   const metrics = $derived({
-    lineSpacing: round(size / 4),
+    lineSpacing: round(size / 4) - (size >= 16 ? 1 : 0),
     paragraph: round(size * 0.875),
     listItem: round(size * 0.375),
     beforeList: round(size * 0.625),
@@ -171,11 +171,7 @@
             onclick={() => copy(block.id, block.code)}><PHIcon name={copied === block.id ? 'checkmark' : 'doc.on.doc'} size={12} /></button>
         </div>
         <div class="code-divider"></div>
-        {#if colorsCode}
-          <pre class="code"><code use:highlighted={{ language: block.language, code: block.code }}>{block.code}</code></pre>
-        {:else}
-          <pre class="code">{block.code}</pre>
-        {/if}
+        <pre class="code"><code use:highlighted={{ language: block.language, code: block.code }}>{block.code}</code></pre>
       </div>
     {:else if segment.block.kind === 'table'}
       {@const block = segment.block}
@@ -236,8 +232,7 @@
   .quote::before {
     content: ''; position: absolute; left: 0; width: 3px;
     top: calc(var(--md-line-spacing) / 2 - 0.5px); bottom: calc(var(--md-line-spacing) / 2 + 0.5px);
-    /* secondaryLabelColor.withAlphaComponent(0.4): the label color's alpha replaced, not scaled. */
-    background: light-dark(rgb(0 0 0 / 0.4), rgb(255 255 255 / 0.4));
+    background: color-mix(in srgb, var(--ph-color-secondary) 40%, transparent);
   }
   .prose :global(strong) { font-weight: 700; }
   .prose :global(em) { font-style: italic; }

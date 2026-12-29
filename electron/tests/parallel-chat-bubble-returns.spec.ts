@@ -53,6 +53,7 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
   const page = await app.firstWindow()
   await page.getByTestId('chat-sidebar-button').click()
   await expect(chatSidebar(page)).toBeVisible({ timeout: 10_000 })
+  await expect(chatElement(page, 'composer-send-in-parallel-button').locator('[data-asset="ParallelSendIcon"]')).toHaveCSS('mask-image', /^url\(/)
   const chatID: string = playhouse.cli('chat', 'open').id
   const composer = chatElement(page, 'message-composer')
   await expect(chatElement(page, 'model-prompt'), 'The empty main chat should finish loading before typing.').toBeVisible({ timeout: 15_000 })

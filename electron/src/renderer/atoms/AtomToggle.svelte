@@ -28,7 +28,7 @@
   /** Track and knob sizes measured from the native switches: track width × height, knob width × height, inset. */
   const metrics = { mini: [36, 16, 21, 14, 1], small: [44, 20, 26, 16, 2], regular: [54, 24, 34, 22, 1] } as const
   const sizeVars = $derived.by(() => {
-    const [width, height, knobWidth, knobHeight, inset] = metrics[size]
+    const [width, height, knobWidth, knobHeight, inset] = size === 'regular' && !isOn ? [54, 24, 32, 20, 2] : metrics[size]
     return `--track-w:${width}px;--track-h:${height}px;--knob-w:${knobWidth}px;--knob-h:${knobHeight}px;--knob-inset:${inset}px`
   })
 
