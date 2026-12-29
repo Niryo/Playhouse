@@ -83,7 +83,7 @@ cli_sources=(
 # the GRDB source fingerprint.
 grdb_module="$("${repository_root}/scripts/build-grdb.sh" "${architecture}" "${deployment_target}" "${sdk}")"
 
-bridge_stamp="${TARGET_BUILD_DIR}/.playhouse-bridge-build-stamp-${PRODUCT_BUNDLE_IDENTIFIER//./_}"
+bridge_stamp="${TARGET_BUILD_DIR}/.playhouse-bridge-build-stamp"
 bridge_inputs=(
   "${BASH_SOURCE[0]}"
   "${grdb_module}"
@@ -96,7 +96,6 @@ bridge_inputs=(
   "$(xcrun --sdk macosx swiftc -version)"
   "${CONFIGURATION:-Debug}"
   "${optimization_flag}"
-  "${PRODUCT_BUNDLE_IDENTIFIER:-com.playhouse.app}"
   "${MARKETING_VERSION:-1.0}"
   "${CURRENT_PROJECT_VERSION:-1}"
   "${PLAYHOUSE_PROFILE_ROOT}"
@@ -113,23 +112,16 @@ bridge_fingerprint="$(
   } | shasum -a 256 | awk '{print $1}'
 )"
 
-metadata_matches() {
-  local app_info="${app_contents}/Info.plist"
-  [[ -f "${app_info}" ]] || return 1
-  [[ "$(/usr/libexec/PlistBuddy -c 'Print :PlayhouseStoreCompatibilityVersion' "${app_info}" 2>/dev/null)" == "2" ]] &&
-    [[ "$(/usr/libexec/PlistBuddy -c 'Print :PlayhouseSourceWorktree' "${app_info}" 2>/dev/null)" == "${PLAYHOUSE_PROFILE_ROOT}" ]]
-}
-
+# The executables read identity at runtime. Keep one stamp for the actual
+# pair in this products directory and refresh bundle metadata on every build.
 if [[ -x "${cli_executable}" && -x "${daemon_executable}" &&
-      -f "${bridge_stamp}" && "$(cat "${bridge_stamp}")" == "${bridge_fingerprint}" ]] &&
-      metadata_matches; then
+      -f "${bridge_stamp}" && "$(cat "${bridge_stamp}")" == "${bridge_fingerprint}" ]]; then
   printf 'Reusing unchanged embedded bridge tools in %s\n' "${app_contents}"
-  exit 0
-fi
-
+else
+rm -f "${bridge_stamp}"
 core_module="$(mktemp -d "${TARGET_TEMP_DIR:-${TMPDIR:-/tmp}}/playhouse-core.XXXXXX")"
 trap 'rm -rf "${core_module}"' EXIT
-xcrun --sdk macosx swiftc \
+xcrun --sdk macosx swiftc ${PLAYHOUSE_E2E_JOBS:+"-j${PLAYHOUSE_E2E_JOBS}"} \
   -parse-as-library \
   -swift-version 5 \
   -module-name PlayhouseCore \
@@ -146,7 +138,7 @@ xcrun --sdk macosx swiftc \
   -o "${core_module}/libPlayhouseCore.a" \
   "${core_sources[@]}"
 
-xcrun --sdk macosx swiftc \
+xcrun --sdk macosx swiftc ${PLAYHOUSE_E2E_JOBS:+"-j${PLAYHOUSE_E2E_JOBS}"} \
   -swift-version 5 \
   -package-name playhouse \
   -target "${architecture}-apple-macosx${deployment_target}" \
@@ -169,7 +161,7 @@ xcrun --sdk macosx swiftc \
   "${daemon_sources[@]}" \
   -o "${daemon_executable}"
 
-xcrun --sdk macosx swiftc \
+xcrun --sdk macosx swiftc ${PLAYHOUSE_E2E_JOBS:+"-j${PLAYHOUSE_E2E_JOBS}"} \
   -swift-version 5 \
   -target "${architecture}-apple-macosx${deployment_target}" \
   -sdk "${sdk}" \
@@ -191,6 +183,18 @@ xcrun --sdk macosx swiftc \
   -o "${cli_executable}"
 
 
+chmod 755 "${cli_executable}" "${daemon_executable}"
+if [[ "${app_executable}" -ef "${cli_executable}" || "${app_executable}" -ef "${daemon_executable}" ]]; then
+  printf 'The CLI/daemon must not replace the Playhouse app executable: %s\n' "${app_executable}" >&2
+  exit 1
+fi
+
+codesign --force --sign - --timestamp=none "${cli_executable}"
+codesign --force --sign - --timestamp=none "${daemon_executable}"
+printf '%s\n' "${bridge_fingerprint}" > "${bridge_stamp}"
+printf 'Embedded playhouse CLI and bridge daemon in %s\n' "${app_contents}"
+fi
+
 # Checked without launching the selected executable, including overrides. Only
 # the app's own Info.plist needs stamping now: the daemon and the CLI both
 # resolve their identity from it via `Bundle.main`, since both live flat under
@@ -207,14 +211,3 @@ info['PlayhouseSourceWorktree'] = worktree
 with open(path, 'wb') as stream:
     plistlib.dump(info, stream)
 PYMETA
-
-chmod 755 "${cli_executable}" "${daemon_executable}"
-if [[ "${app_executable}" -ef "${cli_executable}" || "${app_executable}" -ef "${daemon_executable}" ]]; then
-  printf 'The CLI/daemon must not replace the Playhouse app executable: %s\n' "${app_executable}" >&2
-  exit 1
-fi
-
-codesign --force --sign - --timestamp=none "${cli_executable}"
-codesign --force --sign - --timestamp=none "${daemon_executable}"
-printf '%s\n' "${bridge_fingerprint}" > "${bridge_stamp}"
-printf 'Embedded playhouse CLI and bridge daemon in %s\n' "${app_contents}"

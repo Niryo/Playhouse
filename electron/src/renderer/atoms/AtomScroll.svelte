@@ -54,7 +54,7 @@
     if (prop.width == null && prop.maxWidth == null) out.push(axis === 'h' ? 'flex:1 1 0;min-width:0' : 'align-self:stretch')
     // A vertical scroller is greedy along a column, as SwiftUI's ScrollView is: in a stack framed
     // taller than its content (a SidePanel's content) it takes the height left; unbounded, it still hugs.
-    if (axis === 'v' && direction !== 'h' && prop.height == null && max == null && prop.fillHeight !== true) out.push('flex-grow:1')
+    if (axis === 'v' && direction !== 'h' && prop.height == null && prop.fillHeight !== true) out.push('flex-grow:1')
     return css(...out)
   })
 

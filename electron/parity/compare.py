@@ -64,6 +64,8 @@ def atom_manifest(matrix, atoms):
         fixture = {key: native[key] for key in ("id", "requiresForeground") if key in native}
         fixture.update({"comparison": mode, "platforms": ["macos", "linux"], "reason": entry.get("reason", "")})
         fixture.update({key: entry[key] for key in LIMITS if key in entry})
+        if sys.platform == "darwin" and "macMaxChangedFraction" in entry:
+            fixture["maxChangedFraction"] = min(fixture["maxChangedFraction"], entry["macMaxChangedFraction"])
         fixtures.append(fixture)
     return fixtures
 

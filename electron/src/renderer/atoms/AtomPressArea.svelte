@@ -8,7 +8,7 @@
   import { onDestroy } from 'svelte'
   import AtomChildren from './AtomChildren.svelte'
   import AtomOutline from './AtomOutline.svelte'
-  import { accessibility, css, frameStyle, getDispatch, parentAxis, setParentAxis } from './common'
+  import { accessibility, css, frameStyle, getDispatch, greedyWidth, parentAxis, setParentAxis } from './common'
   import type { PluginNode } from './types'
 
   /** PHPressArea.PressView.holdDuration. */
@@ -20,7 +20,7 @@
   setParentAxis('v')
   const dispatch = getDispatch()
 
-  const spacing = $derived(typeof prop.spacing === 'number' ? prop.spacing : 8)
+  const spacing = $derived(typeof prop.spacing === 'number' ? prop.spacing : 0)
   let timer: ReturnType<typeof setTimeout> | undefined
   /** Whether the press in progress already raised onLongPress, so its click doesn't press too. */
   let held = false
@@ -62,7 +62,7 @@
 </script>
 
 <div class="ph-atom press-area" data-atom="PressArea" role="button" tabindex="0" {...accessibility(prop)}
-  style={css(`gap:${spacing}px`, prop.pointer === true && 'cursor:pointer', frameStyle(prop, { axis }))}
+  style={css(greedyWidth(node) && (axis === 'h' ? 'flex:1 1 0;min-width:0' : 'align-self:stretch'), `gap:${spacing}px`, prop.pointer === true && 'cursor:pointer', frameStyle(prop, { axis }))}
   onpointerdown={down} onpointerup={cancel} onpointercancel={cancel} onpointerleave={cancel} onclick={click} onkeydown={key}>
   <AtomChildren nodes={node.children} />
   <!-- Covers the children, so a click on any of them is the area's. -->

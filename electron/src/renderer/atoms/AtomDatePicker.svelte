@@ -127,7 +127,7 @@
 
 <style>
   .date-picker {
-    display: inline-flex; align-items: center; flex-shrink: 0; box-sizing: border-box; height: 21px; padding: 0 3px; border-radius: 6px;
+    display: inline-flex; align-items: center; flex-shrink: 0; box-sizing: border-box; height: 21px; padding: 0 4px 2px 2px; border-radius: 6px;
     background: light-dark(#ffffff, rgb(255 255 255 / 0.09)); box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 0.045), rgb(255 255 255 / 0.045));
     color: var(--ph-color-primary); font-size: 13px; line-height: 16px; font-variant-numeric: tabular-nums; white-space: pre; cursor: default;
     user-select: none; -webkit-user-select: none;

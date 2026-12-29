@@ -615,6 +615,7 @@ export interface Bridge {
   highlight(): Promise<boolean>
   onHighlight(callback: (enabled: boolean) => void): () => void
   /** Edit ▸ Select All (Cmd/Ctrl+A), which the window scopes to the view the reader is in. */
+  onSearchTasks(callback: () => void): () => void
   onSelectAll(callback: () => void): () => void
   /** A page of a task's history from the daemon's store (conversation history), images and long tool groups deferred. */
   history(taskID: string, request: HistoryRequest): Promise<Outcome<ConversationPage>>
@@ -727,6 +728,7 @@ export interface Bridge {
   /** Calls back when the plugins revision or Add Plugin mode changes (a refresh, an enable, a save). */
   onPluginsChange(callback: (mode: { enabled: boolean; revision: number }) => void): () => void
   /** Calls back when the app comes to the front from another app, as the daemon's services hear app.focus (mounted plugin surfaces raise it too). */
+  onBoardFocus(callback: (active: boolean) => void): () => void
   onAppFocus(callback: () => void): () => void
   /** A Plugins menu or editor action, through the daemon's shared plugin commands. */
   pluginAction(action: PluginAction): Promise<Outcome<unknown>>

@@ -568,7 +568,7 @@ export function slashMenu(value: unknown): SlashMenu {
     commands: (Array.isArray(record.commands) ? record.commands : []).map(slashEntry).filter((entry): entry is SlashEntry => entry !== undefined),
     // The listed command comes by name (SlashCommandMenu.command); an entry is accepted too.
     command: typeof record.command === 'string' && record.command
-      ? { name: record.command, title: record.command, detail: '', list: true, enabled: true }
+      ? { name: record.command, icon: string(record.commandIcon), title: record.command, detail: '', list: true, enabled: true }
       : slashEntry(record.command),
     filter: string(record.filter) ?? '',
     list: list ? {
@@ -1213,6 +1213,12 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         await delay(wait)
         wait = Math.min(wait * 2, 5000)
       }
+    },
+    async importConversation(path: string): Promise<string> {
+      await startup
+      const summary = await request('task.import-conversation', undefined, { path }, 300000)
+      if (typeof summary !== 'string') throw Error('Invalid conversation import response')
+      return summary
     },
     async scheduledTasks(): Promise<Task[]> {
       await startup

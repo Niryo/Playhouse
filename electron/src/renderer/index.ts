@@ -14,6 +14,7 @@ let current: ReturnType<typeof mount> | undefined
 function show() {
   if (current) void unmount(current)
   const screen = screens[location.hash as keyof typeof screens] ?? App
+  document.documentElement.dataset.window = screen === App ? 'main' : screen === SettingsWindow ? 'settings' : 'catalog'
   current = mount(screen, { target: document.body })
 }
 addEventListener('hashchange', show)

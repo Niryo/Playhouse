@@ -91,7 +91,7 @@ function selectionActions(b: TreeBuilder, model: PageModel, on: GalleryActions):
       help: 'Open a task whose agent fixes the selected conflicting or invalid skills'
     }, [b.node('Label', { text: 'Fix', icon: 'wand.and.stars' })], { onPress: on.fixSelected }),
     act(b, 'Button', {
-      style: 'bordered', disabled: (model.selection ?? []).length === 0, controlSize: 'small', destructive: true, testID: prefix + 'skills-delete-selected',
+      style: 'bordered', disabled: (model.selection ?? []).length === 0, controlSize: 'small', testID: prefix + 'skills-delete-selected',
       help: 'Delete the selected skills from disk'
     }, [b.node('Label', { text: 'Delete', icon: 'trash' })], { onPress: on.deleteSelected }),
     act(b, 'Button', { style: 'bordered', controlSize: 'small', testID: prefix + 'skills-selection-done', help: 'Stop selecting skills' },

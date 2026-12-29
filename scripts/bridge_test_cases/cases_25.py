@@ -180,7 +180,7 @@ class BridgeTestCases25:
             {"name": "later", "detail": "Not ready"},
             {"name": "broken", "detail": "Always fails"},
         ]
-        self.write_installed_plugin("note-commands", HEADLESS_NOTES_SOURCE, presentation="headless", manifest={"commands": commands})
+        self.write_installed_plugin("note-commands", HEADLESS_NOTES_SOURCE, presentation="headless", manifest={"commands": commands, "icon": "star.fill"})
 
         def menu(query):
             query_flags = ["--query", query] if query else []
@@ -203,7 +203,7 @@ class BridgeTestCases25:
         own = {entry["name"]: entry for entry in entries[6:]}
         self.assertEqual({entry["pluginID"] for entry in own.values()}, {"note-commands"})
         self.assertEqual((own["greet"]["icon"], own["greet"]["detail"], own["greet"]["list"]), ("hand.wave", "Greets the task", False))
-        self.assertEqual(own["notes"]["icon"], "puzzlepiece.extension", "A command without an icon has its plugin's.")
+        self.assertEqual(own["notes"]["icon"], "star.fill", "A command without an icon has its plugin's.")
         self.assertTrue(own["notes"]["list"])
         self.assertTrue(own["greet"]["enabled"] and own["notes"]["enabled"])
         self.assertEqual((own["later"]["enabled"], own["later"]["disabledReason"]), (False, "Not yet"),
@@ -222,6 +222,7 @@ class BridgeTestCases25:
 
         # A command with a list builds its items through bridge commands.
         notes = menu("notes")
+        self.assertEqual(notes["commandIcon"], "star.fill")
         self.assertEqual(notes["command"], "notes")
         self.assertEqual((notes["list"]["title"], notes["list"]["empty"], notes["list"]["noMatch"]), ("Notes", "No notes", "No note matches"))
         items = notes["list"]["items"]

@@ -137,7 +137,7 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
         case "menu-titles":
             return try rest.map { try frame(menuBarItem($0)) }
         case "open-menu":
-            let item = try menuBarItem(rest[0])
+            let item = try rest[0] == "Playhouse" ? menuBarItems()[1] : menuBarItem(rest[0])
             let menu = try open(item)
             return ["title": try frame(item), "menu": try frame(menu), "rows": try children(menu).map { row in
                 try frame(row).merging(["name": text(row, kAXTitleAttribute) as Any? ?? NSNull()]) { $1 }
@@ -183,6 +183,14 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
         case "panel-location":
             let location = panelSheet().flatMap { find($0) { text($0, kAXIdentifierAttribute) == "where popup" } }
             return location.flatMap { text($0, kAXValueAttribute) } ?? ""
+        case "confirm-alert":
+            for window in value(app, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+                guard find(window, { text($0, kAXValueAttribute) == rest[0] || text($0, kAXTitleAttribute) == rest[0] }) != nil,
+                      let button = find(window, { role($0) == kAXButtonRole && text($0, kAXTitleAttribute) == "OK" }) else { continue }
+                try press(button)
+                return true
+            }
+            return false
         case "panel-confirm":
             guard let button = panelSheet().flatMap({ find($0) { role($0) == kAXButtonRole && text($0, kAXTitleAttribute) == rest[0] } }),
                   value(button, kAXEnabledAttribute) as? Bool == true else { return false }

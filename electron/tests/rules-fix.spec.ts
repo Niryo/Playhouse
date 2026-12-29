@@ -1,3 +1,4 @@
+import { expectRowActions } from './support/skills'
 import { dirname, join } from 'node:path'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
@@ -47,6 +48,7 @@ test('test_rules_fix_with_agent_starts_task_for_problem_rules', async ({ playhou
   await expect(page.getByTestId('rule-fix-~/.claude/rules/broken.md')).toBeVisible({ timeout: 5_000 })
   await attachScreenshot(page, CASE, 'A broken global rule offers Fix')
 
+  await expectRowActions(page, 'rule', '~/.claude/rules/broken.md')
   await page.getByTestId('rule-fix-~/.claude/rules/broken.md').click()
   await expect(page.getByTestId('skills-page'), 'Fixing closes the page.').toHaveCount(0, { timeout: 10_000 })
   await expect(page.getByTestId('task-view-title'), "The view switches to the fixing task's conversation.").toHaveText('Fix rule ~/.claude/rules/broken.md', { timeout: 15_000 })

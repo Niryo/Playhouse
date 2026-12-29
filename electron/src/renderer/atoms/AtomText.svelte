@@ -37,6 +37,7 @@
     const font = fontStyle({ size: prop.size, weight: prop.weight, design: prop.design, textStyle: prop.textStyle,
       monospacedDigits: prop.monospacedDigits === true })
     const out = [font]
+    if (prop.wrap) out.push('text-wrap:var(--ph-text-wrap, wrap)')
     if (prop.color != null) out.push(`color:${color(prop.color)}`)
     if (typeof prop.tracking === 'number') {
       const size = prop.size ?? 13
