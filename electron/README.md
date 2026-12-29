@@ -33,8 +33,8 @@ has no shortcut.
 
 `shell/navigation.svelte.ts` holds what a window shows; there is no router or URL. The board
 (`shell/Board.svelte`: header, 216-point sidebar, columns, standalone chat overlay, Done archive)
-stays mounted and live. A task conversation (`shell/TaskView.svelte`) or the Settings page covers
-it. While covered, the board is inert, hidden from assistive technology, and its shortcuts are
+stays mounted and live. A task conversation (`shell/TaskView.svelte`) or, on Linux, the Settings
+page covers it. While covered, the board is inert, hidden from assistive technology, and its shortcuts are
 off. Back (Cmd-[) shows it again with its scroll positions, the open chat and focus on the control
 that opened the task. New Task creates the pending Untitled task through the shared manager
 (`task new`). Its conversation opens empty at once, with no history read, and shows its first
@@ -379,20 +379,25 @@ resume. The packaged app unpacks it from the asar.
 
 ## Settings
 
-`shell/SettingsPage.svelte` presents Settings as the Linux app does, a page over the board (macOS
-natively opens a Settings window): Back (Escape) and the title, then WorkspaceSettingsView's
-General and System Prompts tabs, which `shell/settings/model.ts` builds from atoms (the tab row as
-GTK's AtomTabs, `workspace-settings-tab-<id>`). General is a grouped form (Stack `layout: "form"`
+Settings looks as each native app shows it. On macOS, Settings… (Cmd-,) opens one window of its own
+over the board, which stays live (`openSettings` in `src/main/index.ts`, `shell/SettingsWindow.svelte`):
+the tab's title and an 88-point tab toolbar over a 420-point form, 560 points wide for General and 640
+for System Prompts, over the system's window material. It reopens where it was left
+(`settingsPosition`), Command-W closes it, and its first control has the focus when macOS's Keyboard
+navigation is on. The Theme pop-up opens the system's menu over itself (`atomState.popUpMenu`). On
+Linux, Settings is a page over the board with Back (Escape) and the title. `shell/SettingsPage.svelte`
+draws both, with WorkspaceSettingsView's General and System Prompts tabs, which `shell/settings/model.ts`
+builds from atoms (`workspace-settings-tab-<id>`). General is a grouped form (Stack `layout: "form"`
 and `"section"`): Theme, status sounds, prompt suggestions, the token and CPU usage maxima, context
 compaction and the Suggestions from folder with Choose…/Change…, Clear and the unavailable-folder
 warning. System Prompts shows each prompt in an editor with its Custom or Default status, Reset to
 Default and Save. Every value goes through the daemon's `settings.*` commands, the CLI's, through
 `generalSettings`, `systemPrompts` and `changeSetting` (checked in `src/main/settings.ts`). While
-the page shows, it rereads them every half second, as the native view polls, so a CLI change shows
+Settings shows, it rereads them every half second, as the native view polls, so a CLI change shows
 at once and a draft being edited is kept. Return saves a number field, and a refusal raises the
-native alert. Choosing a theme refetches the app's settings, which repaints the window. The
+native alert. Choosing a theme refetches the app's settings, which repaints every window. The
 Choose… panel is the system's (titled Suggestions from, with Use This Folder). The
-General tab also shows Updates. The Suggestions from prompt (at launch, and for a
+General tab ends with Updates. The Suggestions from prompt (at launch, and for a
 send or schedule without a folder) isn't ported yet; New Task and the composer work without a
 folder, and the picker's Change… opens the system folder panel, then reopens on the new folder.
 
@@ -503,7 +508,7 @@ record's `tokenCounter` (`TaskTokenCounterRecord` in BridgeCore) and colored aga
 `tokenUsageColorMax`. It also shows a leading-edge CPU bar fed by the daemon's
 `conversation.cpuUsage.subscribe` stream and colored against `cpuUsageColorMax`. The window
 rereads both maxima on board changes, on focus, and every three seconds while it shows. Follow-ups:
-a daemon settings watch (like `usage.subscribe`) would replace the Settings page's half-second and
+a daemon settings watch (like `usage.subscribe`) would replace Settings' half-second and
 the cards' three-second rereads, and Token Stats could cache its token map by the session files'
 size and modification time (natively too); the agent and heatmap formatting ported from
 AgentsInfoModel and TaskItemModel could move into the daemon's records, as the card counter did.
@@ -541,7 +546,7 @@ comes from its plugin's `schedules.needsLoginItemsApproval` prop, with the plugi
 launch quits and brings the existing board back (restored, shown and focused), and the Dock icon
 reopens a board when none is open. Native Playhouse registers no URL scheme and posts no system
 notifications, so neither does Electron; Check for Updates is in the app menu (see "Packaging
-and updates") and the Status sounds setting is on the Settings page (see Settings).
+and updates") and the Status sounds setting is in Settings (see Settings).
 
 ## Design system and atoms
 

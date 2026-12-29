@@ -5,7 +5,8 @@
   and the chosen one takes the control accent with a white label; a divider separates two
   unchosen neighbours. It is as wide as its segments: a `width` frames it, centered, as the native
   control keeps its own size. `style` "menu" shows the choice as a pop-up button (a menu of the
-  options, the chosen one checked) and "radio" as a column of radio buttons. `disabled` dims it;
+  options, the chosen one checked; the system's own menu over the button where the window provides
+  it, atomState.popUpMenu) and "radio" as a column of radio buttons. `disabled` dims it;
   `showsLabel` shows the accessibility `label` before it.
 -->
 <script lang="ts">
@@ -14,6 +15,7 @@
   import MenuContent from './controls/MenuContent.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import { accessibility, css, frameStyle, getDispatch, parentAxis, visibleName } from './common'
+  import { atomState } from './state.svelte'
     import type { PluginNode } from './types'
 
   type Option = { value: string; label: string }
@@ -43,17 +45,45 @@
     if (disabled || value === selected || !node.events?.includes('onChange')) return
     dispatch(node, 'onChange', value)
   }
+
+  /** An AppKit pop-up button's menu starts this far before the button, so its titles line up with the button's. */
+  const menuLead = 13
+  async function popUp(button: HTMLElement) {
+    if (disabled || open || !atomState.popUpMenu) return
+    open = true
+    const { left, top } = button.getBoundingClientRect()
+    try {
+      const value = await atomState.popUpMenu(options.map(option => ({ ...option, checked: option.value === selected })), left - menuLead, top)
+      if (value !== null) choose(value)
+    } finally { open = false }
+  }
 </script>
+
+{#snippet popUpFace()}
+  <span class="titles">
+    {#each options as option (option.value)}<span class="title" class:shown={option.value === selected} aria-hidden={option.value === selected ? undefined : 'true'}>{option.label}</span>{/each}
+  </span>
+  <span class="arrows" aria-hidden="true">
+    {#if atomState.popUpMenu}
+      <svg width="7.1" height="10.7" viewBox="0 0 7.1 10.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M0.8 3.6 3.55 0.9 6.3 3.6M0.8 7.1 3.55 9.8 6.3 7.1" />
+      </svg>
+    {:else}<PHIcon name="chevron.up" size={8} /><PHIcon name="chevron.down" size={8} />{/if}
+  </span>
+{/snippet}
 
 <div class="ph-atom segmented-root" data-atom="Segmented" {...rootAttributes} style={css(frameStyle(prop, { axis }))}>
   {#if prop.showsLabel === true && label}<span class="caption">{label}</span>{/if}
-  {#if style === 'menu'}
+  {#if style === 'menu' && atomState.popUpMenu}
+    <button type="button" class="ph-segmented-popup" aria-label={visibleName(label, selectedLabel)} aria-haspopup="menu" aria-expanded={open} {disabled}
+      onclick={event => void popUp(event.currentTarget)}
+      onkeydown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); void popUp(event.currentTarget) } }}>
+      {@render popUpFace()}
+    </button>
+  {:else if style === 'menu'}
     <DropdownMenu.Root bind:open>
       <DropdownMenu.Trigger class="ph-segmented-popup" aria-label={visibleName(label, selectedLabel)} {disabled}>
-        <span class="titles">
-          {#each options as option (option.value)}<span class="title" class:shown={option.value === selected} aria-hidden={option.value === selected ? undefined : 'true'}>{option.label}</span>{/each}
-        </span>
-        <span class="arrows" aria-hidden="true"><PHIcon name="chevron.up" size={8} /><PHIcon name="chevron.down" size={8} /></span>
+        {@render popUpFace()}
       </DropdownMenu.Trigger>
       <MenuContent groups={[options.map(option => ({ id: option.value, title: option.label, checked: option.value === selected }))]}
         select={choose} />
@@ -122,4 +152,13 @@
   .title { grid-area: 1 / 1; visibility: hidden; white-space: nowrap; }
   .title.shown { visibility: visible; }
   .arrows { display: inline-flex; flex-direction: column; gap: 1px; line-height: 1; }
+  /* In a grouped form's row the pop-up has no bezel: the chosen title, then the arrows in a round chip. */
+  :global(.section-row > .segmented-root) { margin-block: -4px -2.5px; }
+  :global(.section-row > .segmented-root .ph-segmented-popup) { position: relative; top: 0.5px; gap: 12px; min-width: 0; padding: 0 3px 0 12px; }
+  :global(.section-row > .segmented-root .ph-segmented-popup:not(:hover, [aria-expanded='true'])) { background: none; }
+  :global(.section-row > .segmented-root) .title:not(.shown) { display: none; }
+  :global(.section-row > .segmented-root) .arrows {
+    align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ph-control-fill);
+  }
+  :global(.section-row > .segmented-root .ph-segmented-popup:is(:hover, [aria-expanded='true'])) .arrows { background: none; }
 </style>

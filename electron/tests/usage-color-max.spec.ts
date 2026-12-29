@@ -1,7 +1,7 @@
 import { cpus } from 'node:os'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
-import { closeSettings, fieldInput, openSettings, replaceFieldText, settingsPage, settingsValue } from './support/settings'
+import { attachSettings, closeSettings, fieldInput, openSettings, replaceFieldText, settingsValue } from './support/settings'
 import { expectDominant, open, textOf } from './support/usage'
 
 /**
@@ -32,18 +32,17 @@ test('test_settings_token_usage_color_max_round_trip', async ({ playhouse }) => 
   await expectDominant(counter, 'green', '1,840 tokens of twenty million should still read as cool green.')
   await attachElementScreenshot(taskCard, TOKEN, 'token-counter-reads-green-against-the-default-twenty-million-ceiling')
 
-  await openSettings(app, page)
-  const field = fieldInput(page, 'token-usage-color-max-field')
+  const settings = await openSettings(app, page)
+  const field = fieldInput(settings, 'token-usage-color-max-field')
   await expect(field, 'Settings should expose the token usage maximum.').toBeVisible({ timeout: 5_000 })
   await expect(field, 'The field should show the stored maximum.').toHaveValue('20,000,000')
   await field.scrollIntoViewIfNeeded()
-  await attachScreenshot(page, TOKEN, 'workspace-settings-exposes-the-token-usage-color-maximum')
-  await replaceFieldText(page, 'token-usage-color-max-field', '1600')
-  await page.keyboard.press('Enter')
+  await attachSettings(app, settings, TOKEN, 'workspace-settings-exposes-the-token-usage-color-maximum')
+  await replaceFieldText(settings, 'token-usage-color-max-field', '1600')
+  await settings.keyboard.press('Enter')
   await expect.poll(() => settingsValue(playhouse, 'tokenUsageColorMax'), { timeout: 10_000, message: 'An edited maximum should save through the same settings manager the CLI reads.' })
     .toBe(1_600)
-  await closeSettings(page)
-  await expect(settingsPage(page)).toHaveCount(0)
+  await closeSettings(app, settings)
 
   await expectDominant(counter, 'red', 'The same usage should read hot once it reaches the ceiling.')
   await attachElementScreenshot(taskCard, TOKEN, 'token-counter-turns-red-once-the-ceiling-drops-to-the-tasks-own-usage')
@@ -60,17 +59,17 @@ test('test_settings_cpu_usage_color_max_round_trip', async ({ playhouse }) => {
   const expectedDefault = cpus().length * 100
   expect(settingsValue(playhouse, 'cpuUsageColorMax'), "The bar's scale tops out at one busy core per logical CPU by default.").toBe(expectedDefault)
 
-  await openSettings(app, page)
-  const field = fieldInput(page, 'cpu-usage-color-max-field')
+  const settings = await openSettings(app, page)
+  const field = fieldInput(settings, 'cpu-usage-color-max-field')
   await expect(field, 'Settings should expose the CPU usage maximum.').toBeVisible({ timeout: 5_000 })
   await expect(field, 'The field should show the stored maximum.').toHaveValue(expectedDefault.toLocaleString('en-US'))
   await field.scrollIntoViewIfNeeded()
-  await attachScreenshot(page, CPU, 'workspace-settings-exposes-the-cpu-usage-color-maximum')
-  await replaceFieldText(page, 'cpu-usage-color-max-field', '250')
-  await page.keyboard.press('Enter')
+  await attachSettings(app, settings, CPU, 'workspace-settings-exposes-the-cpu-usage-color-maximum')
+  await replaceFieldText(settings, 'cpu-usage-color-max-field', '250')
+  await settings.keyboard.press('Enter')
   await expect.poll(() => settingsValue(playhouse, 'cpuUsageColorMax'), { timeout: 10_000, message: 'An edited maximum should save through the same settings manager the CLI reads.' })
     .toBe(250)
-  await closeSettings(page)
+  await closeSettings(app, settings)
 
   expect(playhouse.cliFailure('settings', 'set-cpu-usage-color-max', '0')).toMatchObject({ status: 2, code: 'invalid_argument' })
   expect(settingsValue(playhouse, 'cpuUsageColorMax'), 'A rejected maximum should leave the stored one alone.').toBe(250)

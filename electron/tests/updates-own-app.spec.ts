@@ -5,6 +5,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
+import { settingsPage } from './support/settings'
 import { openSettingsFromMenuBar, processListeningOn, onScreenWindowCount } from './support/d-native-steps'
 import { captureDirectory, expect, fixtureTaskPrompt, test as base, type Playhouse } from './support/playhouse'
 import { agentIsAlive, agentManifests, processRunning, touch } from './support/transcript-resume'
@@ -202,7 +203,9 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   const windowCheckedBefore = (await windowState()).status?.lastCheckedAt
   // The window is the copy the installer reopened, whose Settings… is in the real menu bar.
   openSettingsFromMenuBar(processListeningOn(port))
-  const settings = page.getByTestId('workspace-settings-page')
+  const settingsWindow = () => page.context().pages().find(candidate => candidate.url().endsWith('#settings'))
+  await expect.poll(() => settingsWindow() !== undefined, { timeout: 10_000, message: 'Settings did not open.' }).toBe(true)
+  const settings = settingsPage(settingsWindow()!)
   await expect(settings, 'Settings did not open.').toBeVisible({ timeout: 10_000 })
   const checkNow = settings.getByTestId('update-check-now-button')
   await expect(checkNow).toBeVisible({ timeout: 10_000 })
@@ -260,8 +263,11 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   expect(shown.status.phase, 'Settings would read Up to date. for the retried check.').toBe('upToDate')
   await expect(settings.getByTestId('update-settings-summary'), "The window shows the retried check's answer, not an error.")
     .toHaveText(/^Up to date\./, { timeout: 10_000 })
-  await attachScreenshot(page, `test_update_restart_now_keeps_${provider}_turn_running`, `${provider}-the-windows-check-answered-by-the-next-daemon`)
-  await page.getByTestId('close-workspace-settings').click()
+  // The window's backdrop is the system's material, which a page capture leaves out.
+  captureScreen(await settings.page().evaluate(() => ({ x: screenX, y: screenY, width: outerWidth, height: outerHeight })),
+    join(captureDirectory(`test_update_restart_now_keeps_${provider}_turn_running`), `${provider}-the-windows-check-answered-by-the-next-daemon.png`), 'display')
+  await settings.page().evaluate(() => window.close())
+  await expect.poll(() => settingsWindow() === undefined, { timeout: 5_000, message: 'Settings closes.' }).toBe(true)
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   expect(serviceAgent(playhouse, provider, environment.PLAYHOUSE_BRIDGE_SERVICE_NAME, key)?.manifest.process, 'The next daemon takes the same agent back.').toEqual(agent)
   expect(agentIsAlive(agent)).toBe(true)

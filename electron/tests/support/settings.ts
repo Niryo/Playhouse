@@ -1,32 +1,111 @@
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { attachElementScreenshot, attachScreenshot } from './board'
 import { clickMenuItem } from './catalog'
-import { accentShare, decodePNG } from './pixels'
-import { expect, type Playhouse } from './playhouse'
+import { accentShare, decodePNG, type Bitmap } from './pixels'
+import { captureDirectory, expect, type Playhouse } from './playhouse'
 import { repositoryFixture } from './repositories'
-import { captureScreen, changedBox, contentBounds, ownsMenuBar, pressCommandKey, type Rect } from './screen'
+import {
+  appPID, captureScreen, changedBox, contentBounds, menuBarMenuOpen, movePointer, ownsMenuBar, pressCommandKey, pressEscape, systemUI, type Rect
+} from './screen'
 import { cancelPanel, folderPanel } from './systemPanels'
 
 /**
- * The Settings page's helpers: opening and closing it as the native cases open the Settings
- * window (Command-comma) and close it, and reading its controls. Settings is a page of the board's
- * window here, so its Back button closes it: Command-W would close the board.
+ * Settings' helpers: opening and closing it as the native cases do and reading its controls. On
+ * macOS it is a window of its own over the board (Command-comma, closed with Command-W); on Linux
+ * a page of the board's window, which Back closes. `openSettings` returns the page that shows it.
  */
 
-export const settingsPage = (page: Page) => page.getByTestId('workspace-settings-page')
+const mac = process.platform === 'darwin'
+export const settingsPage = (settings: Page) => settings.getByTestId('workspace-settings-page')
+const settingsWindow = (app: ElectronApplication) => app.windows().find(window => window.url().endsWith('#settings'))
 
-export async function openSettings(app: ElectronApplication, page: Page) {
-  if (process.platform === 'darwin') {
+export async function openSettings(app: ElectronApplication, page: Page): Promise<Page> {
+  if (mac) {
     const shortcut = await app.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById('settings')?.accelerator)
     expect(shortcut, 'Command-comma opens Settings.').toBe('Cmd+,')
   }
   if (ownsMenuBar()) await pressCommandKey(app, ',')
   else await clickMenuItem(app, 'settings')
-  await expect(settingsPage(page), 'Workspace Settings did not open.').toBeVisible({ timeout: 10_000 })
+  if (mac) await expect.poll(() => settingsWindow(app) !== undefined, { message: 'Workspace Settings did not open.', timeout: 10_000 }).toBe(true)
+  const settings = settingsWindow(app) ?? page
+  await expect(settingsPage(settings), 'Workspace Settings did not open.').toBeVisible({ timeout: 10_000 })
+  if (mac) await expect.poll(() => settingsFrame(app), { message: 'The Settings window shows.' }).toBeTruthy()
+  return settings
 }
 
-export async function closeSettings(page: Page) {
-  await page.getByTestId('close-workspace-settings').click()
-  await expect(settingsPage(page), 'Settings should close.').toBeHidden({ timeout: 5_000 })
+export async function closeSettings(app: ElectronApplication, settings: Page) {
+  if (!mac) {
+    await settings.getByTestId('close-workspace-settings').click()
+    await expect(settingsPage(settings), 'Settings should close.').toBeHidden({ timeout: 5_000 })
+    return
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#settings'))?.focus())
+  if (ownsMenuBar()) await pressCommandKey(app, 'w')
+  else await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#settings'))?.close())
+  await expect.poll(() => settingsWindow(app) === undefined, { message: 'Settings should close.', timeout: 5_000 }).toBe(true)
+}
+
+/** The macOS Settings window's frame on the screen, once it shows. */
+export const settingsFrame = (app: ElectronApplication): Promise<Rect | undefined> => app.evaluate(({ BrowserWindow }) => {
+  const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().endsWith('#settings'))
+  return window?.isVisible() ? window.getBounds() : undefined
+})
+
+type PopUpMenu = { menu: Rect; rows: (Rect & { name: string; checked: boolean })[] }
+
+/** Opens the Theme pop-up's menu: the system's own on macOS, whose frames are on the screen. */
+export async function openThemeMenu(app: ElectronApplication, settings: Page): Promise<PopUpMenu | undefined> {
+  await themeButton(settings).click()
+  if (!mac) {
+    await expect(settings.getByRole('menuitemcheckbox', { name: 'Light', exact: true })).toBeVisible({ timeout: 2_000 })
+    return undefined
+  }
+  return systemUI<PopUpMenu>('pop-up-menu', await appPID(app))
+}
+
+/** Dismisses the open Theme menu with Escape, which leaves Settings open. */
+async function dismissThemeMenu(app: ElectronApplication, settings: Page) {
+  if (mac) {
+    pressEscape()
+    const pid = await appPID(app)
+    await expect.poll(() => menuBarMenuOpen(pid), { message: 'Escape closes the menu.' }).toBe(false)
+  } else {
+    await settings.keyboard.press('Escape')
+    await expect(settings.getByRole('menuitemcheckbox')).toHaveCount(0)
+  }
+  await expect(settingsPage(settings), 'Escape closes the menu, not Settings.').toBeVisible()
+}
+
+/** Chooses a theme in the Theme pop-up's menu. */
+export async function chooseTheme(app: ElectronApplication, settings: Page, theme: 'Dark' | 'Light') {
+  await openThemeMenu(app, settings)
+  if (mac) systemUI('pop-up-item', await appPID(app), theme)
+  else await settings.getByRole('menuitemcheckbox', { name: theme, exact: true }).click()
+}
+
+/**
+ * Attaches Settings as it shows, or only `part` of it. The macOS window draws over the system's window
+ * material, which a page capture leaves out, so it is captured as the window server draws it, whatever covers it.
+ */
+export async function attachSettings(app: ElectronApplication, settings: Page, caseID: string, name: string, part?: Locator) {
+  if (!mac) return part ? attachElementScreenshot(part, caseID, name) : attachScreenshot(settings, caseID, name)
+  await settle(settings)
+  const id = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#settings'))!.getMediaSourceId().split(':')[1])
+  const file = join(captureDirectory(caseID), `${name}.png`)
+  const run = (command: string, args: string[]) => {
+    const result = spawnSync(command, args, { encoding: 'utf8', timeout: 30_000 })
+    expect(result.status, `${command}: ${result.stderr}`).toBe(0)
+  }
+  run('screencapture', ['-x', '-o', '-l', id, file])
+  if (!part) return
+  const frame = await box(part)
+  const scale = await settings.evaluate(() => devicePixelRatio)
+  const [top, left, height, width] = [frame.y, frame.x, frame.height, frame.width].map(value => String(Math.round(value * scale)))
+  run('sips', ['-c', height, width, '--cropOffset', top, left, file])
 }
 
 /** The Theme pop-up's button, which shows the chosen theme. */
@@ -59,33 +138,89 @@ export async function box(locator: Locator): Promise<Box> {
 /**
  * test_whole_screen_appearance's Settings surfaces in one theme, as the native case shows them
  * after saving the theme: Settings with its Theme row labelled from the row's leading edge and
- * the on Sounds switch in the accent color, and its Theme menu open.
- * `capture` saves a window capture under the fixture's name on a reference display.
+ * the on Sounds switch in the accent color, and its Theme menu open. On macOS Settings is a
+ * floating window whose menu opens over its pop-up, the checked row on the button's own.
+ * `capture` saves a capture of the board's window and what is over it under the fixture's name.
  */
 export async function showSettingsSurfaces(app: ElectronApplication, page: Page, playhouse: Playhouse, theme: 'dark' | 'light',
   capture: (surface: string) => Promise<unknown>) {
   useFixtureParent(playhouse)
-  await openSettings(app, page)
-  const picker = page.getByTestId('appearance-picker')
+  const settings = await openSettings(app, page)
+  if (mac) await expectFloatingSettings(app, page, settings, theme === 'dark')
+  const picker = settings.getByTestId('appearance-picker')
   await expect.poll(() => picker.getAttribute('data-accessibility-value'), { timeout: 10_000 }).toBe(theme === 'dark' ? 'Dark' : 'Light')
   const label = await box(picker.getByText('Theme', { exact: true }))
-  const button = await box(themeButton(page))
+  const button = await box(themeButton(settings))
   expect(label.right, 'Theme labels the pop-up from its leading side.').toBeLessThan(button.x)
   expect(Math.abs(label.midY - button.midY), 'Theme and its pop-up share a row.').toBeLessThanOrEqual(6)
   expect(button.x - label.right, 'Theme and its pop-up sit at the row\'s two edges.').toBeGreaterThan(150)
-  const toggle = page.getByTestId('status-sounds-toggle').locator('.track')
+  const toggle = settings.getByTestId('status-sounds-toggle').locator('.track')
   expect(accentShare(decodePNG(await toggle.screenshot({ scale: 'css' }))), 'The on Sounds switch is drawn in the accent color.').toBeGreaterThan(0.02)
-  await settle(page)
+  await settle(settings)
+  if (mac) {
+    // The reference display has Keyboard navigation on, so the native reference shows this ring.
+    await expect(themeButton(settings), 'Settings opens with the Theme pop-up focused.').toBeFocused()
+    await expectNativeBackdrop(app, settings, theme)
+  }
   await capture('settings')
-  await themeButton(page).click()
-  const other = theme === 'dark' ? 'Light' : 'Dark'
-  await expect(page.getByRole('menuitemcheckbox', { name: other, exact: true })).toBeVisible({ timeout: 2_000 })
-  await settle(page)
+  const menu = await openThemeMenu(app, settings)
+  if (menu) {
+    const chosen = theme === 'dark' ? 'Dark' : 'Light'
+    expect(menu.rows.map(row => [row.name, row.checked]), 'The Theme menu lists both themes with the saved one checked.')
+      .toEqual([['Dark', chosen === 'Dark'], ['Light', chosen === 'Light']])
+    const frame = (await settingsFrame(app))!
+    const row = menu.rows.find(candidate => candidate.checked)!
+    expect(Math.abs(row.y + row.height / 2 - (frame.y + button.midY)), `The checked row opens over the pop-up: ${JSON.stringify({ row, button, frame })}`).toBeLessThanOrEqual(2)
+    expect(Math.abs(menu.menu.x - (frame.x + button.x - 13)), `The menu starts 13 points before the pop-up: ${JSON.stringify({ menu: menu.menu, button, frame })}`).toBeLessThanOrEqual(2)
+  }
+  await settle(settings)
   await capture('theme-menu')
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('menuitemcheckbox', { name: other, exact: true })).toHaveCount(0)
-  await expect(settingsPage(page), 'Escape closes the menu, not Settings.').toBeVisible()
-  await closeSettings(page)
+  await dismissThemeMenu(app, settings)
+  await closeSettings(app, settings)
+}
+
+/** Where Settings sits over the reference board window: its corner in the macOS reference captures. */
+const referenceOffset = { x: 440, y: 310 }
+
+/**
+ * macOS's Settings window: 560 × 508 points, titled by its tab, over a board that is still drawn
+ * and usable. It is then moved to where the native reference shows it, with the pointer away.
+ */
+async function expectFloatingSettings(app: ElectronApplication, page: Page, settings: Page, first: boolean) {
+  const frame = (await settingsFrame(app))!
+  expect([frame.width, frame.height], 'Settings is a 560 × 508 window.').toEqual([560, 508])
+  if (first) {
+    // Settings has not been moved yet. On the reference's 1920 × 1200 display the native window opens at (680, 410).
+    const { bounds, workArea } = await app.evaluate(({ screen }) => screen.getPrimaryDisplay())
+    const placed = JSON.stringify({ frame, bounds, workArea })
+    expect(Math.abs(frame.x + frame.width / 2 - (workArea.x + workArea.width / 2)), `Settings opens centered across the display: ${placed}`).toBeLessThanOrEqual(1)
+    if (bounds.width === 1920 && bounds.height === 1200) expect(Math.abs(frame.y - 410), `Settings opens as high as the native window: ${placed}`).toBeLessThanOrEqual(2)
+  }
+  await expect(settings.getByTestId('workspace-settings-title')).toHaveText('General')
+  await expect(page.getByTestId('board-title'), 'The board stays behind Settings.').toBeVisible()
+  expect(await page.getByTestId('board-title').evaluate(element => element.closest('[inert]') === null), 'The board stays live.').toBe(true)
+  const board = await contentBounds(app)
+  await app.evaluate(({ BrowserWindow }, [x, y]) =>
+    BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('#settings'))!.setPosition(x, y),
+  [board.x + referenceOffset.x, board.y + referenceOffset.y])
+  movePointer(board.x + 840, board.y + 4)
+}
+
+/**
+ * The window's material shows through the page, tinted as in the native reference: at bare points
+ * of the toolbar and form, and under a group's fill. These colors are too close to an ordinary dark or light
+ * window's for the whole-canvas gate to tell apart.
+ */
+async function expectNativeBackdrop(app: ElectronApplication, settings: Page, theme: 'dark' | 'light') {
+  expect(await settings.evaluate(() => getComputedStyle(document.body).backgroundColor), 'The page paints no background of its own.').toBe('rgba(0, 0, 0, 0)')
+  const reference = decodePNG(readFileSync(join(__dirname, `../../../scripts/screen-snapshots/macos/screen-settings-${theme}.png`)))
+  const color = ({ rgba, width }: Bitmap, x: number, y: number) => [0, 1, 2].map(channel => rgba[(y * width + x) * 4 + channel])
+  const points = { toolbar: [60, 60], 'form between groups': [270, 200], 'form below a group': [300, 485], group: [300, 153] }
+  await expect.poll(async () => {
+    const drawn = captureScreen((await settingsFrame(app))!)
+    return Object.entries(points).map(([name, [x, y]]) => ({ name, drawn: color(drawn, x, y), native: color(reference, referenceOffset.x + x, referenceOffset.y + y) }))
+      .filter(point => point.drawn.some((value, channel) => Math.abs(value - point.native[channel]) > 4))
+  }, { message: "Settings' backdrop is drawn in the native window's colors.", timeout: 5_000 }).toEqual([])
 }
 
 /** The native case launches with the fixture's suggestions folder, which Settings shows. */
@@ -103,8 +238,8 @@ function useFixtureParent(playhouse: Playhouse) {
 export async function showFolderChooser(app: ElectronApplication, page: Page, playhouse: Playhouse,
   captureSheet: (surface: string) => Promise<unknown>) {
   useFixtureParent(playhouse)
-  await openSettings(app, page)
-  const choose = page.getByTestId('choose-default-parent-folder-button')
+  const settings = await openSettings(app, page)
+  const choose = settings.getByTestId('choose-default-parent-folder-button')
   await expect(choose).toHaveText('Change…')
   const folder = settingsValue(playhouse, 'defaultParentFolder')
   await cancelPanel(app, folderPanel, () => choose.click(), async () => {
@@ -112,7 +247,7 @@ export async function showFolderChooser(app: ElectronApplication, page: Page, pl
     await captureSheet('settings-folder-sheet')
   })
   expect(settingsValue(playhouse, 'defaultParentFolder'), 'Cancelling the folder chooser keeps the folder.').toBe(folder)
-  await closeSettings(page)
+  await closeSettings(app, settings)
 }
 
 /** Waits until two screen captures of `rect` a moment apart match (a sheet has finished sliding in). */

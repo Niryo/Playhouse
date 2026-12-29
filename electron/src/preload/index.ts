@@ -65,11 +65,9 @@ contextBridge.exposeInMainWorld('playhouse', {
   choosePluginsMenuItem: id => ipcRenderer.invoke('choose-plugins-menu-item', id),
   openCatalog: () => ipcRenderer.invoke('open-catalog'),
   setHighlight: enabled => ipcRenderer.invoke('set-highlight', enabled),
-  onCommand(callback) {
-    const listener = (_event: unknown, name: unknown) => { if (name === 'settings') callback(name) }
-    ipcRenderer.on('command', listener)
-    return () => { ipcRenderer.off('command', listener) }
-  },
+  showSettingsTab: tab => ipcRenderer.invoke('show-settings-tab', tab),
+  keyboardNavigation: () => ipcRenderer.invoke('keyboard-navigation'),
+  popUpMenu: (items, x, y) => ipcRenderer.invoke('pop-up-menu', items, x, y),
   settings: () => ipcRenderer.invoke('settings'),
   generalSettings: () => ipcRenderer.invoke('general-settings'),
   systemPrompts: () => ipcRenderer.invoke('system-prompts'),

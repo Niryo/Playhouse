@@ -2,11 +2,17 @@
  * Window-wide atom presentation state. `highlight` is Debug ▸ Highlight Native Atoms: Electron
  * main persists it in the profile and pushes changes to every window (preload onHighlight).
  * `pending` counts work an atom starts on appearing (an SF Symbol image, a picture), so a
- * snapshot waits until the page is drawn. `containers` names the container atoms the daemon reports.
+ * snapshot waits until the page is drawn. `popUpMenu`, where a window sets it, opens a "menu" picker's
+ * options as the system's own menu instead of a drawn one. `containers` names the container atoms the daemon reports.
  */
 import { untrack } from 'svelte'
+import type { PopUpMenuItem } from '../../api'
 
-export const atomState = $state({ highlight: false, pending: 0, containers: new Set<string>() })
+type PopUpMenu = (items: PopUpMenuItem[], x: number, y: number) => Promise<string | null>
+
+export const atomState = $state({
+  highlight: false, pending: 0, containers: new Set<string>(), popUpMenu: undefined as PopUpMenu | undefined
+})
 
 /** The container atoms as the daemon's plugin runtime reports them (AtomType.isContainer). */
 export function setContainers(names: string[] | undefined) {

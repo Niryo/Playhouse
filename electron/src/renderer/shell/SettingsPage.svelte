@@ -1,16 +1,17 @@
 <!--
-  The Settings page, as the Linux app presents Settings (atomPage over the board, sliding in from
-  the trailing edge): a header with Back, which Escape presses, and the Settings title, then the
-  General and System Prompts tabs of WorkspaceSettingsView (settings/model.ts builds them from
-  atoms). General includes the update controls. The window opens it from Settings… in the macOS menu bar (Command-comma) or the Linux
-  title bar's Settings button (Control-comma).
+  Settings: the General and System Prompts tabs of WorkspaceSettingsView (settings/model.ts builds
+  their forms from atoms). On macOS it fills a window of its own over the board (SettingsWindow.svelte,
+  `windowed`), as the native Settings scene: the chosen tab's title between the traffic lights and the
+  tab toolbar, then the form, which sets the window's width; Command-W closes it. On Linux it is the
+  GTK app's page over the board (atomPage, sliding in from the trailing edge): a header with Back,
+  which Escape presses, the Settings title, and the tab row above the form.
 
   Every value is read from and written through the daemon's settings commands, the CLI's, so the
-  settings manager stays their only owner. While the page shows it rereads them every half
+  settings manager stays their only owner. While Settings shows it rereads them every half
   second, as the native view polls its preferences, so a change made through the CLI shows in
-  the open page; a number field or prompt being edited keeps its draft. A refused change raises
-  the native alert ("Couldn't save token usage setting"…). Choosing a theme repaints the window
-  at once (`refresh` refetches the app's settings, which App.svelte applies).
+  it; a number field or prompt being edited keeps its draft. A refused change raises
+  the native alert ("Couldn't save token usage setting"…). Choosing a theme repaints the app
+  at once (`refresh` refetches the app's settings, which the window applies).
 -->
 <script lang="ts">
   import { onMount } from 'svelte'
@@ -22,13 +23,14 @@
   import Alert, { type AlertModel } from './Alert.svelte'
   import { TreeBuilder } from './board/model'
   import {
-    formatNumber, generalForm, parseInteger, promptsForm, settingsTree, type NumberField, type SettingsTab
+    formatNumber, generalForm, parseInteger, promptsForm, settingsTree, tabs, type NumberField, type SettingsTab
   } from './settings/model'
   import { hint, useAppShortcut } from './shortcuts'
   import { settingsTree as updateSection } from './updates/model'
   import { updates } from './updates/state.svelte'
 
-  let { close, refresh = () => {} }: { close: () => void; refresh?: () => void } = $props()
+  let { close = () => {}, refresh = () => {}, windowed = false }: { close?: () => void; refresh?: () => void; windowed?: boolean } = $props()
+  let root: HTMLElement | undefined = $state()
   let back: HTMLButtonElement | undefined = $state()
   let alert: AlertModel | undefined = $state()
   let tab: SettingsTab = $state('general')
@@ -39,8 +41,8 @@
   /** Prompt editors' unsaved text, by prompt ID. */
   let promptDrafts: Record<string, string> = $state({})
 
-  // Escape goes back to the board unless an alert or a menu takes it first.
-  useAppShortcut('cancel', () => alert === undefined && document.querySelector('.ph-ctl-menu') === null, () => close())
+  // Escape goes back to the board unless an alert or a menu takes it first; macOS's Settings window keeps it unused.
+  useAppShortcut('cancel', () => !windowed && alert === undefined && document.querySelector('.ph-ctl-menu') === null, () => close())
 
   function fail(title: string, message?: string) {
     const subject = title.replace(/^Couldn't (save |choose )?/, '')
@@ -68,10 +70,22 @@
     prompts = latest
   }
 
+  /** A native window opens with its first control focused where macOS's Keyboard navigation is on. */
+  async function focusFirstControl() {
+    if (!windowed || !await window.playhouse.keyboardNavigation() || document.activeElement !== document.body) return
+    root?.querySelector<HTMLElement>('.settings-form :is(button, input):not(:disabled)')?.focus()
+  }
+
+  function choose(next: SettingsTab) {
+    tab = next
+    if (windowed) void window.playhouse.showSettingsTab(next)
+    void (next === 'general' ? loadGeneral() : loadPrompts())
+  }
+
   onMount(() => updates.follow())
   onMount(() => {
     back?.focus()
-    void loadGeneral()
+    void loadGeneral().then(focusFirstControl)
     void loadPrompts()
     let polling = false
     const timer = setInterval(async () => {
@@ -184,16 +198,32 @@
         reset: prompt => void resetPrompt(prompt)
       })
     }
-    const tree = settingsTree(b, tab, next => {
-      tab = next
-      void (next === 'general' ? loadGeneral() : loadPrompts())
-    }, form)
+    const tree = windowed ? form : settingsTree(b, tab, choose, form)
     return { tree, builder: b }
   })
   setParentAxis('v')
   setDispatch((node, event, value) => built?.builder.dispatch(node, event, value))
 </script>
 
+{#if windowed}
+<section class="windowed" bind:this={root} data-testid="workspace-settings-page" aria-label="Settings">
+  <header class="toolbar">
+    <h1 data-testid="workspace-settings-title">{tabs.find(item => item.id === tab)?.title}</h1>
+    <div class="tabs" data-testid="workspace-settings-bar">
+      {#each tabs as item (item.id)}
+        <button type="button" class="tab" class:selected={item.id === tab} aria-pressed={item.id === tab} data-testid="workspace-settings-tab-{item.id}"
+          data-accessibility-value={item.id === tab ? 'selected' : undefined} onclick={() => choose(item.id)}>
+          <PHIcon name={item.icon} size={19.25} /><span>{item.title}</span>
+        </button>
+      {/each}
+    </div>
+  </header>
+  <div class="body settings-form" data-testid="workspace-settings">
+    {#if built}<AtomNode node={built.tree} />{/if}
+  </div>
+  {#if alert}<Alert {alert} close={() => { alert = undefined }} />{/if}
+</section>
+{:else}
 <section class="page" data-testid="workspace-settings-page" aria-label="Settings" transition:phFly={{ x: 120 }}>
   <header>
     <button type="button" class="back" bind:this={back} data-testid="close-workspace-settings" aria-label="Back"
@@ -207,8 +237,32 @@
   </div>
   {#if alert}<Alert {alert} close={() => { alert = undefined }} />{/if}
 </section>
+{/if}
 
 <style>
+  /* Nothing here paints a background: the window's own material shows through. */
+  .windowed {
+    --ph-focus-ring-color: light-dark(rgb(1 103 245 / 0.5), rgb(26 169 255 / 0.5)); --ph-focus-ring-width: 3.5px; --ph-focus-ring-offset: -0.5px;
+    position: absolute; inset: 0; display: flex; flex-direction: column; -webkit-font-smoothing: auto;
+  }
+  .toolbar {
+    display: flex; flex-direction: column; align-items: center; box-sizing: border-box; height: 88px; padding: 0; gap: 0; flex-shrink: 0;
+    box-shadow: inset 0 -1px 0 light-dark(rgb(0 0 0 / 0.1), rgb(35 35 35)); user-select: none; -webkit-user-select: none; -webkit-app-region: drag;
+  }
+  .toolbar h1 { height: 32px; line-height: 30px; color: light-dark(rgb(0 0 0 / 0.7), rgb(255 255 255 / 0.566)); }
+  .tabs { display: flex; -webkit-app-region: no-drag; }
+  .tab {
+    display: grid; grid-template-rows: 29px 14px; justify-items: center; box-sizing: border-box; height: 48px; margin: 0;
+    padding: 0 7px 5px; border: none; border-radius: 9px; background: none; color: light-dark(rgb(0 0 0 / 0.555), rgb(255 255 255 / 0.5));
+    font: 400 11px var(--ph-font-system); line-height: 14px; white-space: nowrap; cursor: default;
+  }
+  .tab :global(.icon) { align-self: center; translate: 0 1.4px; color: light-dark(rgb(0 0 0 / 0.5), rgb(255 255 255 / 0.566)); }
+  .tab.selected :global(.icon) { color: light-dark(#0070f5, var(--ph-color-accent)); }
+  .tab.selected {
+    color: light-dark(#0066eb, #0d87ff); background: light-dark(#ffffff, rgb(255 255 255 / 0.01));
+    box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(190 255 255 / 0.1)), inset 0 0 0 1px light-dark(transparent, rgb(190 255 255 / 0.08)), 0 4px 18px rgb(0 0 0 / 0.06);
+  }
+  .tab:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .page {
     position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--ph-color-window);
     box-shadow: 0 0 16px rgb(0 0 0 / 0.25);

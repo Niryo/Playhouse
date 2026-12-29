@@ -40,13 +40,45 @@ export function restoredBounds(saved: SavedFrame | undefined, displays: Rectangl
   if (!saved) return { ...defaultSize }
   const width = Math.max(minimumSize.width, Math.round(saved.width))
   const height = Math.max(minimumSize.height, Math.round(saved.height))
+  const position = reachablePosition(saved, width, displays)
+  return position ? { ...position, width, height } : { width, height }
+}
+
+/** `saved` when a window `width` wide there shows enough of its title bar to grab on some display. */
+function reachablePosition(saved: { x: number; y: number }, width: number, displays: Rectangle[]) {
   const titleBar = { x: Math.round(saved.x), y: Math.round(saved.y), width, height: titleBarHeight }
   const visible = displays.some(area => {
     const overlapX = Math.min(titleBar.x + titleBar.width, area.x + area.width) - Math.max(titleBar.x, area.x)
     const overlapY = Math.min(titleBar.y + titleBar.height, area.y + area.height) - Math.max(titleBar.y, area.y)
     return overlapX >= 80 && overlapY >= titleBarHeight / 2
   })
-  return visible ? { x: titleBar.x, y: titleBar.y, width, height } : { width, height }
+  return visible ? { x: titleBar.x, y: titleBar.y } : undefined
+}
+
+/**
+ * macOS's Settings window, as SwiftUI's Settings scene draws WorkspaceSettingsView: an 88-point
+ * title bar and tab toolbar over a 420-point form, as wide as the chosen tab's form.
+ */
+export const settingsHeight = 88 + 420
+/** How much of the work area's spare height SwiftUI leaves above a new Settings window (measured on macOS 26). */
+const settingsDrop = 0.65
+
+export type SavedPosition = { x: number; y: number }
+
+export function parsePosition(value: unknown): SavedPosition | undefined {
+  const position = value as Partial<SavedPosition> | undefined
+  return Number.isFinite(position?.x) && Number.isFinite(position?.y) ? { x: position!.x!, y: position!.y! } : undefined
+}
+
+/**
+ * Where the Settings window opens: where it was last left if a display still shows it, else centered
+ * across the display's work area (`home`) a little below its middle, where SwiftUI puts it.
+ */
+export function settingsBounds(saved: SavedPosition | undefined, width: number, home: Rectangle, displays: Rectangle[] = screen.getAllDisplays().map(display => display.workArea)): Rectangle {
+  const centered = {
+    x: home.x + Math.max(0, Math.round((home.width - width) / 2)), y: home.y + Math.max(0, Math.round((home.height - settingsHeight) * settingsDrop))
+  }
+  return { ...((saved && reachablePosition(saved, width, displays)) ?? centered), width, height: settingsHeight }
 }
 
 /** Saves the window's frame (its unmaximized bounds) whenever it settles after a move or resize, and as it closes. */
