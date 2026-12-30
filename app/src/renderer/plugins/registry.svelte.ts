@@ -101,7 +101,7 @@ export const placementTitle: Record<string, string> = {
 
 /** PluginRecord.surfaceSize: the manifest's size, or the presentation's default. */
 export function surfaceSize(plugin: PluginRecord): { width: number; height: number } {
-  const defaults: Record<string, [number, number]> = { popover: [320, 260], modal: [520, 420], sidebar: [360, 0] }
+  const defaults: Record<string, [number, number]> = { popover: [320, 0], modal: [520, 420], sidebar: [360, 0] }
   const [width, height] = defaults[plugin.presentation] ?? [0, 0]
   return { width: plugin.width ?? width, height: plugin.height ?? height }
 }

@@ -634,26 +634,45 @@ export class ComposerState {
    * loadModels: the provider's live list (or its cache). A selection the list supersedes follows
    * the daemon's saved model, and an effort the new model doesn't offer is clamped and saved.
    */
+  refreshing = $state(false)
+  private discovery = 0
+  private loadingProvider?: string
+
   async loadModels(cachedOnly = false) {
+    if (this.switchingProvider || (this.refreshing && this.loadingProvider === this.provider)) return
+    const request = ++this.discovery
+    this.loadingProvider = this.provider
+    this.refreshing = !cachedOnly
+    try { await this.readModels(cachedOnly, request) }
+    finally { if (request === this.discovery) this.refreshing = false }
+  }
+
+  private async readModels(cachedOnly: boolean, request: number) {
     if (this.switchingProvider) return
     const provider = this.provider
     const selectionAtStart = this.modelID
     const result = await call<ModelOption[]>(cachedOnly ? { op: 'models.cached', taskID: this.taskID, provider } : { op: 'models', taskID: this.taskID })
-    if (this.disposed || provider !== this.provider || !result.ok || !result.value.length) return
-    const untouchedModel = this.pickerModel === this.modelID
-    const untouchedEffort = this.pickerEffort === this.effort
-    this.models = result.value
+    if (request !== this.discovery || this.disposed || provider !== this.provider || !result.ok || !result.value.length) return
     if (this.modelID === selectionAtStart) {
       const saved = await call<string | null>({ op: 'model.get', taskID: this.taskID })
-      if (saved.ok && saved.value && provider === this.provider) this.modelID = saved.value
+      if (this.disposed || request !== this.discovery || provider !== this.provider) return
+      if (saved.ok && saved.value && this.modelID === selectionAtStart) {
+        if (this.pickerModel === this.modelID) this.pickerModel = saved.value
+        this.modelID = saved.value
+      }
     }
-    if (untouchedModel) this.pickerModel = this.modelID
+    const untouchedEffort = this.pickerEffort === this.effort
+    this.models = result.value
+    if (!this.models.some(m => m.id === this.pickerModel)) this.pickerModel = this.modelID
     const offered = this.selectedModel?.supportedEfforts
     if (offered?.length && !offered.includes(this.effort)) {
       this.effort = offered.includes('medium') ? 'medium' : offered[0]
-      if (untouchedEffort) this.pickerEffort = this.effort
+      if (untouchedEffort && this.pickerModel === this.modelID) this.pickerEffort = this.effort
       // The CLI and sends read the effort the composer shows.
       void call({ op: 'effort.set', taskID: this.taskID, effort: this.effort })
+    }
+    if (this.pickerOpen && !this.offeredEfforts.includes(this.pickerEffort)) {
+      this.pickerEffort = this.offeredEfforts.includes('medium') ? 'medium' : this.offeredEfforts[0]
     }
   }
 

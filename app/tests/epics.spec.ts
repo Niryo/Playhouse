@@ -230,7 +230,7 @@ test('test_epic_groups_backlog_tasks_and_reports_progress', { annotation: { type
 })
 
 const COLORS = 'test_epic_colors_are_distinct_and_recycled'
-// case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 10 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's.
+// case-contract: test_epic_colors_are_distinct_and_recycled | Each new epic takes the next of the palette's 10 colors that no epic on the Backlog holds, so the Backlog's epics all differ (the window tints each epic in its color, and tags a task of it in every column with the epic's name in that color). Marking an epic done frees its color: once the palette has wrapped, the next new epic takes it. An epic returning to the Backlog keeps its color while it is free, and moves to the next free color when a newer epic took it. With every color on the Backlog taken, a new epic repeats the color after the newest epic's. The card plus opens a new task assigned to that epic.
 test('test_epic_colors_are_distinct_and_recycled', async ({ playhouse }) => {
   const app = await playhouse.launch()
   const page = await app.firstWindow()
@@ -299,6 +299,10 @@ test('test_epic_colors_are_distinct_and_recycled', async ({ playhouse }) => {
 
   // Every color is taken, so a new epic repeats the one after the newest epic's (Recycled's).
   expect(playhouse.cli<Epic>('epic', 'create', '--title', 'Crowded').colorIndex).toBe(2)
+  const before = epic(playhouse, recycled.id).tasks.length
+  await el(`epic-add-task-${recycled.id}`).click()
+  await expect(el('task-view-title')).toBeVisible()
+  await expect.poll(() => epic(playhouse, recycled.id).tasks.length).toBe(before + 1)
 })
 
 const DELETE = 'test_epic_delete_keeps_or_deletes_its_tasks'

@@ -285,6 +285,11 @@
     return {
       toggle: () => void organize({ op: epic.isExpanded ? 'epic.collapse' : 'epic.expand', epicID: epic.id }),
       showList: (list: 'started' | 'done') => { epicList = { epicID: epic.id, list } },
+      addTask: async () => {
+        const result = await newTask()
+        if (result?.ok) await organize({ op: 'epic.add', epicID: epic.id, taskIDs: [result.value.id] })
+        else if (result) saveFailed(result.message)
+      },
       markDone: () => void organize({ op: 'epic.done', epicID: epic.id }),
       menu: (id: string) => {
         if (id === 'rename') renamingEpic = epic

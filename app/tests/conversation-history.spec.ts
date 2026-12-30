@@ -133,7 +133,7 @@ test('test_transcript_rows_stay_with_older_messages', async ({ playhouse }) => {
   await attachElementScreenshot(divider, CASE, 'conversation-switched-to-claude-divider')
 })
 
-// case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A history read that defers tool calls returns a count without the individual calls for both earlier and latest settled turns; expanding the count shows the first calls in order and loading more reveals the rest. The CLI can still request bounded eager history. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order.
+// case-contract: test_conversation_settled_history_renders_lazily | In a 120-message conversation whose history has been revealed, the messages before the newest turn render lazily: once the reader is back at the latest turn, the oldest messages that scrolled far out of view are no longer kept as views, and they render again, in order, when the reader scrolls back to them. A message scrolled away and back by the same distance lands where it was. A command an earlier turn ran stays inline after the message it followed, with its whole output in fresh CLI/XPC history, and a call the reader expanded is still expanded when its row renders again. A history read that defers tool calls returns a count without the individual calls for both earlier and latest settled turns; expanding the count shows the first calls in order and loading more reveals the rest. The CLI can still request bounded eager history. A message holding an open side chat keeps rendering while the reader scrolls far away, so its bubble and unsent draft are still there when the reader returns. Changing the transcript's width keeps the reader on the message they were reading, with the older messages above still in order. The floating start button returns to the beginning of user and assistant messages.
 test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) => {
   const CASE = 'test_conversation_settled_history_renders_lazily'
   test.setTimeout(420_000)
@@ -214,6 +214,17 @@ test('test_conversation_settled_history_renders_lazily', async ({ playhouse }) =
   expect(await scrollValue(page)).toBe('Showing latest 120 of 120 messages')
   await scrollTranscript(page, -1500, visible(oldest))
   await expect.poll(both(oldest, firstAssistant), { timeout: 5_000, message: 'The top of the revealed history should show its first messages.' }).toBe(true)
+
+  for (const index of [0, 1]) {
+    const pane = scrollView(page)
+    const row = pane.locator(`[data-index="${index}"]`).first()
+    const start = await row.evaluate(el => el.getBoundingClientRect().top) - (await pane.evaluate(el => el.getBoundingClientRect().top)) + await scrollTop()
+    await pane.evaluate((el, target) => { el.scrollTop = target }, start + 18)
+    await expect(page.getByTestId('jump-message-start')).toBeVisible()
+    await attachScreenshot(page, CASE, `message-start-${index}`)
+    await page.getByTestId('jump-message-start').click()
+    await expect.poll(async () => Math.abs(await scrollTop() - start)).toBeLessThan(2)
+  }
 
   // Back at the newest turn, the oldest rows are far out of view and no longer rendered.
   await scrollTranscript(page, 1500, visible(latest))

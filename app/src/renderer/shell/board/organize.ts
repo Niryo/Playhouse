@@ -37,6 +37,7 @@ export function backlogEpics(epics: Epic[], tasks: Task[], search: string): Back
 export type EpicActions = {
   toggle: () => void
   showList: (list: 'started' | 'done') => void
+  addTask: () => void
   markDone: () => void
   /** A context menu item: rename or delete. */
   menu: (id: string) => void
@@ -104,7 +105,13 @@ export function epicTree(epic: Epic, actions: EpicActions): { tree: PluginNode; 
     axis: 'v', spacing: 10, align: 'leading', fill: accent, fillOpacity: 0.10, cornerRadius: 12, stroke: accent, strokeOpacity: 0.45, strokeWidth: 1,
     fillWidth: true, padding: 10
   }, [
-    b.keyed('epic-header-row', 'Stack', { axis: 'h', spacing: 6, align: 'top', fillWidth: true }, done ? [header, markDone] : [header]),
+    b.keyed('epic-header-row', 'Stack', { axis: 'h', spacing: 6, align: 'top', fillWidth: true }, [
+      header,
+      b.node('Button', { testID: `epic-add-task-${id}`, label: 'Add task to epic', help: 'Add task to epic' }, [
+        b.node('Icon', { name: 'plus', size: 12, width: 22, height: 22 })
+      ], press(actions.addTask), ['onPress']),
+      ...(done ? [markDone] : [])
+    ]),
     ...(open ? [progress, b.node('Stack', { axis: 'v', spacing: 8, group: true, testID: `epic-tasks-${id}`, fillWidth: true }, [b.slot('tasks')])] : [])
   ])
 

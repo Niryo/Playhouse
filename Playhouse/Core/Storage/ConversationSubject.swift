@@ -330,8 +330,9 @@ extension ConversationSubject {
                 inProgressStartedAt = nil
             }
             // The column a board task leaves, until the move is saved and published.
-            if let task = self as? BoardTask, task.statusBeforeSave == nil {
-                task.statusBeforeSave = previous.rawValue
+            if let task = self as? BoardTask {
+                task.completedAt = newValue == .done ? .now : nil
+                if task.statusBeforeSave == nil { task.statusBeforeSave = previous.rawValue }
             }
             statusRawValue = newValue.rawValue
             lifecycleRevision += 1

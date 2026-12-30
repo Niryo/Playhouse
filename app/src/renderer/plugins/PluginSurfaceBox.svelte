@@ -12,9 +12,10 @@
   setParentAxis('v')
 </script>
 
-<div class="box" class:fill={!width} style:width={width ? `${width}px` : undefined} style:height={height ? `${height}px` : undefined}>{@render children()}</div>
+<div class="box" class:fill={!width} class:auto={!!width && !height} style:width={width ? `${width}px` : undefined} style:height={height ? `${height}px` : undefined}>{@render children()}</div>
 
 <style>
   .box { display: flex; flex-direction: column; align-items: stretch; min-height: 0; overflow: hidden; }
+  .auto { max-height: min(calc(100vh - 32px), var(--bits-popover-content-available-height, 100vh)); overflow: auto; display: block; }
   .fill { flex: 1 1 auto; align-self: stretch; width: 100%; height: 100%; min-width: 0; }
 </style>

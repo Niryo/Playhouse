@@ -867,7 +867,7 @@ test('test_conversation_model_shown_is_the_model_sent', async ({ playhouse }) =>
 
 const CACHE = 'test_conversation_models_cache_and_refresh'
 
-// case-contract: test_conversation_models_cache_and_refresh | Startup warms the Claude cache, unchanged navigation avoids discovery, binary replacement refreshes it and the picker requests live models. Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option.
+// case-contract: test_conversation_models_cache_and_refresh | Startup warms the Claude cache, unchanged navigation avoids discovery, binary replacement refreshes it and the picker requests live models. Codex and Claude filtered model lists persist across fresh CLI/XPC requests; an unavailable workspace fails refresh without clearing the previous cache. The visible Claude picker shows the seeded cached option before replacing it with the filtered versioned provider list, and, when the installed provider executable fails to launch, stays on Claude and retains the cached option. Refresh models retries failed discovery in place and disables itself during discovery.
 test('test_conversation_models_cache_and_refresh', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
@@ -910,6 +910,14 @@ test('test_conversation_models_cache_and_refresh', async ({ playhouse }) => {
     await expect(page.getByTestId('model-option-cached-model'), 'The stale cached option should disappear after provider refresh.').toHaveCount(0, { timeout: 5_000 })
     await expect(page.getByTestId('model-option-default')).toHaveCount(0)
     await attachScreenshot(page, CACHE, 'Live Claude list replaces the cached option')
+    const reload = page.getByTestId('refresh-models')
+    await page.getByTestId('model-option-claude-haiku-4-6').click()
+    writeFileSync(modelsDelay, '')
+    await reload.click()
+    await expect(reload).toBeDisabled()
+    rmSync(modelsDelay, { force: true })
+    await expect(reload).toBeEnabled({ timeout: 15_000 })
+    await expect(page.getByTestId('model-option-claude-haiku-4-6-checked')).toBeVisible()
     await picker(page).click()
     expect(cached(claudeTaskID).map(model => model.id), 'The real provider refresh should replace the stale persisted cache.')
       .toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-6'])
@@ -924,6 +932,7 @@ test('test_conversation_models_cache_and_refresh', async ({ playhouse }) => {
     await expect.poll(cachedFirstID, { timeout: 15_000, message: 'Binary replacement should refresh the cache' }).toBe('upgraded-model')
     seedClaudeModelCache([{ value: 'offline-cached-model', displayName: 'Offline Cached Claude' }])
     // Claude stays installed but can't start: a missing executable would instead move the unstarted conversation to an installed provider.
+    const workingClaude = readFileSync(claudeExecutable)
     writeFileSync(claudeExecutable, '#!/bin/sh\nexit 1\n')
     const offlineTaskID: string = playhouse.cli('task', 'create', '--title', 'Claude cached offline', '--prompt', fixtureTaskPrompt,
       '--root', playhouse.repository('primary'), '--provider', 'claude').id
@@ -936,6 +945,18 @@ test('test_conversation_models_cache_and_refresh', async ({ playhouse }) => {
     await expect(page.getByTestId('model-option-offline-cached-model'), 'A failed provider launch should leave the cached Claude choice visible.').toBeVisible({ timeout: 5_000 })
     await attachScreenshot(page, CACHE, 'Failed Claude launch keeps the cached option')
     expect(cached(offlineTaskID)[0]?.name).toBe('Offline Cached Claude')
+    const refresh = page.getByTestId('refresh-models')
+    await expect(refresh).toBeEnabled()
+    await refresh.click()
+    await expect(refresh).toBeEnabled()
+    await expect(page.getByTestId('model-option-offline-cached-model')).toBeVisible()
+    writeFileSync(claudeExecutable, workingClaude)
+    writeFileSync(modelsDelay, '')
+    await refresh.click()
+    await expect(refresh).toBeDisabled()
+    rmSync(modelsDelay, { force: true })
+    await expect(page.getByTestId('model-option-claude-opus-5-5')).toBeVisible({ timeout: 15_000 })
+    await expect(refresh).toBeEnabled()
   } finally {
     rmSync(modelsDelay, { force: true })
     rmSync(modelsOverride, { force: true })

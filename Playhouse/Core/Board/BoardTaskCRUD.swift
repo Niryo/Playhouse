@@ -28,7 +28,7 @@ extension BoardTaskManager {
             PlayhouseDiagnostics.record("chat.legacy_task.migration_deferred", fields: PlayhouseDiagnostics.errorFields(error))
         }
         // The ID breaks createdAt ties, so pages of a column neither repeat nor skip a task.
-        var descriptor = ModelFetch<BoardTask>(sortBy: [("createdAt", false), ("id", true)])
+        var descriptor = ModelFetch<BoardTask>(sortBy: (status == .done ? [("completedAt", false)] : []) + [("createdAt", false), ("id", true)])
         // Recurring templates are left out in SQL, before the page is cut, so a page is short
         // only at the end of the list.
         descriptor.filters = [.notEquals("scheduleKindRawValue", TaskScheduleKind.recurring.rawValue)]

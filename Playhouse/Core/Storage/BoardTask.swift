@@ -167,6 +167,7 @@ package final class BoardTask: PersistentModel {
     package var progressTypeRawValue: String?
     package var progressLabel: String?
     package var progressDetail: String?
+    package var completedAt: Date?
     package var createdAt: Date
     package var inProgressStartedAt: Date?
     package var totalInProgressSeconds: Double = 0
@@ -325,6 +326,7 @@ package final class BoardTask: PersistentModel {
         id = UUID()
         self.title = title
         statusRawValue = status.rawValue
+        completedAt = status == .done ? .now : nil
         statusMessage = nil
         progressTypeRawValue = nil
         progressLabel = nil
@@ -364,6 +366,7 @@ package final class BoardTask: PersistentModel {
         PersistedProperty("progressTypeRawValue", \.progressTypeRawValue),
         PersistedProperty("progressLabel", \.progressLabel),
         PersistedProperty("progressDetail", \.progressDetail),
+        PersistedProperty("completedAt", \.completedAt),
         PersistedProperty("createdAt", \.createdAt),
         PersistedProperty("inProgressStartedAt", \.inProgressStartedAt),
         PersistedProperty("totalInProgressSeconds", \.totalInProgressSeconds),
