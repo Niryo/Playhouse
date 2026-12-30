@@ -20,7 +20,7 @@ repository="Niryo/Playhouse"
 certificate_name="Playhouse Release Signing"
 manifest_key_service="Playhouse Release Manifest Key"
 manifest_key_account="playhouse-release"
-feed_url="https://github.com/${repository}/releases/latest/download/playhouse-electron-release.json"
+feed_url="https://github.com/${repository}/releases/latest/download/playhouse-release.json"
 
 die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -178,7 +178,7 @@ app="$derived_data/Playhouse.app"
   python3 - "${reported}" "${version}" "${build_number}" "${commit}" <<'PY'
 import json, sys
 result = json.loads(sys.argv[1])["result"]
-expected = {"version": sys.argv[2], "build": sys.argv[3], "commit": sys.argv[4], "channel": "stable", "bundleIdentifier": "com.playhouse.electron"}
+expected = {"version": sys.argv[2], "build": sys.argv[3], "commit": sys.argv[4], "channel": "stable", "bundleIdentifier": "com.playhouse.app"}
 wrong = {key: (result.get(key), value) for key, value in expected.items() if result.get(key) != value}
 if wrong:
     sys.exit(f"release: the app's CLI reports {wrong}")
@@ -216,8 +216,8 @@ info = {
 }
 Path(path).write_text(json.dumps(info, indent=2, sort_keys=True), encoding="utf-8")
 PY
-  PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" sign "${output}/release-info.json" > "${output}/playhouse-electron-release.json"
-release_assets=("$archive" "$output/playhouse-electron-release.json")
+  PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" sign "${output}/release-info.json" > "${output}/playhouse-release.json"
+release_assets=("$archive" "$output/playhouse-release.json")
 unset release_key
 ls -lh "${release_assets[@]}"
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, realpathSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
@@ -22,15 +22,18 @@ export function bridgeSocket(service, platform, env, uid) {
 
 /**
  * The profile a window runs in: its Swift data directory, preferences, managed worktrees and the
- * bridge service and socket its daemon serves. A packaged release uses its fixed worktree identity
- * and its own data folder. Development and a packaged test build (`testBuild`, which
+ * bridge service and socket its daemon serves. Stable macOS builds inherit the native profile. Development and a packaged test build (`testBuild`, which
  * electron-builder.cjs makes with PLAYHOUSE_ELECTRON_TEST_ID) use the DEBUG test identity in
  * PLAYHOUSE_ELECTRON_ID and a temporary profile. A test build also keeps the bridge service and
  * socket it is given, since the update installer reopens it on the service it ran on.
  */
-export function profile(directory, packaged, appData, overrides = process.env, { testBuild = false } = {}) {
+/** @param {{ testBuild?: boolean, packagePath?: string }} [options] */
+export function profile(directory, packaged, appData, overrides = process.env, options = {}) {
+  const { testBuild = false, packagePath } = options
   const root = realpathSync(directory)
-  const id = packaged ? 'com.playhouse.app.worktree.we1ec700000000001' : overrides.PLAYHOUSE_ELECTRON_ID
+  const primary = packaged && process.platform === 'darwin' && packagePath &&
+    JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf8')).playhousePrimary === true
+  const id = primary ? 'com.playhouse.app' : packaged ? 'com.playhouse.app.worktree.we1ec700000000001' : overrides.PLAYHOUSE_ELECTRON_ID
   if (!id) throw Error('Launch development through pnpm start')
   // run.sh shares the CLI profile. Isolated development always has an .e2e. ID.
   const shared = !packaged && !testBuild &&
@@ -43,7 +46,7 @@ export function profile(directory, packaged, appData, overrides = process.env, {
   const socket = ((testBuild || shared) && overrides.PLAYHOUSE_BRIDGE_SOCKET_PATH) ||
     bridgeSocket(service, process.platform, { ...process.env, ...overrides }, process.getuid())
   const dataDirectory = shared ? /** @type {string} */ (overrides.PLAYHOUSE_DATA_DIRECTORY) : !packaged ? join(root, 'data') : process.platform === 'darwin'
-    ? join(appData, 'Playhouse', 'Worktrees', 'we1ec700000000001')
+    ? primary ? join(appData, 'Playhouse') : join(appData, 'Playhouse', 'Worktrees', 'we1ec700000000001')
     : join(root, 'playhouse')
   const request = packaged || shared ? { dataDirectory } : {
     dataDirectory, defaultsSuite: join(root, 'preferences'), worktreeDirectory: join(dataDirectory, 'task-worktrees')

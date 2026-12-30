@@ -24,11 +24,8 @@ def previous_app(root, repository, version, public_key):
         subprocess.run(["gh", "release", "download", f"v{version}", "--repo", repository,
                         "--pattern", pattern, "--dir", root], check=True, timeout=300)
 
-    # v0.9.0 shipped the native manifest. Prefer the Electron feed once available.
-    download("playhouse*release.json")
-    manifest = root / "playhouse-electron-release.json"
-    if not manifest.exists():
-        manifest = root / "playhouse-release.json"
+    download("playhouse-release.json")
+    manifest = root / "playhouse-release.json"
     info = json.loads(subprocess.check_output([SCRIPTS / "release-tool.sh", "verify", manifest, public_key]))
     require(info["version"] == version, "the signed manifest names another release")
     asset = info["asset"]
@@ -116,6 +113,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix="playhouse-upgrade-") as directory:
         root = Path(directory)
         previous = previous_app(root, args.repository, args.version, args.public_key)
+        # Check the actual signed app before rewriting identities for store isolation.
+        info = plistlib.loads((args.candidate / "Contents/Info.plist").read_bytes())
+        require(info["PlayhouseApplicationBundleIdentifier"] == "com.playhouse.app" and
+                info["PlayhouseReleaseFeedAsset"] == "playhouse-release.json",
+                "candidate changed the native profile or update feed")
+        subprocess.run([args.candidate / "Contents/MacOS" / info["CFBundleExecutable"],
+                        SCRIPTS.parent / "app/profile.test.mjs"], check=True, timeout=60,
+                       env={**os.environ, "ELECTRON_RUN_AS_NODE": "1",
+                            "PLAYHOUSE_CANDIDATE_ASAR": str(args.candidate / "Contents/Resources/app.asar")})
+        verified = subprocess.check_output([
+            previous / "Contents/MacOS/playhouse-cli", "update", "verify-bundle",
+            "--bundle", args.candidate, "--version", info["CFBundleShortVersionString"]],
+            env={k: v for k, v in os.environ.items() if not k.startswith("PLAYHOUSE_")}, timeout=120)
+        require(json.loads(verified)["result"]["certificateSHA256"], "previous updater rejected candidate")
         profiles = Path.home() / "Library/Application Support/Playhouse/Worktrees"
         profiles.mkdir(parents=True, exist_ok=True)
         profile = profiles / ("w" + secrets.token_hex(8))

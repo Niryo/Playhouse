@@ -13,9 +13,7 @@
 //                                         update cases build one, tests/support/packaged.ts)
 //   PLAYHOUSE_ELECTRON_SIGNING_IDENTITY   the certificate to sign with; ad hoc ("-") otherwise
 //
-// The bundle is "Playhouse.app" with its own bundle identifier, data folder and release
-// feed (PlayhouseReleaseFeedAsset), so it installs beside the native Playhouse.app and neither
-// replaces the other or reads the other's releases.
+// Stable macOS builds replace the native app in place.
 const { execFileSync } = require('node:child_process')
 const { accessSync, constants } = require('node:fs')
 const { join, resolve } = require('node:path')
@@ -34,10 +32,9 @@ const stable = process.env.PLAYHOUSE_RELEASE_CHANNEL === 'stable'
 const commit = process.env.PLAYHOUSE_GIT_COMMIT
 if (commit !== undefined && !/^[0-9a-f]{40}$/.test(commit)) throw Error('PLAYHOUSE_GIT_COMMIT must be a full commit hash')
 if (stable && testIdentity) throw Error('A test build is never a stable release')
-/** The release identity: the macOS app's worktree identity, isolated from the native app's store. */
-const applicationIdentifier = testIdentity || 'com.playhouse.app.worktree.we1ec700000000001'
-
-const appId = testIdentity || 'com.playhouse.electron'
+const primary = stable && process.platform === 'darwin'
+const appId = primary ? 'com.playhouse.app' : testIdentity || 'com.playhouse.electron'
+const applicationIdentifier = primary ? appId : testIdentity || 'com.playhouse.app.worktree.we1ec700000000001'
 
 module.exports = {
   appId,
@@ -48,7 +45,7 @@ module.exports = {
   // node-pty ships its Electron prebuilds (node-pty-helper.mjs fixes their spawn helper's mode).
   npmRebuild: false,
   buildVersion: build,
-  extraMetadata: { version, ...(testIdentity ? { playhouse: { testIdentity } } : {}) },
+  extraMetadata: { version, playhousePrimary: primary, ...(testIdentity ? { playhouse: { testIdentity } } : {}) },
   icon: resolve('../Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png'),
   // The atom snapshot canvas is a development tool, not part of the app.
   files: ['out/main/**', 'out/preload/**', 'out/renderer/**', '!out/renderer/snapshot.html', '!out/renderer/assets/snapshot-*'],
@@ -79,7 +76,7 @@ module.exports = {
       // ("<CFBundleName> Helper.app"), so that stays the product name.
       CFBundleDisplayName: 'Playhouse',
       PlayhouseApplicationBundleIdentifier: applicationIdentifier,
-      PlayhouseReleaseFeedAsset: 'playhouse-electron-release.json',
+      PlayhouseReleaseFeedAsset: 'playhouse-release.json',
       ...(stable ? { PlayhouseReleaseChannel: 'stable' } : {}),
       ...(commit ? { PlayhouseGitCommit: commit } : {})
     },

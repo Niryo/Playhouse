@@ -11,7 +11,7 @@ set -euo pipefail
 repository="Niryo/Playhouse"
 destination="/Applications"
 version=""
-feed="playhouse-electron-release.json"
+feed="playhouse-release.json"
 app_name="Playhouse.app"
 executable="Playhouse"
 while [[ $# -gt 0 ]]; do
