@@ -16,7 +16,10 @@
     const ready = immediateMask(current)
     if (ready) { loaded = ready; return }
     loaded = undefined
-    void track(mask(current)).then(value => { if (name === current) loaded = value })
+    // A parent may have destroyed its derived name before the IPC request settles.
+    let active = true
+    void track(mask(current)).then(value => { if (active) loaded = value })
+    return () => { active = false }
   })
   const css = $derived([
     size != null ? `font-size:${size}px` : '',

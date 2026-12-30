@@ -1,6 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { Bridge } from '../api'
 
+// Cards and plugin surfaces share one IPC subscription per renderer.
+const focusSubscribers = new Set<() => void>()
+function dispatchFocus() {
+  for (const notify of [...focusSubscribers]) notify()
+}
+
 contextBridge.exposeInMainWorld('playhouse', {
   platform: process.platform,
   changes: taskID => ipcRenderer.invoke('changes', taskID),
@@ -256,8 +262,11 @@ contextBridge.exposeInMainWorld('playhouse', {
   },
   onAppFocus(callback) {
     const listener = () => callback()
-    ipcRenderer.on('app-focus', listener)
-    return () => { ipcRenderer.off('app-focus', listener) }
+    if (!focusSubscribers.size) ipcRenderer.on('app-focus', dispatchFocus)
+    focusSubscribers.add(listener)
+    return () => {
+      if (focusSubscribers.delete(listener) && !focusSubscribers.size) ipcRenderer.off('app-focus', dispatchFocus)
+    }
   },
   pluginAction: action => ipcRenderer.invoke('plugin-action', action),
   openPluginSurface: (token, spec) => ipcRenderer.invoke('open-plugin-surface', token, spec),

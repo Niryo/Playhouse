@@ -102,7 +102,10 @@ test(BENCH, async ({ playhouse }) => {
     pane.scrollTop = pane.scrollHeight
     for (let settle = 0; settle < 30; settle++) await frame()
     let last = await frame(), gaps = 0, peak = 0, travel = 0, previous = pane.scrollTop
+    const startedAt = last
     const times: number[] = []
+    const channel = new MessageChannel()
+    const stalls: { step: number; at: number; ms: number; offset: number; mounted: number }[] = []
     // The first few gaps, for diagnosis: where, and between which rows.
     const gapSamples: { step: number; fraction: number; above?: number; below?: number; space?: number }[] = []
     for (let step = 1; step <= 720; step++) {
@@ -116,12 +119,14 @@ test(BENCH, async ({ playhouse }) => {
       // Sample the frame as painted: rows that mount during a scroll are measured by their
       // ResizeObserver after layout, so wait for the task after the frame (as the POC's rows,
       // measured up front, needed no such wait).
-      await new Promise<void>(resolve => { const channel = new MessageChannel(); channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0) })
-      peak = Math.max(peak, pane.querySelectorAll('.column > .row').length)
+      await new Promise<void>(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0) })
+
       // A gap is blank space where a row is missing: not on a mounted row, nor in the layout's
       // 16px spacing between two of them, nor in the column's padding at either end.
       const box = pane.getBoundingClientRect()
       const mounted = [...pane.querySelectorAll<HTMLElement>('.column > .row')]
+      peak = Math.max(peak, mounted.length)
+      if (times[step - 1] >= 50) stalls.push({ step, at: now - startedAt, ms: times[step - 1], offset: previous, mounted: mounted.length })
       const rows = mounted.map(row => ({ rect: row.getBoundingClientRect(), index: Number(row.dataset.index) })).sort((a, b) => a.rect.top - b.rect.top)
       const lastIndex = Number(pane.querySelector<HTMLElement>('.column')?.dataset.count) - 1
       for (const fraction of [0.02, 0.5, 0.98]) {
@@ -141,7 +146,9 @@ test(BENCH, async ({ playhouse }) => {
       const sorted = [...t].sort((a, b) => a - b)
       return { fps: 1000 * t.length / t.reduce((a, b) => a + b, 0), p95: sorted[Math.floor(t.length * 0.95)], worst: sorted.at(-1) }
     }
-    return { sweep: summary(times.slice(0, 600)), endpoints: summary(times.slice(600)), gaps, gapSamples, samples: 720 * 3, peak, travel, extent: pane.scrollHeight }
+    channel.port1.close()
+    channel.port2.close()
+    return { stalls, sweep: summary(times.slice(0, 600)), endpoints: summary(times.slice(600)), gaps, gapSamples, samples: 720 * 3, peak, travel, extent: pane.scrollHeight }
   })
   const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map(metric => ({ type: metric.type, workingSetKB: metric.memory.workingSetSize })))
   const mib = (kb: number) => Math.round(kb / 1024)

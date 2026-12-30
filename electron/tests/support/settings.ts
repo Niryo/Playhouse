@@ -143,7 +143,7 @@ export async function box(locator: Locator): Promise<Box> {
  * `capture` saves a capture of the board's window and what is over it under the fixture's name.
  */
 export async function showSettingsSurfaces(app: ElectronApplication, page: Page, playhouse: Playhouse, theme: 'dark' | 'light',
-  capture: (surface: string) => Promise<unknown>) {
+  capture: (surface: string) => Promise<unknown>, captureSheet?: (surface: string) => Promise<unknown>) {
   useFixtureParent(playhouse)
   const settings = await openSettings(app, page)
   if (mac) await expectFloatingSettings(app, page, settings, theme === 'dark')
@@ -176,6 +176,8 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   await settle(settings)
   await capture('theme-menu')
   await dismissThemeMenu(app, settings)
+  // Match XCTest while the initial board and the same Settings window are still visible.
+  if (captureSheet) await inspectFolderChooser(app, settings, playhouse, captureSheet)
   await closeSettings(app, settings)
 }
 
@@ -234,13 +236,19 @@ function useFixtureParent(playhouse: Playhouse) {
 /**
  * Settings' folder chooser in the current theme: the system's open panel, a sheet over the window (a
  * dialog of its own on Linux), which a page capture doesn't show. `systemPanels.ts` opens and
- * dismisses it, and `captureSheet` captures it from the screen. While it is open it blocks the whole window, so the
- * case shows it after everything else: a panel that stays open costs only the other theme's.
+ * dismisses it, and `captureSheet` captures it from the screen. On GTK the
+ * case reopens Settings after relaunching for each theme.
  */
 export async function showFolderChooser(app: ElectronApplication, page: Page, playhouse: Playhouse,
   captureSheet: (surface: string) => Promise<unknown>) {
   useFixtureParent(playhouse)
   const settings = await openSettings(app, page)
+  await inspectFolderChooser(app, settings, playhouse, captureSheet)
+  await closeSettings(app, settings)
+}
+
+async function inspectFolderChooser(app: ElectronApplication, settings: Page, playhouse: Playhouse,
+  captureSheet: (surface: string) => Promise<unknown>) {
   const choose = settings.getByTestId('choose-default-parent-folder-button')
   await expect(choose).toHaveText('Change…')
   const folder = settingsValue(playhouse, 'defaultParentFolder')
@@ -249,7 +257,6 @@ export async function showFolderChooser(app: ElectronApplication, page: Page, pl
     await captureSheet('settings-folder-sheet')
   })
   expect(settingsValue(playhouse, 'defaultParentFolder'), 'Cancelling the folder chooser keeps the folder.').toBe(folder)
-  await closeSettings(app, settings)
 }
 
 /** Waits until two screen captures of `rect` a moment apart match (a sheet has finished sliding in). */

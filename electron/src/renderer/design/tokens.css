@@ -27,7 +27,8 @@
   --ph-color-quaternary: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
   --ph-color-separator: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
   /* controlAccentColor for the default blue accent, which AppKit keeps in dark mode too. */
-  --ph-color-accent: #007aff;
+  --ph-system-accent: #007aff;
+  --ph-color-accent: var(--ph-system-accent);
   --ph-color-on-accent: #ffffff;
   --ph-color-selection: light-dark(rgb(0 122 255 / 0.2), rgb(10 132 255 / 0.35));
 

@@ -1,3 +1,4 @@
+import { refocusApp } from './support/pluginServices'
 import type { ElectronApplication, Locator, Page } from '@playwright/test'
 import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -100,9 +101,13 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
   // On Linux the desktop names a GTK theme unlike GTK's own; the app must not take any of its colors.
   if (linux) Object.assign(playhouse.env, desktopThemeProbe(playhouse.root))
+  const lifecycleWarnings: string[] = []
   let app = await playhouse.launch()
   let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
+  page.on('console', message => {
+    if (/app-focus listeners|derived_inert/.test(message.text())) lifecycleWarnings.push(message.text())
+  })
   await expect(page.getByTestId('board-title')).toBeVisible()
   const reference = await isReferenceDisplay(app)
   if (reference) await sizeWindow(app, page)
@@ -175,14 +180,25 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     }
   }
   const crop = async (locator: Locator, name: string) => {
-    if (reference) await captureElement(locator, CASE, `${name}-dark`)
+    if (!reference) return
+    if (linux) return void await captureElement(locator, CASE, `${name}-dark`)
+    // Locator screenshots round both edges outward. Use the control's measured
+    // point size so a fractional origin does not add an extra row or column.
+    await locator.scrollIntoViewIfNeeded()
+    const rect = await frame(locator)
+    await page.screenshot({
+      path: join(captures, `${name}-dark.png`), scale: 'css', animations: 'disabled', caret: 'hide',
+      clip: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
+    })
   }
   const reviewTitle = boardFixture().initial.find(task => task.key === 'review')!.title
 
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(app, playhouse, page, theme)
     // Settings and its Theme menu (support/settings.ts); its folder chooser comes last, below.
-    await showSettingsSurfaces(app, page, playhouse, theme, surface => capture(surface, theme))
+    await showSettingsSurfaces(app, page, playhouse, theme, surface => capture(surface, theme),
+      linux ? undefined : surface => captureScreenWindow(surface, theme))
+    expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
     const card = page.getByTestId(`task-card-${initial.review}`)
     await expect(card).toBeVisible()
     const cardTitle = page.getByTestId(`task-title-${initial.review}`)
@@ -413,7 +429,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(menu).toHaveCSS('border-radius', '12px')
   await expect(menu).toHaveCSS('box-shadow', /inset/)
   await crop(menu, 'task-context-menu')
-  await crop(rename, 'element-menu-row')
+  // Native captures the full row, including both gutters outside the highlight.
+  if (reference) await page.screenshot({
+    path: join(captures, 'element-menu-row-dark.png'), scale: 'css', animations: 'disabled', caret: 'hide',
+    clip: { x: menuBox.x, width: menuBox.width, y: renameBox.y, height: renameBox.height }
+  })
   await rename.click()
   const renameField = page.getByTestId('rename-task-title-field')
   await expect(renameField).toBeVisible({ timeout: 5_000 })
@@ -824,15 +844,34 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(page.getByTestId('skills-page')).toHaveCount(0, { timeout: 5_000 })
   await returnToBoard(page)
 
-  // Settings' folder chooser in both themes, last: an open system panel blocks the window, so one
-  // that fails to close costs no other surface's capture.
+  if (!linux) {
+    // Exercise actual activation IPC after repeated board navigation. Leave one
+    // subscriber mounted while removing the other, then check both counts.
+    const probe = await page.evaluateHandle(() => {
+      const bridge = (globalThis.window as unknown as { playhouse: { onAppFocus(fn: () => void): () => void } }).playhouse
+      let retained = 0, removed = 0
+      const release = bridge.onAppFocus(() => { retained++ })
+      const unsubscribe = bridge.onAppFocus(() => { removed++ })
+      return { release, unsubscribe, counts: () => [retained, removed] }
+    })
+    try {
+      await refocusApp(app)
+      await expect.poll(() => probe.evaluate(value => value.counts())).toEqual([1, 1])
+      await probe.evaluate(value => value.unsubscribe())
+      await refocusApp(app)
+      await expect.poll(() => probe.evaluate(value => value.counts())).toEqual([2, 1])
+    } finally {
+      await probe.evaluate(value => { value.release(); value.unsubscribe() })
+      await probe.dispose()
+    }
+  }
+  expect(lifecycleWarnings, 'Repeated navigation must release focus listeners and pending icon updates.').toEqual([])
+  if (!linux) return
+  // GTK takes the saved appearance when the app starts.
   for (const theme of ['dark', 'light'] as const) {
     await applyTheme(app, playhouse, page, theme)
-    // GTK takes the saved appearance when the app starts.
-    if (linux) {
-      ({ app, page } = await relaunch(playhouse, app))
-      if (reference) await sizeWindow(app, page)
-    }
+    ;({ app, page } = await relaunch(playhouse, app))
+    if (reference) await sizeWindow(app, page)
     await showFolderChooser(app, page, playhouse, surface => captureScreenWindow(surface, theme))
     expect(playhouse.cli<{ appearance: string }>('settings', 'get').appearance).toBe(theme)
   }

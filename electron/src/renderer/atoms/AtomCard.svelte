@@ -79,7 +79,7 @@
         {#each menu as item (item.id)}
           <ContextMenu.Item class="ph-card-menu-item" data-destructive={item.destructive === true ? '' : undefined}
             data-testid={item.testID} title={item.title.replaceAll('…', '')} onSelect={() => raise('onMenu', item.id)}>
-            <span class="menu-icon"><PHIcon name={item.icon ?? 'circle'} size={13} /></span>
+            <span class="menu-icon"><PHIcon name={item.icon ?? 'circle'} /></span>
             <span>{item.title}</span>
           </ContextMenu.Item>
         {/each}
@@ -123,6 +123,8 @@
     box-shadow: inset 0 0 0 1px light-dark(#0003, #fff4), 0 8px 24px rgb(0 0 0 / 0.2); backdrop-filter: blur(20px);
     font: 13px var(--ph-font-system); color: var(--ph-color-primary); outline: none;
   }
+  :global(html[data-platform="darwin"][data-theme="dark"] .ph-card-menu) { background: rgb(31 31 31 / 0.98); }
+  :global(html[data-platform="darwin"]) .menu-icon { font-size: 11px; }
   :global(.ph-card-menu-item) {
     display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 4px;
     cursor: default; outline: none; user-select: none;

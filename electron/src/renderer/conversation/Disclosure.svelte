@@ -12,7 +12,7 @@
   import ActivityRow from './ActivityRow.svelte'
   import SubagentRow from './SubagentRow.svelte'
   import type { TranscriptStore } from './store.svelte'
-  import { callTokenDescription, groupCalls, tokenLine, workDuration, type ToolGroup } from './timeline'
+  import { hasCompletedAssistantResponse, callTokenDescription, groupCalls, tokenLine, workDuration, type ToolGroup } from './timeline'
 
   let { store, now }: { store: TranscriptStore; now: number } = $props()
 
@@ -66,7 +66,7 @@
     title="Shows progress messages and activity details." onclick={toggle}>
     {#if responding}
       <span class="working" data-testid="codex-working-duration">Working for {workDuration(seconds)}</span>
-    {:else if store.stopping || (seconds < 1 && !turn.some(row => row.phase === 'final_answer'))}
+    {:else if store.stopping || (seconds < 1 && !hasCompletedAssistantResponse(store.messages))}
       <span class="worked">Codex activity</span>
     {:else}
       <span class="worked" data-testid="codex-worked-duration">Worked for{seconds >= 1 ? ' ' + workDuration(seconds) : ''}</span>

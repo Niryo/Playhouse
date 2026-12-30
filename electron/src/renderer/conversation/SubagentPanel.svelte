@@ -28,7 +28,7 @@
 <div class="panel" data-testid="subagent-conversation-panel" role="group" aria-label={`${agent.title} conversation`}>
   <div class="header">
     <button type="button" class="back" data-testid="subagent-back-button" title="Return to the parent conversation"
-      onclick={() => store.closeSubagent()}><PHIcon name="arrow.left" size={12} /><span>Back</span></button>
+      onclick={() => store.closeSubagent()}><PHIcon name="arrow.left" size={13} /><span>Back</span></button>
     <span class="title">{agent.title}</span>
     <span class="grow"></span>
     <span class="read-only">Read only</span>
@@ -61,13 +61,13 @@
 <style>
   .panel { position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column; background: var(--ph-color-window); }
   .header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; }
-  .back { display: inline-flex; align-items: center; gap: 4px; border: 0; padding: 0; background: none; font: inherit; font-size: 13px; color: var(--ph-color-primary); cursor: pointer; }
+  .back { display: inline-flex; align-items: center; gap: 10px; border: 0; padding: 0; background: none; font: inherit; font-size: 13px; color: var(--ph-color-primary); cursor: pointer; }
   .title { font-size: 14px; font-weight: 600; color: var(--ph-color-primary); }
   .grow { flex: 1 1 auto; }
   .read-only { font-size: 11px; color: var(--ph-color-secondary); }
   .rule { height: 1px; background: color-mix(in srgb, var(--ph-color-primary) 8%, transparent); }
   .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-  .column { box-sizing: border-box; max-width: 820px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+  .column { box-sizing: content-box; max-width: 820px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; }
   .loading { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--ph-color-primary); }
   .spinner {
     width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--ph-color-secondary) 35%, transparent);

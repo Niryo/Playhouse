@@ -657,6 +657,8 @@ test('test_conversation_shows_subagent_delegation', async ({ playhouse }) => {
     await reveal(childRow(childThreadID))
     await childRow(childThreadID).click()
     await expect(agentWindow(page), 'An expanded finished agent row should open its conversation.').toBeVisible({ timeout: 5_000 })
+    // Reopening the finished child must restore its transcript in the read-only panel.
+    await expect(agentWindow(page).getByText('found the required profile').first()).toBeVisible({ timeout: 20_000 })
     await expectReadOnlyAgentWindow(page)
     await closeAgentWindow(page)
 

@@ -58,6 +58,11 @@
   let ownScroll = -1
 
   const blocks = $derived(store.timeline.blocks)
+  // Scrolling and resize measurements settle repeatedly against the same timeline.
+  const latestTurnIndex = $derived.by(() => {
+    const id = store.timeline.latestTurnStartID
+    return id ? blocks.findIndex(block => block.key === id) : -1
+  })
   let virtualizer: Virtualizer<HTMLElement, HTMLElement> | undefined
 
   // The trailing row (the question form) follows the blocks as one more virtual row.
@@ -99,8 +104,7 @@
   function measureFiller() {
     // An earlier page shown on its own doesn't hold the newest turn, so nothing is held open under it.
     if (!virtualizer || !pane || store.laterCount > 0) return 0
-    const id = store.timeline.latestTurnStartID
-    const index = id ? blocks.findIndex(block => block.key === id) : -1
+    const index = latestTurnIndex
     if (index < 0) return 0
     const start = virtualizer.measurementsCache[index]?.start
     if (start === undefined) return 0
@@ -159,8 +163,7 @@
       reportTop()
       return
     }
-    const id = store.timeline.latestTurnStartID
-    const index = id ? blocks.findIndex(block => block.key === id) : -1
+    const index = latestTurnIndex
     // A newest turn whose question is on an older page (longer than the page, so the page starts
     // with one of its replies) opens at its end.
     if (pinned === 'bottom' || index < 0 || blocks[index].message?.role !== 'user') target = pane.scrollHeight - pane.clientHeight
