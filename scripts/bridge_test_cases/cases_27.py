@@ -265,6 +265,7 @@ class BridgeTestCases27:
 
     # case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, its command-line tool and its bridge daemon are the new version; the running daemon is stopped and the next request starts a new one; the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
     def test_update_install_replaces_app_cli_and_daemon(self):
+        saved = self.assert_success(self.call_cli("task", "create", "--title", "Before upgrade", "--prompt", "Keep this draft")[0])
         fixture, environment = self.make_update_fixture()
         installed = Path(fixture["installedApp"])
         self.assertEqual(self.assert_success(self.call_cli("update", "check", extra_environment=environment)[0])["phase"], "available")
@@ -297,6 +298,8 @@ class BridgeTestCases27:
         self.assertFalse(self.process_is_running(daemon_before), "The installer should stop the old bridge daemon.")
         self.assertNotEqual(self.assert_success(self.call_cli("status")[0])["processID"], daemon_before)
 
+        task = self.assert_success(self.call_cli("task", "get", saved["id"])[0])
+        self.assertEqual((task["title"], task["savedPrompt"]), ("Before upgrade", "Keep this draft"))
         first = self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0])
         self.assertEqual(first["lastInstall"]["status"], "installed")
         self.assertEqual(first["lastInstall"]["notes"], "Faster boards and a new update button.")

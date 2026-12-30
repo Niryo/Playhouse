@@ -63,7 +63,10 @@ const bin = app.isPackaged ? (process.platform === 'darwin' ?
   join(process.resourcesPath, '../MacOS') : join(process.resourcesPath, 'bin')) : process.env.PLAYHOUSE_BIN
 if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory containing the Swift CLI and daemon')
 const appProfile = profile(root, packaged, appData,
-  testIdentity ? { ...process.env, PLAYHOUSE_ELECTRON_ID: testIdentity } : process.env, { testBuild: testIdentity !== undefined })
+  testIdentity ? { ...process.env, PLAYHOUSE_ELECTRON_ID: testIdentity } : process.env, {
+    testBuild: testIdentity !== undefined,
+    packagePath: app.getAppPath()
+  })
 const daemon = bridge(resolve(bin), appProfile)
 // A test build opens a debugging port its test names, so a test can drive the copy the update
 // installer reopened, which no test launched.

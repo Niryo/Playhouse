@@ -105,7 +105,7 @@ test('test_update_check_offers_signed_release_on_release_builds', { annotation: 
   // The window's automatic check at launch finds the release, here through the release's asset
   // list (GitHub's latest-release API) because the feed link fails.
   const manifestName = update.environment.PLAYHOUSE_E2E_UPDATE_FEED_URL.split('/').pop()!
-  expect(manifestName, "The Electron app reads its own feed, not the native app's.").toBe('playhouse-electron-release.json')
+  expect(manifestName, "Electron continues the native feed.").toBe('playhouse-release.json')
   const brokenLink = { ...update.environment, PLAYHOUSE_E2E_UPDATE_FEED_URL: update.environment.PLAYHOUSE_E2E_UPDATE_FEED_URL.replace(manifestName, 'missing.json') };
   ({ app, page } = await launch(playhouse, brokenLink))
   await expect(pill(page), 'A stable build should show the update button once its check finds 0.2.0.').toBeVisible({ timeout: 30_000 })
@@ -360,6 +360,7 @@ const INSTALL = 'test_update_install_replaces_app_cli_and_daemon'
 // case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, its command-line tool and its bridge daemon are the new version; the running daemon is stopped and the next request starts a new one; the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
 test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
+  const saved = playhouse.cli('task', 'create', '--title', 'Before upgrade', '--prompt', 'Keep this draft')
   // The installed copy is this window's app, so installing it stops this window's daemon.
   const update = await updates.make({ bundleIdentifier: playhouse.electronID })
   expect(playhouse.cliWith(update.environment, 'update', 'check').phase).toBe('available')
@@ -437,6 +438,8 @@ test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, upda
   record.finishedAt = '2026-01-01T00:00:00Z'
   writeFileSync(recordFile, JSON.stringify(record));
   ({ app, page } = await launch(playhouse, update.environment))
+  await expect(page.getByText('Before upgrade', { exact: true }).first()).toBeVisible()
+  expect(playhouse.cli('task', 'get', saved.id).savedPrompt).toBe('Keep this draft')
   await expect.poll(() => updateStatus(playhouse, update.environment).lastInstall !== undefined, { timeout: 5_000, message: 'The old install is still on record.' }).toBe(true)
   await page.waitForTimeout(5_000)
   await expect(notice(page), "A notice older than a day isn't shown.").toHaveCount(0)

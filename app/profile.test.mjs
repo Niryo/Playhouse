@@ -5,13 +5,21 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { bridgeSocket, profile } from './profile.mjs'
 
-// The packaged app's profile (profile.mjs): a release keeps its own identity, data folder and
-// bridge service, so installing it never opens or changes the native app's store; a test build
-// alone keeps the bridge it is given.
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ph-profile-')))
 const appData = join(root, 'Application Support')
 
-test('a packaged release uses its own data folder and service, separate from development', () => {
+test('stable macOS inherits the native board and daemon', { skip: process.platform !== 'darwin' }, t => {
+  const packagePath = process.env.PLAYHOUSE_CANDIDATE_ASAR
+  if (!packagePath) return t.skip("Requires a signed candidate")
+  const { request, env, socket } = profile(root, true, appData, {
+    PLAYHOUSE_BRIDGE_SERVICE_NAME: 'foreign.bridge', PLAYHOUSE_DATA_DIRECTORY: '/tmp/foreign'
+  }, { packagePath })
+  assert.deepEqual(request, { dataDirectory: join(appData, 'Playhouse') })
+  assert.equal(env.PLAYHOUSE_BRIDGE_SERVICE_NAME, 'com.playhouse.app.bridge')
+  assert.equal(socket, bridgeSocket('com.playhouse.app.bridge', 'darwin', {}, process.getuid()))
+})
+
+test('a packaged preview uses its own data folder and service, separate from development', () => {
   const { request, env } = profile(root, true, appData, {
     PLAYHOUSE_BRIDGE_SERVICE_NAME: 'com.playhouse.app.bridge', PLAYHOUSE_BRIDGE_SOCKET_PATH: '/tmp/native.sock'
   })
