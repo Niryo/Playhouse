@@ -681,11 +681,9 @@ Playhouse.render(h(PillPicker, { selected: "a", options: [{ value: "a", label: "
         logo = self.plugin_node(icons["tree"], "icon-asset-original")
         self.assertEqual((logo["props"]["asset"], logo["props"]["original"], logo["props"]["width"]), ("PlayhouseLogo", True, 50), "An Icon can draw an asset in its own colors.")
         self.assertNotIn("original", self.plugin_node(icons["tree"], "icon-asset")["props"], "A template asset leaves original unset.")
-        # The gallery names every PHIcon case's SF Symbol, in the enum's order, and the GTK app bundles a
-        # glyph for each whose width and height are the symbol's frame at 100 points.
+        # Pin the catalog's public order independently of the renderer and glyph files.
         playhouse = Path(__file__).resolve().parent.parent / "Playhouse"
-        enum = (playhouse / "UI/Neutral/PHIcon.swift").read_text().split("public var sfSymbolName", 1)[1].split("case .named", 1)[0]
-        symbols = re.findall(r'case \.\w+: "([^"]+)"', enum)
+        symbols = json.loads((playhouse.parent / "scripts/fixtures/icon-gallery.json").read_text())
         gallery = [node for node in self.plugin_nodes(self.plugin_node(icons["tree"], "icon-gallery")) if node["type"] == "Icon"]
         self.assertEqual([node["props"]["name"] for node in gallery], symbols, "The gallery shows every Playhouse icon once, in order.")
         self.assertEqual([node["props"]["label"] for node in gallery], symbols, "Each gallery icon is labelled with its SF Symbol name.")

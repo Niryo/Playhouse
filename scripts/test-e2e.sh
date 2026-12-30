@@ -63,16 +63,6 @@ python3 "${repository_root}/scripts/prune-test-artifacts.py" \
   --keep "$(basename "${test_output_dir}")"
 architecture="$(uname -m)"
 python3 "${repository_root}/scripts/check-test-parity.py"
-python3 "${repository_root}/scripts/check-electron-parity.py"
-python3 "${repository_root}/scripts/check-module-boundaries.py"
-python3 "${repository_root}/scripts/check-atom-composites.py"
-python3 "${repository_root}/scripts/check-icon-glyphs.py"
-python3 "${repository_root}/scripts/check-button-feedback.py"
-python3 "${repository_root}/scripts/check-hover-scrollers.py"
-python3 "${repository_root}/scripts/check-polling-loops.py"
-python3 "${repository_root}/scripts/check-e2e-locking.py"
-python3 "${repository_root}/scripts/check-artifact-pruning.py"
-python3 "${repository_root}/scripts/check-e2e-build-cache.py"
 report_phase build
 build_info="$(python3 "${repository_root}/scripts/prepare-e2e-build.py" \
   --root "${repository_root}" \
@@ -235,6 +225,33 @@ if (( ${#selected_cases[@]} > 0 )); then
   for selected_case in "${selected_cases[@]}"; do
     bridge_arguments+=(--case "${selected_case}")
   done
+fi
+
+# The self-update checks must distinguish a running window from its CLI. Use the
+# signed package for these cases and inspect the same package for artwork.
+package_cases=" test_service_reports_bridge_version test_update_installs_over_its_own_app_and_daemon test_update_restart_now_keeps_claude_turn_running test_update_restart_now_keeps_codex_turn_running "
+needs_package=0
+if (( ${#selected_cases[@]} == 0 )); then
+  needs_package=1
+else
+  for selected_case in "${selected_cases[@]}"; do
+    if [[ "$package_cases" == *" $selected_case "* ]]; then needs_package=1; fi
+  done
+fi
+if (( needs_package )); then
+  report_phase package
+  (
+    cd "$repository_root/app"
+    pnpm install --frozen-lockfile
+    node node_modules/electron/install.js
+    PLAYHOUSE_TEST_BUILD=1 pnpm build
+    PLAYHOUSE_BIN="$(dirname "$cli_path")" PLAYHOUSE_ELECTRON_TEST_ID="$e2e_bundle_identifier" \
+      CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --config electron-builder.cjs \
+      --mac --dir -c.directories.output="$test_output_dir/package"
+  )
+  packages=("$test_output_dir"/package/*/Playhouse.app)
+  [[ ${#packages[@]} == 1 && -x "${packages[0]}/Contents/MacOS/Playhouse" ]]
+  export PLAYHOUSE_TEST_PACKAGE="${packages[0]}"
 fi
 
 report_phase cases

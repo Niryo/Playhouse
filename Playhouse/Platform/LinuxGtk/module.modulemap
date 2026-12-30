@@ -1,5 +1,0 @@
-module CGtkPlayhouse [system] {
-    header "shim.h"
-    link "fontconfig"
-    export *
-}

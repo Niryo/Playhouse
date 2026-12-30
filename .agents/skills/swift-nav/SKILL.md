@@ -21,7 +21,7 @@ Examples:
 ```sh
 scripts/swift-nav.py outline Playhouse/Core/Bridge/BridgeCore.swift --depth 2
 scripts/swift-nav.py show Playhouse/Core/Bridge/BridgeCore.swift BridgeRequest.requiredInt
-scripts/swift-nav.py show Playhouse/Views/TaskConversationView.swift TaskConversationView.body
+scripts/swift-nav.py show Playhouse/Core/Bridge/UpdateCore.swift ReleaseBundleVerifier
 scripts/swift-nav.py refs ConversationManager
 ```
 

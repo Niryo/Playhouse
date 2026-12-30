@@ -1,4 +1,0 @@
-module CVtePlayhouse [system] {
-    header "shim.h"
-    export *
-}

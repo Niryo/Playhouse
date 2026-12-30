@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Update the installed playhouse-electron package in native arm64 Docker: the signed fixtures
-# scripts/build-linux-update-fixtures.sh --electron builds, the Electron window driven over its
+# scripts/build-linux-update-fixtures.sh builds, the Electron window driven over its
 # debugging port with the checkout's playwright-core, and the real pkexec and APT transaction.
 #
 # The suite is the whole update workflow (electron_update_workflow,
@@ -40,7 +40,7 @@ done
 [[ -f "$fixture/public/releases/download/v0.1.10/playhouse-electron_0.1.10_arm64.deb" ]]
 mkdir -p -- "$artifact_argument"
 artifacts="$(cd "$artifact_argument" && pwd)"
-playwright="$(cd "$root/electron" && node -p 'const fs = require("node:fs"), path = require("node:path")
+playwright="$(cd "$root/app" && node -p 'const fs = require("node:fs"), path = require("node:path")
 path.dirname(require.resolve("playwright-core/package.json", { paths: [fs.realpathSync("node_modules/playwright")] }))')"
 image="${PLAYHOUSE_LINUX_IMAGE:-playhouse-linux-dev}"
 if [[ -z "${PLAYHOUSE_LINUX_IMAGE:-}" ]]; then

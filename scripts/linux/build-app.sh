@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds this worktree's GTK app, CLI and daemon on Linux into its profile's build folder, gives
+# Builds this worktree's CLI and daemon on Linux into its profile's build folder, gives
 # them this worktree's identity (playhouse-identity.json) and links the profile's app path to them.
 # scripts/linux/run.sh and scripts/playhouse.sh call it; the caller has loaded the app profile.
 set -euo pipefail
@@ -17,15 +17,12 @@ exec 9>"${build_root}/build.lock"
 flock 9
 tar -C "${repository_root}" --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Playhouse Vendor |
   tar -C "${source_copy}" -xf -
-cp "${repository_root}/scripts/linux/Package.resolved" "${source_copy}/Playhouse/Package.resolved"
 
-options=(--package-path "${source_copy}/Playhouse" --scratch-path "${build_root}/swiftpm" --force-resolved-versions)
-for product in playhouse playhouse-cli playhouse-daemon; do
+options=(--package-path "${source_copy}/Playhouse" --scratch-path "${build_root}/swiftpm")
+for product in playhouse-cli playhouse-daemon; do
   swift build "${options[@]}" --product "${product}"
 done
 binaries="$(swift build "${options[@]}" --show-bin-path)"
 ln -sfn "${source_copy}/Playhouse/Resources/PluginRuntime" "${binaries}/PluginRuntime"
-bash "${repository_root}/scripts/linux/stage-desktop-assets.sh" "${source_copy}/Playhouse" \
-  "${binaries}/Assets" "${binaries}/Assets/AppIcon.png"
 playhouse_write_linux_build_identity "${binaries}"
 ln -sfn "${binaries}" "${PLAYHOUSE_PROFILE_APP_PATH}"

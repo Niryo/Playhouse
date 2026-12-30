@@ -19,18 +19,7 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ -z "${PLAYHOUSE_APP_PATH:-}" ]]; then
-  architecture="$(uname -m)"
-  xcodebuild build -quiet \
-    -project "${repository_root}/Playhouse.xcodeproj" \
-    -scheme Playhouse \
-    -configuration Debug \
-    -destination "platform=macOS,arch=${architecture}" \
-    -derivedDataPath "${derived_data}" \
-    CODE_SIGNING_ALLOWED=YES \
-    CODE_SIGN_IDENTITY=- \
-    ARCHS="${architecture}" \
-    ONLY_ACTIVE_ARCH=YES \
-    PLAYHOUSE_APP_BUNDLE_IDENTIFIER="${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.opencodescripted.${run_key}"
+  bash "$repository_root/scripts/build-bridge.sh" "$derived_data/Build/Products/Debug" "$PLAYHOUSE_PROFILE_BUNDLE_ID.e2e.opencodescripted.$run_key"
 fi
 test -x "${app_bundle}/Contents/MacOS/playhouse-cli"
 python3 "${repository_root}/scripts/prepare-e2e-fixture.py" --fixture-root "${fixture_root}"

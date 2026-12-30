@@ -1,136 +1,6 @@
 # Plugins
 
-A plugin is plain JavaScript that builds UI with React. A custom React
-renderer running in JavaScriptCore turns each commit into mutation ops. Swift
-applies them to an observable node tree, and SwiftUI draws that tree from
-native **atoms**. Plugins compose only atoms. Composites such as the task
-item, a board column's frame, the board's Agents info section, the Token Stats modal, the Skills
-page's header and gallery, the task header's repository chips and Add
-repository picker, the conversation composer's box and the board's Done
-archive exist only as native SwiftUI built from the same atoms
-(`Playhouse/Views/TaskItemView.swift`, `DoneArchivePanel` in
-`Playhouse/Views/DoneArchiveView.swift`,
-`KanbanColumnSection` in `Playhouse/Views/KanbanColumnSection.swift`,
-`ComposerView` in `Playhouse/Views/ComposerView.swift`, `AgentsInfoSection` in
-`Playhouse/Views/AgentsInfoView.swift`, `TokenStatsView` in
-`Playhouse/Views/TokenStatsView.swift`, `SkillsPageHeader` and
-`SkillGalleryView` in `Playhouse/Views/SkillGalleryView.swift`,
-`RepositoryChipsView` and `RepositoryPickerView` in
-`Playhouse/Views/RepositoryChipsView.swift`). The skill and rule editors'
-previews (`SkillMarkdownPreview` in `Playhouse/Views/SkillsPageView.swift`),
-the side chat's replies, the question form and the transcript's replies and
-progress notes are built from the `Markdown` atom, the app's one Markdown
-renderer; the transcript passes it a native-only `MarkdownTextHost` for its
-comments and side chats.
-
-| Path | What it is |
-| --- | --- |
-| `Playhouse/Core/Plugins/Runtime/` | PlayhouseCore, Foundation only: `PluginRuntime` (runs a plugin's script on a `ScriptEngine`; `JavaScriptCoreScriptEngine` is the macOS engine, under `#if canImport(JavaScriptCore)`), `PluginNodeTree` (ops → nodes), `AtomProps` (atom names and props), `AtomEvents` (where atoms send their events: a plugin's runtime or a native tree's `AtomEventHandlers`), `PluginRenderCommand` (`playhouse plugin render`), `PluginCommands` (the `/` commands a plugin exposes: their manifest, the handlers' results, `JavaScriptCommandHandler` and the daemon's `PluginHeadlessHost`). Also compiled into the bridge daemon. |
-| `Playhouse/Core/Plugins/Services/` | PlayhouseCore: plugin services and the built-in commands that run in the daemon. |
-| `Playhouse/Atoms/` | PlayhouseAtoms: the atoms' views, written with PlayhouseUI's names only (no `import SwiftUI`), and `AtomRegistry`, which maps each atom's props type to a builder that makes its view from the props the node stores. |
-| `Playhouse/Views/PluginCatalogView.swift` | `PluginSurface` (runs one script and renders its tree) and the Plugin Catalog window. |
-| `Playhouse/App/Plugins/Renderer/` | `AtomTreeBenchmark` (a development benchmark, see "Typed and dynamic props"). |
-| `Playhouse/Views/PluginHost/` | Installed plugins in the app: `PluginRegistry` (the plugins `plugin list` reports), `PluginSlot` (a placement's entry buttons and Add Plugin mode's "Add here" placeholder), `PluginInlineSlot` (a placement's inline plugins, rendered in place), `PluginHost` (the host calls, answered the same way for script and built-in plugins), `PluginSurfaceView` (a mounted script plugin with live props), its popover, modal, sidebar, page and inline presentations, and the mode's banner. |
-| `Playhouse/Views/BuiltInPlugins/` | The built-in plugins, written in Swift and compiled into the app (see "Built-in plugins"). |
-| `Playhouse/Resources/PluginRuntime/` | `prelude.js` (the React host config), `vendor/` (prebuilt react 18.3.1, react-reconciler 0.29.2, scheduler 0.23.2), `catalog/` (one page per atom, `TaskItem.js`, `AgentsInfo.js`, `TokenStats.js`, `SkillsPage.js`, `RepositoryChips.js`, `Composer.js`, `KanbanColumn.js`, `DoneArchive.js`, and their `sample-*.json` data). |
-
-`catalog/TaskItem.js` is a demo that copies `TaskItemView` atom for atom, so the
-catalog can show the two side by side. It is not a composite exposed to
-plugins. Change it whenever `TaskItemView` changes;
-`test_plugin_task_item_renders_from_atoms_like_native` compares the two.
-`catalog/AgentsInfo.js` does the same for `AgentsInfoSection`, including its
-collapsing title (the `Disclosure` atom); change it whenever that section
-changes. `test_plugin_agents_info_renders_from_atoms_like_native` compares
-those two. `catalog/TokenStats.js` does the same for `TokenStatsView`, the
-Token Stats modal's content, opened by the task item's token counter
-(`TokenCounterButton`, the same Button atom the card uses); the board still
-presents it as a sheet, and the raw input sheet it opens stays native. Change
-it whenever that modal changes; `test_plugin_token_stats_renders_from_atoms_like_native`
-compares those two. `catalog/SkillsPage.js` does the same for the Skills
-page's header (with its Skills | Rules | MCP tabs) and skill gallery
-(`SkillsPageHeader` and `SkillGalleryView`), opened by the Skills button
-(`SkillsButton`, beside the terminal button at the bottom of the task sidebar
-and in the composer of chats without one); `SkillsPageView`
-owns their state and keeps the delete and link confirmations, the editor and
-New Skill panels, and the Rules and MCP lists native. Change it whenever the
-header, tabs or gallery changes; `test_plugin_skills_page_renders_from_atoms_like_native`
-compares those two. `catalog/RepositoryChips.js` does the same for the task
-header's repository chips (`RepositoryChipsView`: one chip per repository,
-the first few in the row and the rest in a +N button's Popover) and the Add
-repository picker their GitHub button opens (`RepositoryPickerView`); the header
-presents the picker and each chip's settings as popovers, and the settings
-(with their branch menu when a repository has several worktrees) stay
-native. Change it whenever the chips or the picker change;
-`test_plugin_repository_chips_renders_from_atoms_like_native` compares those
-two. `catalog/Composer.js` does the same for `ComposerView`, the conversation
-composer's box: the editor, the attach button, the Skills button, the Plan
-and Goal buttons (an orange highlight while on, never both), Start
-Implementing, the provider menu, the model button with its popover, the
-schedule button and the send, stop, continue or schedule control. Its toolbar
-is two row Stacks, the actions and then the provider, model and send; the native
-box sets them side by side while both fit at their natural widths and otherwise
-puts the second on a row of its own under the first (a narrow chat sidebar),
-which the catalog's copy, shown at a fixed width, never needs. The
-conversation (`TaskConversationView.composer`) derives a `ComposerModel` and
-`ComposerActions` and passes the notices, images, queued follow-ups and goal
-row above the box as the view's native `header`, and the schedule popover's
-content as its native `scheduleContent`. Change `ComposerView` and
-`Composer.js` together; `test_plugin_composer_renders_from_atoms_like_native`
-compares them. `catalog/KanbanColumn.js` does the same for `KanbanColumnSection`, a board
-column's header (status dot, title, count, the Backlog's Add button, which an
-empty Backlog moves, pulsing, into its empty state), Blocked
-notice, empty state and the Waiting Response column's tint (a second Panel
-washing the column in its accent); the column's cards stay native `TaskCardView`s passed in
-as content. Change it whenever the column's frame changes;
-`test_plugin_kanban_column_renders_from_atoms_like_native` compares the two.
-`catalog/DoneArchive.js` does the same for `DoneArchivePanel`, the board's
-Done archive: its title and close button, the search on a rounded fill (a
-`plain` TextField on a decorated Stack), then the empty message or the lazy
-list of rows, each a Button opening its task beside the same pull request
-Button and Link atoms the task item uses. The board presents it in a
-`SidePanel` atom, opened by the header's archive button (`DoneArchiveButton`),
-and asks for the next 40 tasks when the list's `onEndReached` fires; it owns
-the loaded pages and the search and derives a `DoneArchiveModel`. Change it
-whenever the archive changes; `test_plugin_done_archive_renders_from_atoms_like_native`
-compares the two.
-
-Plugins present UI the same three ways the board does, each a controlled
-atom whose first child is what it is presented over: `Modal` (a sheet over
-the window, which Escape dismisses through `onDismiss`; the board's Token
-Stats modal), `Page` (slides in over all of its first child; the built-in Scheduled
-Tasks page) and `SidePanel` (slides in over one edge; the Done archive). The
-owner closes a Page or SidePanel with its own control, as the board's Back
-and close buttons do. A Page with `replace` takes its first child's place at
-once instead, with no slide, and the first child neither shows nor takes input
-while it shows (an open task over the board). The visible child sizes the atom.
-GTK keeps a replacing Page's first child built and skips its layout until Back,
-avoiding the cost of rebuilding a large view such as the board. A Page or SidePanel keeps an empty AppKit view behind what it covers so
-accessibility hit tests reach its controls (without one the board's archive
-rows took clicks but XCUITest couldn't find them), and a SidePanel orders its
-panel ahead of the covered view, so its controls stay reachable even when
-that view is one accessibility group (a plugin's base Stack with `group`). On a Modal or SidePanel, `width` (and a Modal's `height`) sizes what it
-presents, not the atom: those keys are its own props there, not the common
-frame props. A Popover's `width` likewise sizes only its content, never its
-anchor. The board presents those three through the same
-atom views (`atomModal`, `atomPage` and `atomSidePanel`).
-
-Smaller native views are also built straight from atoms, with no catalog
-copy because they have no state or layout a plugin would need to match: the
-board's header, worktree notice and Rename Task sheet (`KanbanBoardView.swift`), and in the
-conversation the notices above the composer, the queued follow-ups, the
-pending comment count, the active goal row, the comment hover card, the
-recall, goal, compaction, provider-switch and chat page rows, and the
-changes sidebar's merge notice (`TaskConversationView.swift`).
-
-Each composite reads a display model that is already derived
-(`TaskItemModel`, `AgentsInfoModel`, `TokenStatsModel`, `SkillsPageModel`,
-`RepositoryChipsModel`, `RepositoryPickerModel`, `ComposerModel`, `KanbanColumnModel`,
-`DoneArchiveModel`), so the JavaScript copy
-formats nothing the native one doesn't.
-
-The app build does not run npm. `scripts/vendor-react.sh` is the one-time
-script that copies the prebuilt files into `vendor/`. Rerun it only to change
-the pinned versions.
+Plugins compose atoms in JavaScript using React. The daemon runs the plugin through ScriptEngine and sends its node tree to the Svelte renderer. See app/src/renderer/atoms for controls, app/src/renderer/plugins for hosting and app/src/renderer/catalog for examples. Keep sample compositions in Playhouse/Resources/PluginRuntime/catalog aligned with the app. Run scripts/vendor-react.sh when changing the runtime vendor versions.
 
 ## Writing a plugin
 
@@ -250,70 +120,9 @@ and dark appearance; `#RRGGBB` is the same in both. Weights are `regular`,
 | `ResizeHandle` | `axis` (`h` default: drags left and right; `v`: up and down); an invisible strip to drag a border by, as wide (or for `v` as tall) as its common `width` (`height`), which shows the resize cursor and holds it for the whole drag, so the pointer can leave the strip; draw the border itself with a `Stack`. The terminal panel's and the chat sidebar's edges are this atom | `onDrag(translation)`: the points moved along its axis since the drag began; `onDragEnd()`, also when the strip goes away mid-drag | |
 | `DatePicker` | `date` (required, seconds since 1970), `components` (`dateTime` default, `date`, `time`), `min` (the earliest date it takes, seconds since 1970); a field-style date and time control whose parts the reader edits with the keyboard or the arrows, with no visible label (give it a `label`). The composer's schedule uses it | `onChange(date)`, in seconds since 1970 | |
 
-### Composites: compose, don't add
+### Composites
 
-Every view in `Playhouse/Views` (the board, the conversation, the settings,
-Skills, Rules and MCP pages, the plugin host and catalog), and the app's
-ordinary UI (the Plugins menu, the terminal panel's chrome, the updater's
-settings and release notes), is composed of these atoms and styled only
-through their props. A Linux port reimplements the atoms once and every
-composite follows. `scripts/check-atom-composites.py` enforces it: it rejects
-raw views an atom stands for (`PHText`, `PHHStack`, `PHVStack`, `PHZStack`,
-`PHButton`, shapes, images, labels, spacers, dividers and the standard
-controls), styling modifiers (`.font`, `.padding`, `.frame`, `.background`,
-`.foregroundStyle`, `.overlay`, `.clipShape`, `.opacity`, `.lineLimit`,
-`.buttonStyle`, shadows, materials, tooltips and hover pointers) and raw
-colors there, with a short allowlist naming each native exception and why. It
-runs as an app build phase, in `scripts/test-e2e.sh` and in CI. Behavior stays
-native around the atoms: gestures, drag and drop, keyboard handling, focus,
-alerts and sheets, animations, geometry reading, the transcript's scroll
-engine and the native views atoms don't draw (the text editors, the terminal
-and the Monaco diff, framed by an enclosing `Stack`).
-
-Compose; don't add atoms. A reusable piece of UI is a native Swift helper
-that builds a tree of atoms (a tool-call row is a row `Stack` of an `Icon` or
-`Spinner`, `Text`s and a capsule `Stack` holding a `Text`; a chat bubble is a
-filled, rounded `Stack` around `Markdown`; a form row is a row `Stack` of a
-`Text`, a `Spacer` and a control), never a new atom. When a composite needs a
-style an atom lacks, add the prop to that atom (as `maxWidth`, `frameAlign`,
-the edge paddings, `decorative`, `layoutPriority`, a Stack's `axis: "z"`,
-`material`, `clip`, `shadow` and `onHover`, a Text's `selectable` and `strikethrough`, a
-TextField's `secure`, `multiline`, `onEscape`, `focusRequest` and
-`horizontalArrows`, and a
-Segmented's `style` were added). Add an atom only for a behavior, event or
-platform capability no combination of atoms can express: `ResizeHandle` (a
-drag gesture that reports its translation and holds the resize cursor) and
-`DatePicker` (the platform's date and time field) are the two the composites
-needed.
-
-Native composition props used by the converted views:
-
-- `Stack` uses `lazy` for a lazily loaded column, `layout: "form"` for a grouped
-  settings form and `layout: "section"` with an optional `sectionTitle` for its
-  sections. `topCorners` limits rounding to the top edge, `hitSurface` includes
-  empty space in hit testing, and `textSize` and `textColor` set inherited
-  typography.
-- `Text` and `Icon` accept platform fonts such as `caption` and `headline`
-  through `textStyle`. `Icon` also accepts `secondaryColor` and
-  `secondaryOpacity` for a second symbol layer. `Label` accepts `lineLimit`.
-  Native Swift can pass an already decoded attachment to `AtomImage`.
-- `Scroll` takes `axis: "horizontal"` or `"both"`. Set `directContent` on a
-  vertical scroll view to keep the caller's layout in place of the atom's
-  column. These modes leave insets and scroll positioning to the caller.
-- `TextField` accepts `controlSize` and a multiline `lineLimit`. Native Swift
-  can keep an external focus binding or supply a formatted value.
-  `Toggle` and `Segmented` can display their label with `showsLabel`.
-- The Plugins menu composes native command items with `Button` and `Toggle`
-  using `style: "menuItem"` and submenus with `Menu` using `style: "submenu"`.
-  Menu entries can display informational text, and `style: "automatic"`
-  retains the platform's standard pull-down button in ordinary views.
-- Settings' General and System Prompts tabs use `AtomTabs`, a native-only
-  atom-layer view that is not in `AtomType`. On macOS it is SwiftUI's tab
-  view, which the Settings window draws as its toolbar (window chrome no
-  plugin surface can host). On GTK it is a row of `Button`s, each a column
-  `Stack` of an `Icon` over a `Text` (the chosen one accent-colored on a
-  `primary` 0.08 fill, radius 6), above a `Divider` and the chosen tab's
-  content, so a plugin builds the same row from those atoms.
+Compose existing atoms for common patterns. Keep plugin props in sync with the renderer and document new capabilities with catalog examples.
 
 ### Defaults
 
@@ -363,12 +172,6 @@ shorthand for a common composition of smaller atoms, is fine when the
 composition is very common, as long as those smaller atoms stay exposed and
 can do everything it does; build its view from their views and say in its
 row of the table above and on its catalog page which atoms it stands for. Its view passes its type to
-`atomCommon` (or applies `atomHighlight` itself) and its case says whether it
-`isContainer`, so Debug ▸ Highlight Native Atoms outlines it: containers in
-orange, leaves in green, with its type name on hover. The overlay is
-debug-only; it shows where atoms are used, so plain SwiftUI left inside a
-composite shows as a gap.
-
 ## Installed plugins
 
 Users add plugins through Add Plugin mode. It is turned on from Plugins ▸ Add
@@ -890,12 +693,6 @@ whole commit before any of it applies. Each `create` and
 stores the decoded structs, so rendering never decodes (see "Typed and
 dynamic props"). An invalid prop is reported with its path and what
 is wrong, for example `<PillPicker> has an invalid prop: options.0.label: missing`. Every
-`PluginNode` is observed on its own, so an op redraws only the SwiftUI view
-of the node it changes. For example, toggling a label sends one `text` op,
-and only that `Text` re-renders.
-
-Timer callbacks run inside `batchedUpdates` too, so one tick commits once.
-
 ### Typed and dynamic props
 
 A `PluginNode` holds its props one of two ways (`PluginNodeProps`):

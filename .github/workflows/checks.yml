@@ -1,0 +1,17 @@
+name: Checks
+on: [push, pull_request]
+jobs:
+  checks:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g pnpm@10.28.2
+      - run: python3 scripts/check-test-parity.py
+      - run: pnpm --dir app install --frozen-lockfile
+      - run: pnpm --dir app check
+      - run: pnpm --dir app test:wire
+      - run: pnpm --dir app build
+      - run: bash scripts/build-bridge.sh

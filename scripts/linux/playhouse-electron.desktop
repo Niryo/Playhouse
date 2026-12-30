@@ -1,10 +1,10 @@
 [Desktop Entry]
-Name=Playhouse Electron
+Name=Playhouse
 Comment=Manage tasks and coding-agent conversations
 Exec=playhouse-electron
 Icon=com.playhouse.electron
 Type=Application
 Categories=Development;
 StartupNotify=true
-StartupWMClass=Playhouse Electron
+StartupWMClass=Playhouse
 Terminal=false
