@@ -87,7 +87,13 @@
   }
   // Folders among the task's roots that are Git repositories: the empty heading names them.
   let gitRoots = $state<string[]>([])
-  let restoringPaths = $state<string[]>([])
+  // Undefined until the saved selection is known. Keep the preview until the board
+  // supplies worktrees, then discard it so removing the last chip stays effective.
+  let restoringPaths = $state<string[]>()
+  $effect(() => {
+    if (task?.worktrees.length) restoringPaths = []
+  })
+  const awaitingSelection = $derived(isNew && !task?.worktrees.length && restoringPaths === undefined)
   $effect(() => {
     const roots = task?.worktrees.length ? [] : task?.workspaceRoots ?? []
     if (!roots.length) { gitRoots = []; return }
@@ -95,7 +101,7 @@
   })
   /** emptyConversationRepositoryNames: the task's repositories, else its roots that are repositories. */
   const repositoryNames = $derived(task?.worktrees.length ? task.worktrees.map(record => folderName(record.repositoryPath))
-    : restoringPaths.length ? restoringPaths.map(folderName) : gitRoots.map(folderName))
+    : restoringPaths?.length ? restoringPaths.map(folderName) : gitRoots.map(folderName))
   /** showsEmptyConversationAddRepositoryPrompt: with no repository selected, the empty state offers to add one. */
   const addsRepository = $derived(!repositoryNames.length && task?.status !== 'Done')
   /** safetyNotice: the task's roots that aren't one of its repository worktrees, in root order. */
@@ -486,6 +492,7 @@
 {/snippet}
 
 {#snippet emptyConversation()}
+  {#if !awaitingSelection}
   <!-- The conversation's empty state (TaskConversationTranscriptView). -->
   <div class="empty" data-testid="empty-conversation" role="group" aria-label="Empty conversation">
     <!-- emptyConversationPlaceholder: the repositories' names as its heading, then the add prompt or the provider's. -->
@@ -503,6 +510,7 @@
     </div>
     <div class="empty-space"></div>
   </div>
+  {/if}
 {/snippet}
 
 {#snippet skillsButton()}

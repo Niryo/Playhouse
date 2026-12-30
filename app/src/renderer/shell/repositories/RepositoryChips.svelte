@@ -94,9 +94,11 @@
       void loadRecent()
       if (isNew && settings?.lastSelectedRepositories.length && task.worktrees.length === 0) {
         restoring(await window.playhouse.gitFolders(settings.lastSelectedRepositories).catch(() => []))
-        await run({ op: 'repository.restore', taskID: task.id, repositoryPaths: settings.lastSelectedRepositories }, "Couldn't add repository")
-        restoring([])
+        const restored = await run({ op: 'repository.restore', taskID: task.id, repositoryPaths: settings.lastSelectedRepositories }, "Couldn't add repository")
+        if (!restored?.worktrees.length) restoring([])
         void loadRecent()
+      } else if (isNew) {
+        restoring([])
       }
     })()
   })
