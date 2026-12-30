@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { join, resolve } from 'node:path'
 import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
-import { agentWindow, closeAgentWindow } from './support/b-conversation'
+import { agentWindow, closeAgentWindow, expectReadOnlyAgentWindow } from './support/b-conversation'
 import { openMcpPage } from './support/mcp'
 import { expect, test, type Playhouse } from './support/playhouse'
 import { returnToBoard } from './support/transcript'
@@ -355,10 +355,12 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   await attachElementScreenshot(agentRow, RECOVERY, 'opencode-10-subagent-row')
   // The row opens the subagent's own work, read from its child session.
   await agentRow.getByTestId('subagent-row-chevron').click()
-  await expect(agentWindow(page), "The row's arrow opens the subagent's window.").toBeVisible({ timeout: 10_000 })
+  await expect(agentWindow(page), "The row's arrow opens the subagent panel.").toBeVisible({ timeout: 10_000 })
   await expect(agentWindow(page).locator('[data-testid^="assistant-message-"][aria-label="The README is at the repository root."]').first(),
-    "The subagent's window loads its history from the child session and shows its answer.").toBeVisible({ timeout: 20_000 })
-  await expect(agentWindow(page).getByText('Loading agent conversation…'), "The subagent's window finished loading.").toHaveCount(0)
+    "The subagent panel loads its history from the child session and shows its answer.").toBeVisible({ timeout: 20_000 })
+  await expect(agentWindow(page).getByText('Loading agent conversation…'), "The subagent panel finished loading.").toHaveCount(0)
+  await expectReadOnlyAgentWindow(page)
+  await expect(agentWindow(page)).toHaveAccessibleName(/Explore.* conversation/i)
   await attachScreenshot(page, RECOVERY, 'opencode-10-subagent-history')
   const subagent = playhouse.cli('conversation', 'subagent-history', taskID, '--activity', JSON.stringify(agentActivity))
   const subagentMessages: any[] = subagent.messages ?? []

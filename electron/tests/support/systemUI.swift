@@ -148,6 +148,16 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
             return windows.contains {
                 $0[kCGWindowOwnerPID as String] as? Int == Int(pid) && $0[kCGWindowLayer as String] as? Int == Int(CGWindowLevelForKey(.popUpMenuWindow))
             }
+        case "help-windows":
+            let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+            return windows.compactMap { window -> [String: CGFloat]? in
+                guard window[kCGWindowOwnerPID as String] as? Int == Int(pid),
+                      let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                      let x = bounds["X"], let y = bounds["Y"],
+                      let width = bounds["Width"], let height = bounds["Height"],
+                      width >= 40, (14...55).contains(height) else { return nil }
+                return ["x": x, "y": y, "width": width, "height": height]
+            }
         case "pop-up-menu":
             let menu = try popUpMenu()
             return ["menu": try frame(menu), "rows": try children(menu).map { row in

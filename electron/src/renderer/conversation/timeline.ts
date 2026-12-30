@@ -151,7 +151,7 @@ const canGroup = (first: ConversationActivity, second: ConversationActivity) =>
  * TaskConversationView.hasCompletedAssistantResponse (without the provider-turn check): the newest
  * user turn already has its final answer.
  */
-function hasCompletedAssistantResponse(messages: ConversationMessage[]): boolean {
+export function hasCompletedAssistantResponse(messages: ConversationMessage[]): boolean {
   let start = -1
   for (let index = messages.length - 1; index >= 0; index--) if (startsUserTurn(index, messages)) { start = index; break }
   return messages.slice(start + 1).some(message => message.role === 'assistant' && message.phase === 'final_answer')

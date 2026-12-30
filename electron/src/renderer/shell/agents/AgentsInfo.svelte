@@ -88,5 +88,11 @@
 <style>
   /* Under the sidebar's spacer: expanding grows the section upward. The 12 points below it are the
      native slot's Add Plugin placeholder, empty outside Add Plugin mode. */
+  /* The native login panel uses controlAccentColor even in a tinted board window. */
+  :global(html[data-platform="darwin"]) .bottom :global(button:has([data-atom="Panel"])) { --ph-color-accent: var(--ph-system-accent); }
   .bottom { margin-top: auto; display: flex; flex-direction: column; align-items: stretch; padding-bottom: 12px; }
+  :global(html[data-platform="darwin"]) .bottom :global([data-testid$="-account"]) {
+    -webkit-font-smoothing: antialiased;
+    -webkit-text-stroke-width: 0;
+  }
 </style>
