@@ -10,6 +10,8 @@ jobs:
           node-version: 24
       - run: npm install -g pnpm@10.28.2
       - run: python3 scripts/check-test-parity.py
+      - name: Check task store schema and migrations
+        run: swift test --package-path Playhouse --filter ModelStoreTests
       - run: pnpm --dir app install --frozen-lockfile
       - run: pnpm --dir app check
       - run: pnpm --dir app test:wire

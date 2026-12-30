@@ -9,6 +9,8 @@
 //   release-tool sign <release-info.json>
 //       Prints the signed manifest of the file's exact bytes, with the private
 //       key in PLAYHOUSE_RELEASE_PRIVATE_KEY.
+//   release-tool verify <manifest.json> <base64-public-key>
+//       Prints the signed release information after authenticating the manifest.
 
 import CryptoKit
 import Foundation
@@ -44,6 +46,18 @@ case "keygen":
     ]))
 case "public-key":
     print(privateKey().publicKey.rawRepresentation.base64EncodedString())
+case "verify":
+    guard arguments.count == 3,
+          let data = FileManager.default.contents(atPath: arguments[1]),
+          let manifest = try? JSONDecoder().decode([String: String].self, from: data),
+          let payload = Data(base64Encoded: manifest["payload"] ?? ""),
+          let signature = Data(base64Encoded: manifest["signature"] ?? ""),
+          let rawKey = Data(base64Encoded: arguments[2]),
+          let key = try? Curve25519.Signing.PublicKey(rawRepresentation: rawKey),
+          key.isValidSignature(signature, for: payload) else {
+        fail("Invalid release manifest or signature.")
+    }
+    FileHandle.standardOutput.write(payload)
 case "sign":
     guard arguments.count == 2 else { fail("Use: release-tool sign <release-info.json>") }
     guard let payload = FileManager.default.contents(atPath: arguments[1]) else { fail("Can't read \(arguments[1]).") }
