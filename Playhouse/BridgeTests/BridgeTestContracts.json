@@ -640,6 +640,10 @@
     "expectation": "A data directory holding only SwiftData stores of earlier releases (Playhouse-v2.store with its WAL and the older Playhouse.store) opens as an empty GRDB task store: CLI/XPC reads list no tasks, a new task saves to Playhouse-v3.sqlite, the SwiftData files stay byte-for-byte unchanged and no import snapshot is written; the visible app opens such a directory on an empty board and saves a new task there."
   },
   {
+    "id": "test_version_13_tasks_gain_completion_dates",
+    "expectation": "Opening a version 13 board without board_tasks.completedAt adds the column before the first task read. The CLI and the visible board keep the existing Backlog task with its original title and no completion date."
+  },
+  {
     "id": "test_legacy_artifact_store_gains_source_urls",
     "expectation": "A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview."
   },
