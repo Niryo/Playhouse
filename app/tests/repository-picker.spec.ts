@@ -541,6 +541,17 @@ test('test_new_task_remembers_last_selected_repositories', async ({ playhouse })
   // heading is seen while they are still on their way rather than after they landed.
   const allocationLock = await holdRepositoryAllocationLock(playhouse, fixture.secondary)
   const heading = el('empty-conversation-repository-title')
+  // Polling the final heading misses brief empty states before and after attachment.
+  const history = await page.evaluateHandle(() => {
+    const titles = new Set<string>()
+    const observer = new MutationObserver(() => {
+      const title = document.querySelector('[data-testid="empty-conversation-repository-title"]')
+      if (title) titles.add(title.textContent ?? '')
+      if (document.querySelector('[data-testid="empty-conversation-add-repository-button"]')) titles.add('Add repository')
+    })
+    observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+    return { observer, titles }
+  })
   try {
     await openNewTaskConversation(page)
     await expect(el('conversation-repository-search'), 'Saved repositories should apply without opening the picker.').toHaveCount(0)
@@ -556,6 +567,11 @@ test('test_new_task_remembers_last_selected_repositories', async ({ playhouse })
   await expect(el('conversation-repository-badge-secondary')).toBeVisible({ timeout: 10_000 })
   await expect(el('conversation-repository-badge-primary')).toBeVisible({ timeout: 10_000 })
   await expect(heading).toHaveAttribute('aria-label', 'secondary · primary')
+  expect(await history.evaluate(({ observer, titles }) => {
+    observer.disconnect()
+    return [...titles]
+  })).toEqual(['secondary · primary'])
+  await history.dispose()
   const firstTask = newestBoardTask(playhouse)
   const firstTaskID = firstTask.id as string
   const firstRepositories = firstTask.repositoryWorktrees as Record<string, any>[]
