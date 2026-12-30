@@ -333,7 +333,12 @@
     if (!text.trim()) return
     c.typed('', false)
     c.focusRequest++
-    void bubbles.send(text, restored => { if (!c.draft.trim()) c.typed(restored, false) })
+    const recalled = pages.recalled
+    pages.recalled = []
+    void bubbles.send(text, recalled.map(page => page.id), restored => {
+      if (!c.draft.trim()) c.typed(restored, false)
+      for (const page of recalled) pages.recall(page)
+    })
   }
 </script>
 

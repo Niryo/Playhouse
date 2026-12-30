@@ -676,7 +676,7 @@ export interface Bridge {
   /** The chat's open parallel pages, oldest first (chat bubble list). */
   chatBubbles(): Promise<ChatBubble[]>
   /** Asks on a new parallel page beside the chat (chat bubble send). */
-  sendChatBubble(message: string): Promise<Outcome<ChatBubble | null>>
+  sendChatBubble(message: string, contextPages: string[]): Promise<Outcome<ChatBubble | null>>
   /** Closes a finished parallel page into the chat at its placeholder (chat bubble close). */
   closeChatBubble(bubbleID: string): Promise<Outcome<boolean>>
   /** Token Stats' reads for a task, or one finished turn of it (task token-usage, task token-waste). */

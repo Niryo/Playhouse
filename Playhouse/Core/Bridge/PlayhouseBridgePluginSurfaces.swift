@@ -461,7 +461,7 @@ extension PlayhouseBridgeRuntime {
         let events = PlayhouseEvents.stream { _, origin in origin == nil || origin?.dataDirectory == request.dataDirectory }
         let forward = Task { @MainActor in
             for await event in events {
-                if event.name == PlayhouseEventName.pullRequestMerged, taskID == nil || event.payload["taskID"]?.string == taskID {
+                if event.name == PlayhouseEventName.pullRequestMerged || event.name == PlayhouseEventName.taskDone, taskID == nil || event.payload["taskID"]?.string == taskID {
                     _ = await session.emit(PluginEvent(event))
                 }
                 reload()

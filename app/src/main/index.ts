@@ -767,7 +767,7 @@ if (primary) app.whenReady().then(() => {
   ipcMain.handle('chat-page-turns', event => { authorize(event); return daemon.panels.chatPageTurns() })
   ipcMain.handle('chat-page', (event, pageID) => { authorize(event); return daemon.panels.chatPage(pageID) })
   ipcMain.handle('chat-bubbles', event => { authorize(event); return daemon.panels.chatBubbles() })
-  ipcMain.handle('send-chat-bubble', (event, message) => { authorize(event); return daemon.panels.sendChatBubble(message) })
+  ipcMain.handle('send-chat-bubble', (event, message, pages) => { authorize(event); return daemon.panels.sendChatBubble(message, pages) })
   ipcMain.handle('close-chat-bubble', (event, bubbleID) => { authorize(event); return daemon.panels.closeChatBubble(bubbleID) })
   ipcMain.handle('conversation-runtime', event => {
     authorize(event)

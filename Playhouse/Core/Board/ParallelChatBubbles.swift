@@ -78,6 +78,7 @@ extension ConversationManager {
     package func sendInParallel(
         text: String,
         imageDataURLs: [String] = [],
+        contextPageIDs: [String] = [],
         onBubbleCreated: (ParallelChatBubbleRecord) -> Void = { _ in },
         onUpdate: @escaping (ConversationUpdate) -> Void = { _ in },
         onUserInput: @escaping (ConversationUserInputRequest) async -> Void = { _ in }
@@ -92,7 +93,7 @@ extension ConversationManager {
         Self.bumpVisibleRevision(chat.id)
         return try await send(
             taskID: bubble.id, text: text, imageDataURLs: imageDataURLs,
-            startsNewChatPage: true, onUpdate: onUpdate, onUserInput: onUserInput
+            contextPageIDs: contextPageIDs, startsNewChatPage: true, onUpdate: onUpdate, onUserInput: onUserInput
         )
     }
 

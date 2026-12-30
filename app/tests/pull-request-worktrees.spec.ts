@@ -350,7 +350,7 @@ const dependentTaskPrompt = 'Start the next step.'
 const settledAfterTurn = ['Review', 'Waiting Response']
 
 const DEPENDENCIES = 'test_task_dependencies_start_after_all_pull_requests_merge'
-// case-contract: test_task_dependencies_start_after_all_pull_requests_merge | A task waits in Backlog while any linked pull request on its prerequisite remains unmerged, even after another pull request has merged. Refreshing the final merge starts the dependent exactly once with its saved description and persists its dependency claim while the prerequisite stays in Review. The board refresh shows the green checkmark on the prerequisite and the dependent leaves Backlog without clicking the checkmark. A closed unmerged pull request still prevents readiness and the checkmark, even if the prerequisite is moved to Done.
+// case-contract: test_task_dependencies_start_after_all_pull_requests_merge | A task waits in Backlog while any linked pull request on its prerequisite remains unmerged, even after another pull request has merged. Refreshing the final merge starts the dependent exactly once with its saved description and persists its dependency claim while the prerequisite stays in Review. The board refresh shows the green checkmark on the prerequisite and the dependent leaves Backlog without clicking the checkmark. Done satisfies dependencies even with open or closed PRs. Confirming Done closes open PRs independently of one task.done event and a single dependent start.
 test('test_task_dependencies_start_after_all_pull_requests_merge', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.ghFixture([])
@@ -403,24 +403,44 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', { annotation:
 
   const abandoned = createClaudeTask('Abandoned prerequisite')
   const stillWaiting = createClaudeTask('Wait for abandoned prerequisite')
-  for (const number of [731, 733]) playhouse.cli('task', 'pr', 'link', abandoned, '--url', `https://github.com/playhouse-test/linked/pull/${number}`)
+  const config = join(playhouse.root, 'done-monitor.json')
+  writeFileSync(config, JSON.stringify({
+    name: 'Done monitor', workingDirectory: dirname(primary), intervalSeconds: 60,
+    action: { kind: 'script', text: '"$PLAYHOUSE_CLI" monitor notify "$PLAYHOUSE_MONITOR_ID" --message "Done"' }, stopCondition: { kind: 'script', text: 'exit 1' },
+    eventTrigger: { name: 'task.done', fields: { taskID: abandoned } }
+  }))
+  const monitor = playhouse.cli('monitor', 'create', '--config', config).id
+  writeState(playhouse, heads + '731=merged\nhead.open=734\n')
+  for (const number of [731, 733, 734]) playhouse.cli('task', 'pr', 'link', abandoned, '--url', `https://github.com/playhouse-test/linked/pull/${number}`)
   playhouse.cli('task', 'dependency', 'add', stillWaiting, '--on', abandoned)
   playhouse.seedTaskStatus('Review', [abandoned])
   // The board shows the prerequisite where it was moved, with both of its links: a Backlog card
   // already holds them, unseen until the pointer is over it.
   const review = el('column-review')
   await expect(review.getByTestId(`task-card-${abandoned}`)).toBeVisible({ timeout: 10_000 })
-  await expect(review.getByTestId(`task-pr-link-${abandoned}-731`)).toBeVisible()
-  const closed = review.getByTestId(`task-pr-link-${abandoned}-733`)
+  await el(`task-pr-list-button-${abandoned}`).click()
+  await expect(el(`task-pr-link-${abandoned}-731`)).toBeVisible()
+  const closed = el(`task-pr-link-${abandoned}-733`)
   await expect(closed).toBeVisible()
   await expect(closed).toHaveAttribute('data-accessibility-value', 'closed', { timeout: 15_000 })
   await expect(el(`task-complete-merged-pr-${abandoned}`)).toHaveCount(0)
   expect(playhouse.cli('task', 'dependency', 'list', stillWaiting).waiting).toBe(true)
   await attachScreenshot(page, DEPENDENCIES, 'closed-unmerged-pull-request-keeps-the-dependent-waiting')
-  playhouse.cli('task', 'move', abandoned, 'Done', '--allow-unmerged')
-  expect(record(playhouse, abandoned).status).toBe('Done')
-  expect(record(playhouse, stillWaiting).status).toBe('Backlog')
-  expect(playhouse.claudePrompts(claude)).toEqual([dependentTaskPrompt])
+  await page.keyboard.press('Escape')
+  await expect(closed).toHaveCount(0)
+  await dragToDone(page, review.getByTestId(`task-card-${abandoned}`))
+  const confirm = alertNamed(page, 'This task has an unmerged pull request')
+  await expect(confirm).toContainText('close all open linked pull requests')
+  await attachElementScreenshot(confirm, DEPENDENCIES, 'confirm-close-on-done')
+  await confirm.getByRole('button', { name: 'Mark Done Anyway' }).click()
+  await expect.poll(() => record(playhouse, abandoned).status).toBe('Done')
+  await expect.poll(() => playhouse.cli('task', 'get', abandoned).linkedPullRequests
+    .find((pr: { number: number }) => pr.number === 734)?.isPullRequestClosed).toBe(true)
+  await expect.poll(() => settledAfterTurn.includes(record(playhouse, stillWaiting).status), { timeout: 60000 }).toBe(true)
+  playhouse.cli('task', 'move', abandoned, 'Done')
+  playhouse.cli('schedule', 'tick')
+  await expect.poll(() => playhouse.cli('monitor', 'history', monitor).length).toBe(1)
+  expect(playhouse.claudePrompts(claude)).toEqual([dependentTaskPrompt, dependentTaskPrompt])
 })
 
 const MISSING = 'test_task_pr_status_survives_missing_worktree'

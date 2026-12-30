@@ -221,11 +221,12 @@ export function panels(call: Call, stream: Stream) {
      * Send in parallel: resolves once the bubble exists (bubble_created); its turn keeps running
      * on this connection, so the bubble answers while the chat goes on.
      */
-    sendChatBubble(message: string): Promise<Outcome<ChatBubble | null>> {
+    sendChatBubble(message: string, contextPages: string[] = []): Promise<Outcome<ChatBubble | null>> {
       return outcome(() => new Promise<ChatBubble | null>((resolve, reject) => {
         if (!shortText(message, 1_000_000) || !message.trim()) throw Error('Invalid message')
         let created = false
-        stream('chat.bubble.send', { message, deferImages: true, deferToolCalls: true }, (type, payload) => {
+        if (!Array.isArray(contextPages) || contextPages.length > 50 || !contextPages.every(id => shortText(id, 256))) throw Error('Invalid pages')
+        stream('chat.bubble.send', { message, contextPages, deferImages: true, deferToolCalls: true }, (type, payload) => {
           if (type !== 'bubble_created' || created) return
           created = true
           resolve(chatBubble(payload) ?? null)

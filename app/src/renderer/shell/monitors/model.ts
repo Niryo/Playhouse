@@ -10,7 +10,7 @@ import type { TreeBuilder } from '../board/model'
  */
 
 /** PlayhouseEventName.names: the app events a monitor can follow, and `*` for all of them. */
-export const appEvents = ['task.created', 'task.updated', 'task.deleted', 'task.statusChanged', 'task.pullRequestMerged',
+export const appEvents = ['task.created', 'task.updated', 'task.deleted', 'task.statusChanged', 'task.done', 'task.pullRequestMerged',
   'app.focus', 'app.launched', 'plugin.stateChanged', 'agent.finished']
 export const allEvents = '*'
 export const providers = [{ id: 'codex', name: 'Codex' }, { id: 'claude', name: 'Claude' }, { id: 'opencode', name: 'OpenCode' }] as const
