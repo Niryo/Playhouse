@@ -39,7 +39,7 @@ extension BoardTaskManager {
                 let tasks = try Row.fetchCursor(db, sql: """
                     SELECT id, title FROM board_tasks
                     WHERE statusRawValue = ? AND scheduleKindRawValue IS NOT ? AND legacyStandaloneChatMarker IS NOT 1
-                    ORDER BY createdAt DESC, id
+                    ORDER BY completedAt DESC, createdAt DESC, id
                     """, arguments: [status, schedule])
                 var titles: [String] = []
                 var remaining: [String] = []

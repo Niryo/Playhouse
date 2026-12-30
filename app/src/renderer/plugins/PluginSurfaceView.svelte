@@ -70,7 +70,10 @@
         fillHeight: name === 'companion' || (name === 'plugin' && ownsPageScroll) }
     })
     const content = (common: Record<string, unknown>) => node('Stack', { spacing: 12, align: 'leading', ...common }, [slot('plugin')])
-    const body = () => ownsPageScroll
+    const autoHeight = plugin.presentation === 'popover' && !plugin.height
+    const body = () => autoHeight
+      ? content({ fillWidth: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset })
+      : ownsPageScroll
       ? content({ fillWidth: true, fillHeight: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset })
       : node('Scroll', { fillWidth: true, fillHeight: true }, [content({ fillWidth: true, paddingX: inset, paddingTop: inset / 2, paddingBottom: inset })])
     const children: PluginNode[] = inPlace ? [content({ fillWidth: true, paddingX: inset })] : [
@@ -79,7 +82,7 @@
         ? node('Stack', { axis: 'h', spacing: 0, fillWidth: true, fillHeight: true, clip: true }, [body(), ...(companion ? [node('Divider', {}), slot('companion')] : [])])
         : body()
     ]
-    return node('Stack', { spacing: 0, align: 'leading', group: true, testID: `plugin-surface-${plugin.id}`, fillWidth: true, ...(inPlace ? {} : { fillHeight: true }) }, children)
+    return node('Stack', { spacing: 0, align: 'leading', group: true, testID: `plugin-surface-${plugin.id}`, fillWidth: true, ...(inPlace || autoHeight ? {} : { fillHeight: true }) }, children)
   })
 
   const issues = $derived(surface.ended ? [surface.ended] : surface.errors)

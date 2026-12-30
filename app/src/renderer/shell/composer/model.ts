@@ -45,7 +45,7 @@ export type ComposerModel = {
   provider: { title: string; value: string; label: string; help: string; enabled: boolean; items: ComposerItem[]; installItems?: ComposerItem[]; color?: string }
   /** Undefined while no provider is installed: the Install AI provider button stands alone. */
   model?: {
-    name: string; effort: string; label: string; open: boolean; models: ComposerItem[]
+    name: string; effort: string; label: string; open: boolean; models: ComposerItem[]; refreshing?: boolean
     effortChoices: { value: string; label: string }[]; selectedEffort: string
   }
   /** Shown where the conversation can be scheduled; its popover's content is native. */
@@ -67,6 +67,7 @@ export type ComposerActions = {
   provider(id: string): void
   toggleModelPicker(): void
   dismissModelPicker(): void
+  refreshModels?(): void
   selectModel(id: string): void
   selectEffort(value: string): void
   toggleSchedule(): void
@@ -180,7 +181,7 @@ function providerMenu(b: TreeBuilder, model: ComposerModel, on: ComposerActions)
  * `customModel` adds the custom model ID field under the models, which scroll past five.
  */
 export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['model']>,
-  on: Pick<ComposerActions, 'toggleModelPicker' | 'dismissModelPicker' | 'selectModel' | 'selectEffort'>,
+  on: Pick<ComposerActions, 'toggleModelPicker' | 'dismissModelPicker' | 'selectModel' | 'refreshModels' | 'selectEffort'>,
   options: { prefix?: string; customModel?: { text: string; change: (text: string) => void } } = {}): PluginNode {
   const prefix = options.prefix ?? ''
   const effortTitle = picker.effortChoices.find(choice => choice.value === picker.selectedEffort)
@@ -210,6 +211,9 @@ export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['m
     ], () => on.toggleModelPicker(), ['onPress']),
     b.node('Stack', { axis: 'v', spacing: 0, align: 'leading', padding: 13, paddingX: 5, fillWidth: true }, [
       ...list,
+      ...(on.refreshModels ? [b.node('Button', { testID: 'refresh-models', disabled: picker.refreshing, fillWidth: true }, [
+        b.node('Text', { text: picker.refreshing ? 'Refreshing…' : 'Refresh models', color: 'accent' })
+      ], () => on.refreshModels?.(), ['onPress'])] : []),
       b.node('Stack', { paddingY: 8, fillWidth: true }, [b.node('Divider', {})]),
       b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: `${prefix}selected-model-effort` }),
       b.keyed(`${prefix}model-effort-slider`, 'StepSlider', { options: picker.effortChoices, selected: picker.selectedEffort, testID: `${prefix}model-effort-slider`, label: 'Model effort' },

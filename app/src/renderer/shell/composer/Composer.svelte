@@ -348,7 +348,7 @@
       },
       model: awaitingInstall ? undefined : {
         name: c.modelName, effort: effortTitles[c.effort], label: `Model: ${c.modelName}, effort: ${effortTitles[c.effort]}`, open: c.pickerOpen,
-        models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === pickerModel, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
+        refreshing: c.refreshing, models: c.models.map(option => ({ id: option.id, title: option.name, checked: option.id === pickerModel, help: `Select ${option.name}`, testID: `model-option-${option.id}` })),
         effortChoices: c.offeredEfforts.map(value => ({ value, label: effortTitles[value] })), selectedEffort: pickerEffort
       },
       schedule: hasSchedule ? { on: !!armed, help: '', open: false } : undefined,
@@ -369,6 +369,7 @@
       provider: id => void (id.startsWith('install:') ? c.installProvider(id.slice('install:'.length)) : c.switchProvider(id)),
       toggleModelPicker: () => void c.togglePicker(),
       dismissModelPicker: () => void c.closePicker(),
+      refreshModels: () => void c.loadModels(),
       selectModel: id => c.selectModel(id),
       selectEffort: value => c.selectEffort(value),
       toggleSchedule: () => {},

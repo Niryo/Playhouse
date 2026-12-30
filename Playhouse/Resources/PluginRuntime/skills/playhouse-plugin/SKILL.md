@@ -29,7 +29,7 @@ message, for any the request leaves open. Don't guess:
   - `taskItem`: the bottom row of each task's card on the board, beside
     its pull request controls once the task has started. Room for an icon or a short label.
 - **Presentation**: how it opens. Pick one of:
-  - `popover`: anchored to the button. Best for small tools.
+  - `popover`: anchored to the button. Best for small tools. Width defaults to 320 points. Omit height to fit the header, padding and content as results load or text wraps. The popover scrolls when it runs out of space. Set height for a fixed size.
   - `modal`: a sheet.
   - `sidebar`: a panel that slides in from the right.
   - `page`: a full page over the board or the conversation.

@@ -42,9 +42,9 @@ extension BoardTaskManager {
             try pool.read { db in
                 try Row.fetchAll(db, sql: """
                     SELECT id, title, statusRawValue FROM board_tasks
-                    WHERE scheduleKindRawValue IS NOT ? AND legacyStandaloneChatMarker IS NOT 1
+                    WHERE statusRawValue != ? AND scheduleKindRawValue IS NOT ? AND legacyStandaloneChatMarker IS NOT 1
                     ORDER BY title COLLATE NOCASE, id
-                    """, arguments: [TaskScheduleKind.recurring.rawValue]).compactMap { row in
+                    """, arguments: [TaskStatus.done.rawValue, TaskScheduleKind.recurring.rawValue]).compactMap { row in
                     guard let candidateID = UUID.fromColumn(try row.decode(forColumn: "id")), !excluded.contains(candidateID) else { return nil }
                     let title: String = try row.decode(forColumn: "title")
                     guard query.isEmpty || title.localizedCaseInsensitiveContains(query)

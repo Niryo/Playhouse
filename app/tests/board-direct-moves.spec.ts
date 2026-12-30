@@ -20,7 +20,7 @@ async function expectStableFrame(card: Locator, message: string) {
   expect(await card.boundingBox(), message).not.toBeNull()
 }
 
-// case-contract: test_waiting_and_blocked_tasks_move_directly_to_review_and_done | A task in Waiting Response moves straight to Done, and a Blocked task moves to Review or straight to Done, through the CLI and on the board: Waiting Response and Blocked cards offer Move to Done in their context menu, Blocked cards also offer Move to Review, a Blocked card dragged onto the Review column lands in Review, and a Blocked card dragged onto the Done drawer lands in Done; a Backlog card offers neither and a Backlog task is still rejected for both moves and keeps its status. Moving a Waiting Response task to Done while its blocking question's turn still runs is rejected as still running, shown on the board in a Couldn't move task to Done alert, and keeps the task in Waiting Response with its worktree in place; once the turn finishes, Move to Done reaches Done and removes the task's clean Playhouse worktree as a move from Review does. Moving a Blocked task to Review clears its blocked reason and plays Glass; moving one to Done clears it too. Each move persists across a fresh CLI/XPC read, and a task already in Done is returned unchanged.
+// case-contract: test_waiting_and_blocked_tasks_move_directly_to_review_and_done | A task in Waiting Response moves straight to Done, and a Blocked task moves to Review or straight to Done, through the CLI and on the board: Waiting Response and Blocked cards offer Move to Done in their context menu, Blocked cards also offer Move to Review, a Blocked card dragged onto the Review column lands in Review, and a Blocked card dragged onto the Done drawer lands in Done; a Backlog card offers neither and a Backlog task is still rejected for both moves and keeps its status. Moving a Waiting Response task to Done while its blocking question's turn still runs is rejected as still running, shown on the board in a Couldn't move task to Done alert, and keeps the task in Waiting Response with its worktree in place; once the turn finishes, Move to Done reaches Done and removes the task's clean Playhouse worktree as a move from Review does. Moving a Blocked task to Review clears its blocked reason and plays Glass; moving one to Done clears it too. Each move persists across a fresh CLI/XPC read, and a task already in Done is returned unchanged. Finishing an older reopened task puts it first on fresh archive reads.
 test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('status-transition-ui')
@@ -163,10 +163,14 @@ test('test_waiting_and_blocked_tasks_move_directly_to_review_and_done', async ({
   // Beyond the native case: the archive loads 40 rows at a time, the next page as its end
   // scrolls into view, and searches titles, then conversations.
   const archived = Array.from({ length: 41 }, (_, index) => playhouse.createTaskFixture(`Archived filler ${index + 1}`, { roots: [alternate] }))
-  playhouse.seedTaskStatus('Done', archived)
+  playhouse.seedTaskStatus('Review', archived)
+  for (const id of archived) playhouse.cli('task', 'move', id, 'Done')
+  playhouse.seedTaskStatus('Review', [archived[0]])
+  playhouse.cli('task', 'move', archived[0], 'Done')
   await page.getByTestId('done-archive-button').click()
   const list = page.getByTestId('done-archive-list')
   await expect(list, 'The archive loads its first page of 40 rows.').toHaveAttribute('data-accessibility-value', '40 tasks loaded', { timeout: 10_000 })
+  await expect(list.locator('[data-testid^="done-archive-task-"]').first()).toHaveAttribute('data-testid', `done-archive-task-${archived[0]}`)
   await expect(page.getByTestId(`done-archive-task-${archived[40]}`), 'The newest Done task leads the archive.').toBeVisible()
   await expect(page.getByTestId(`done-archive-task-${waitingTaskID}`), 'The oldest Done tasks wait for the next page.').toHaveCount(0)
   await list.hover()

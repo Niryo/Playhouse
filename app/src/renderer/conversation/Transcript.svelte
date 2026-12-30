@@ -209,6 +209,12 @@
   }
 
   /** The message at the top of the view (or the nearest one above a row without one), for the page labels. */
+  let jumpIndex = $state(-1)
+  function jumpToStart() {
+    if (jumpIndex < 0) return
+    pinned = undefined
+    virtualizer?.scrollToIndex(jumpIndex, { align: 'start' })
+  }
   let topFrame = 0
   function reportTop() {
     cancelAnimationFrame(topFrame)
@@ -217,6 +223,7 @@
       // A row still counts as the top one while the margin kept above a pinned row shows (row(atOrAbove: offsetY + latestTurnMargin + 1)).
       const top = pane.scrollTop + latestTurnMargin + 1
       const item = virtualizer.getVirtualItems().find(entry => entry.end > top)
+      jumpIndex = item && item.start < pane.scrollTop - 1 && blocks[item.index]?.message ? item.index : -1
       if (!item) return
       for (let index = item.index; index >= 0; index--) {
         const id = blocks[index]?.message?.id
@@ -369,6 +376,9 @@
 </script>
 
 <div class="frame" role="presentation" onwheel={wheeled} onpointerdown={readerInput} onkeydown={readerInput} onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}>
+{#if jumpIndex >= 0}
+  <button class="jump" data-testid="jump-message-start" onclick={jumpToStart}>↑ Message start</button>
+{/if}
 <div class="scroll" bind:this={pane} data-testid={testID} role="group" aria-label="Conversation"
   aria-busy={store.watching || store.turnActive} data-accessibility-value={store.summary} onscroll={scrolled} tabindex="-1"
   style:padding-left={inset ? `${inset}px` : undefined}>
@@ -406,6 +416,7 @@
 {/if}
 
 <style>
+  .jump { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 4; background: var(--ph-color-panel); color: var(--ph-color-primary); border: 1px solid #8885; border-radius: 16px; padding: 4px 10px; font-size: 11px; cursor: pointer; box-shadow: 0 2px 6px #0002; }
   .frame { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
   .scroll { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; outline: none; scrollbar-width: none; }
   .scroll::-webkit-scrollbar { display: none; }

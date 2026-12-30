@@ -17,6 +17,8 @@
   import Alert, { type AlertModel } from '../../shell/Alert.svelte'
   import { TreeBuilder } from '../../shell/board/model'
   import type { ComposerEdit, PluginUIActions } from '../host'
+  import PluginSurfaceBox from '../PluginSurfaceBox.svelte'
+  import { surfaceSize } from '../registry.svelte'
   import PluginSurfaceView from '../PluginSurfaceView.svelte'
 
   let { task, pluginID, close }: { task: Task; pluginID: string; close: () => void } = $props()
@@ -138,7 +140,15 @@
   {#if plugin?.valid}
     <div class="surface">
       {#key draftState?.draftSignature}
-        <PluginSurfaceView {plugin} draft taskID={task.id} props={surfaceProps} {actions} />
+        {#if plugin.presentation === 'popover'}
+          <div class="preview-popover">
+            <PluginSurfaceBox {...surfaceSize(plugin)}>
+              <PluginSurfaceView {plugin} draft taskID={task.id} props={surfaceProps} {actions} />
+            </PluginSurfaceBox>
+          </div>
+        {:else}
+          <PluginSurfaceView {plugin} draft taskID={task.id} props={surfaceProps} {actions} />
+        {/if}
       {/key}
     </div>
     {#if isComposerPlugin}
@@ -160,6 +170,7 @@
 <style>
   .preview { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; background: var(--ph-color-window); }
   .rule { height: 1px; flex-shrink: 0; background: color-mix(in srgb, var(--ph-color-primary) 10%, transparent); }
+  .preview-popover { overflow: auto; }
   .surface { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .surface > :global(*) { flex: 1 1 auto; min-height: 0; }
   .empty { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-align: center; padding: 16px; }
