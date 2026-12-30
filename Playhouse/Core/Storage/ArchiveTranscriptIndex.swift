@@ -205,7 +205,7 @@ struct ArchiveTranscriptIndex: Sendable {
             let start = cursor
             let batch = try pool.read { db in
                 let after = start == nil ? "" : "AND (turn_id, id) > (?, ?)"
-                let args = [taskID] + (start.map { [$0.turn, $0.message] } ?? [])
+                let args: [String] = [taskID] + (start.map { [$0.turn, $0.message] } ?? [])
                 return try Row.fetchAll(db, sql: """
                     SELECT turn_id, id, json_extract(payload, '$.text') AS text
                     FROM conversation_messages WHERE task_id = ? \(after)
