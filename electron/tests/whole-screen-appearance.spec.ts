@@ -357,6 +357,10 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     const archive = await page.getByTestId('done-archive-button').boundingBox()
     expect(archive?.width).toBe(54)
     expect(archive?.height).toBe(38)
+    const glyph = await frame(page.getByTestId('done-archive-button').locator('[data-icon="archivebox"]'))
+    expect(glyph.y + glyph.height / 2 - archive!.y).toBeCloseTo(19.5, 1)
+    await expect(newTask).toHaveCSS('border-radius', '5px')
+    await expect(newTask).toHaveCSS('font-variation-settings', /wght.*560/)
   }
   await crop(page.getByTestId('done-archive-button'), 'element-done-archive-icon')
   // A Backlog card, whose Send arrow keeps its place without heightening its time row; the
@@ -376,6 +380,8 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(account).toHaveAttribute('aria-label', 'codex-fixture@example.com Plus', { timeout: 30_000 })
   if (!linux) {
     await expect(account).toHaveAttribute('data-shown-text', 'codex-fixture…ple.com Plus')
+    await expect(account).toHaveCSS('letter-spacing', '-0.075px')
+    await expect(page.getByTestId(`task-title-${ids.wording}`).locator('[data-atom="Text"]')).toHaveCSS('translate', '0.5px')
     const lines = await page.getByTestId(`task-title-${ids.wording}`).evaluate(title => {
       const node = title.querySelector('[data-atom="Text"]')!.firstChild!
       const words = new Map<number, string[]>()
@@ -612,8 +618,11 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
       const menuFrame = opened.menu
       expect(menuFrame.x >= within.x && menuFrame.x + menuFrame.width <= within.x + within.width && menuFrame.y >= opened.title.y + opened.title.height - 2,
         `The ${title} menu ${JSON.stringify(menuFrame)} opens below its title ${JSON.stringify(opened.title)} inside ${JSON.stringify(within)}.`).toBe(true)
+      // Keep the original display pixels for matched-scale comparison of AppKit surfaces.
+      if (reference && !linux) captureScreen(menuFrame, join(captures, '..', title.toLowerCase() + '-menu-display.png'), 'display')
       const bitmap = captureScreen(menuFrame, reference ? join(captures, `${title.toLowerCase()}-menu-dark.png`) : undefined)
       if (title === 'Plugins') {
+        if (!linux && reference) expect(menuFrame.width).toBe(416)
         // Add Plugin Mode and Plugin Catalog read from one inset; every built-in plugin's row leads with its icon, then its title.
         const plugins = ['Changes — Conversation sidebar', 'Pull request mode — Task card', 'Pull requests — Task card',
           'Agents info — Main sidebar bottom', 'Scheduled Tasks — Main sidebar', 'Built-in Commands — Headless (slash commands only)']
@@ -662,7 +671,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const tooltipPixels = popupPixels(captureScreen(tooltip, reference ? join(captures, 'chat-tooltip-dark.png') : undefined), [], linux ? 0 : 1)
   expectNoBlackCorners(tooltipPixels.corners, "The Chat row's help tag")
   // The native case reads the display's own pixels for this, not averaged ones.
-  const tag = captureScreen(tooltip, undefined, 'display')
+  const tag = captureScreen(tooltip, reference && !linux ? join(captures, '..', 'chat-tooltip-display.png') : undefined, 'display')
   const levels = Array.from({ length: tag.width * tag.height }, (_, index) => Math.max(...tag.rgba.subarray(index * 4, index * 4 + 3))).sort((a, b) => a - b)
   expect(levels[Math.floor(levels.length / 2)], "The Chat row's help tag is dark in dark appearance.").toBeLessThan(110)
   expect(popupPixels(tag).peak, "The Chat row's help tag text is near white.").toBeGreaterThanOrEqual(225)
@@ -706,6 +715,7 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const bubble = page.locator('[data-testid^="user-message-"][aria-label="Ask a structured question."]')
   await expect(bubble, "The question's bubble shows.").toBeVisible({ timeout: 10_000 })
   expect((await bubble.boundingBox())!.width).toBe(620)
+  if (!linux) expect(Math.round((await bubble.boundingBox())!.height)).toBe(73)
   await crop(bubble, 'element-user-bubble')
   // Answering ends the turn; then the whole conversation reads from its first message.
   const blue = page.getByTestId('ai-question-option-question-1-Blue')
@@ -790,6 +800,12 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   await expect(page.getByTestId('model-picker-popover').getByRole('separator')).toHaveCSS('height', '1px')
   expect(picker.width).toBe(320)
   expect((await frame(page.getByTestId('model-picker-popover').getByRole('button').first())).height).toBe(32)
+  if (!linux) {
+    const firstModel = page.getByTestId('model-picker-popover').getByRole('button').first()
+    await expect(firstModel).toBeFocused()
+    await expect(firstModel).toHaveCSS('outline-style', 'solid')
+    await expect(firstModel).toHaveCSS('outline-width', '3px')
+  }
   const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
   if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })
   await page.getByTestId('model-picker-menu').click()

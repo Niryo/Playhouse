@@ -132,4 +132,6 @@
   .menu-icon { display: inline-flex; width: 18px; justify-content: center; color: var(--ph-color-accent); }
   :global(.ph-card-menu-item[data-highlighted]) .menu-icon { color: inherit; }
   :global(.ph-card-menu-item[data-highlighted]) { background: var(--ph-color-accent); color: var(--ph-color-on-accent); }
+  :global(html[data-platform="darwin"] .ph-card-menu-item) { gap: calc(6px + var(--ph-glyph-nudge)); -webkit-text-stroke-width: 0.065px; }
+  :global(html[data-platform="darwin"]) .menu-icon { filter: drop-shadow(0.2px 0 currentColor); }
 </style>
