@@ -211,7 +211,7 @@
     if (result.reason === 'unmerged_pull_requests') {
       alert = {
         title: 'This task has an unmerged pull request',
-        message: "The pull request hasn't been merged. Marking this task Done removes its worktree and keeps its branch.",
+        message: "Marking this task Done will close all open linked pull requests, remove its worktrees and keep its branches.",
         buttons: [
           { title: 'Mark Done Anyway', role: 'destructive', help: 'Mark Done Anyway', action: () => void move(task, 'Done', { ...options, allowUnmergedPullRequests: true }) },
           { title: 'Cancel', role: 'cancel', help: 'Cancel marking this task Done' }
@@ -222,7 +222,7 @@
         title: 'Discard uncommitted changes?', message: result.message,
         buttons: [
           { title: 'Discard Changes and Mark Done', role: 'destructive', testID: 'discard-changes-confirm-button', help: 'Discard uncommitted changes and mark this task Done',
-            action: () => void move(task, 'Done', { allowUnmergedPullRequests: true, allowDiscardingUncommittedChanges: true }) },
+            action: () => void move(task, 'Done', { ...options, allowDiscardingUncommittedChanges: true }) },
           { title: 'Cancel', role: 'cancel', testID: 'discard-changes-cancel-button', help: 'Keep the worktree and leave this task in Review' }
         ]
       }

@@ -459,7 +459,7 @@ test('test_task_pr_link_registers_pull_request_for_worktree_branch', async ({ pl
 })
 
 const BY_URL = 'test_task_pr_link_by_url_without_worktree'
-// case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header shows it beside the repository chips in a chip like theirs that shows the GitHub repository's name without its owner, `linked`, as text before its #N link, one chip per repository holding each of that repository's URL-linked pull requests. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and `--allow-unmerged` moves it to Done. A confirmed merge stays a single event when its linked record moves onto a worktree, and a closed unmerged link emits no merge event.
+// case-contract: test_task_pr_link_by_url_without_worktree | `task pr link <task-id> --url <pr-url>` with no `--worktree` or `--repo` links any GitHub pull request to the task by its URL alone, reading it from GitHub without a checkout, and `task get` lists it under linkedPullRequests with its repository (owner/name), number and head branch while no worktree holds it; a URL that isn't a GitHub pull request is rejected as invalid_argument and one GitHub can't find fails, each leaving the task unchanged, and linking the same URL again keeps one record. `task pr status` lists it as linkOnly with its checks and health read from GitHub by URL (red for failing checks), and one GitHub reports closed is listed closed; `task pr conflicts` names a conflicting one as owner/name#N. The task card shows it as a #N link valued by that health, and the task header shows it beside the repository chips in a chip like theirs that shows the GitHub repository's name without its owner, `linked`, as text before its #N link, one chip per repository holding each of that repository's URL-linked pull requests. `task repository add-worktree --existing-branch <branch>` checks out the branch origin already has, tracking it, with no new branch, and the link-only pull request of that repository and branch moves onto the new worktree so one record remains, after which the header links it inside that worktree's chip; linking a pull request whose repository and branch match a worktree the task already has attaches it to that worktree at once. `task pr unlink` removes a link-only pull request and refuses one a worktree holds. Moving the task to Done is refused while a link-only pull request is unmerged, naming it, and cancelling leaves it unchanged. Confirmation (--allow-unmerged) closes open links only and a failure prevents Done. A confirmed merge stays a single event when its linked record moves onto a worktree, and a closed unmerged link emits no merge event.
 test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
@@ -624,7 +624,30 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
   expect([refused.status, refused.code]).toEqual([1, 'invalid_transition'])
   expect(refused.message).toContain('#736')
   expect(refused.message).not.toContain('#731')
-  const done = playhouse.cli('task', 'move', taskID, 'Done', '--allow-unmerged')
+  const card = page.getByTestId(`task-card-${taskID}`)
+  const confirmation = alertNamed(page, 'This task has an unmerged pull request')
+  const closes = () => logLines(playhouse.env.PLAYHOUSE_E2E_GH_CALL_LOG).filter(line => line.startsWith('close '))
+  await dragToDone(page, card)
+  await expect(confirmation).toContainText('close all open linked pull requests')
+  await attachScreenshot(page, BY_URL, 'confirm-close')
+  await confirmation.getByRole('button', { name: 'Cancel' }).click()
+  expect(record(playhouse, taskID).status).toBe('Review')
+  expect(closes()).toEqual([])
+  const mergedState = states + '731=merged\n735=merged\n'
+  writeState(playhouse, mergedState + '736.fail-close=true\n')
+  await dragToDone(page, card)
+  await confirmation.getByRole('button', { name: 'Mark Done Anyway' }).click()
+  const failure = alertNamed(page, "Couldn't move task to Done")
+  await expect(failure).toContainText('close failed')
+  expect(record(playhouse, taskID).status).toBe('Review')
+  expect(existsSync(worktree.worktreePath)).toBe(true)
+  await failure.getByRole('button', { name: 'OK' }).click()
+  writeState(playhouse, mergedState)
+  await dragToDone(page, card)
+  await confirmation.getByRole('button', { name: 'Mark Done Anyway' }).click()
+  await expect.poll(() => record(playhouse, taskID).status).toBe('Done')
+  expect(closes()).toEqual(['close 736', 'close 736'])
+  const done = record(playhouse, taskID)
   expect(done.status).toBe('Done')
   expect(((done.linkedPullRequests ?? []) as Row[]).map(row => row.number), 'The Done task keeps its link-only pull request listed.').toEqual([736])
   await openMonitors(page)

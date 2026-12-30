@@ -102,7 +102,7 @@ package enum CLICommandCatalog {
         command("task prompt", "<task-id> --text <prompt> --status \"In Progress\" --submitted true", "Save a task's description and start the task with it.", board),
         command("task start", "<task-id>", "Start a Backlog task now with its saved description, as the Send button on its board card does.", board),
         command("task move", "<task-id> <Backlog|In Progress|Blocked|Waiting Response|Review|Done> [--allow-unmerged]",
-                "Move a task to another column. Done archives it and removes its worktrees; --allow-unmerged allows that with an unmerged pull request.", board),
+                "Move a task to another column. Done archives it and removes its worktrees; --allow-unmerged closes open linked pull requests before archiving.", board),
         command("task move", "<task-id> Done --discard-changes", "Move a task to Done although its worktrees have uncommitted changes, discarding them.", task),
         command("task move", "<task-id> Done --skip-merge-check",
                 "Move a task to Done on the merges already shown for its pull requests, as the merged checkmark on its card does, without asking GitHub again.", internalUse),
