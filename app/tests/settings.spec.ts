@@ -55,6 +55,7 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
   const page = await app.firstWindow()
   await expect(page.getByTestId('board-title')).toBeVisible()
 
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase())).toBe('#1e1e1e')
   // A launch with no folder asks where the repositories are.
   const promptTitle = page.getByTestId('suggestions-folder-prompt-title')
   const promptButton = page.getByTestId('suggestions-folder-prompt-choose-button')
@@ -238,6 +239,15 @@ test('test_default_parent_settings_read_write_clear_and_validation', { annotatio
   await page.getByTestId('back-to-board-button').click()
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   await expect.poll(() => playhouse.tasks().length, { timeout: 10_000, message: 'Backing out should discard the empty pending conversation.' }).toBe(tasksBefore)
+  playhouse.cli('settings', 'set-appearance', 'light')
+  await expect.poll(() => page.evaluate(() => document.documentElement.style.colorScheme)).toBe('light')
+  await app.close()
+  const relaunched = await playhouse.launch()
+  const board = await relaunched.firstWindow()
+  await expect(board.getByTestId('board-title')).toBeVisible()
+  // The constructor background records the launch appearance even after settings arrive.
+  expect(await relaunched.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBackgroundColor().toLowerCase())).toBe('#ffffff')
+  await attachScreenshot(board, PARENT, 'light-board-after-relaunch')
 })
 
 type Prompt = { id: string; title: string; usage: string; text: string; defaultText: string; custom: boolean }
