@@ -201,7 +201,7 @@ playhouse_profile_processes() {
   if [[ "$PLAYHOUSE_PROFILE_PLATFORM" == linux ]]; then
     runtime="$runtime/electron"
   else
-    runtime="$runtime/Electron.app/Contents/MacOS/Electron"
+    runtime="$PLAYHOUSE_PROFILE_ROOT/app/node_modules/.cache/dev-$PLAYHOUSE_PROFILE_BUNDLE_ID/Playhouse.app/Contents/MacOS/Electron"
   fi
   if [[ -x "$runtime" ]]; then
     local resolved

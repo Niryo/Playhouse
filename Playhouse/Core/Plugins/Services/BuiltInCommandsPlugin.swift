@@ -139,8 +139,10 @@ package struct BuiltInCommandsPlugin: PluginCommandHandler {
     private func skillList(_ calls: Calls) async throws -> PluginValue {
         let mentions = try await calls.mentions(kind: "skill")
         let catalog = try await calls.bridge("skills.list", ["taskID": .string(calls.taskID)]).object ?? [:]
-        let skills = (catalog["repositories"]?.array ?? []).flatMap { $0.object?["skills"]?.array ?? [] }
-            + (catalog["global"]?.array ?? []) + (catalog["builtin"]?.array ?? [])
+        let repositories = catalog["repositories"]?.array ?? []
+        var skills = repositories.flatMap { $0.object?["skills"]?.array ?? [] }
+        skills.append(contentsOf: catalog["global"]?.array ?? [])
+        skills.append(contentsOf: catalog["builtin"]?.array ?? [])
         let editable = Set(skills.compactMap { $0.object }.filter { $0["editable"]?.bool == true }.compactMap { $0["id"]?.string })
         let items: [PluginValue] = mentions.map { mention in
             let handle = mention["handle"]?.string ?? ""

@@ -31,4 +31,8 @@ export PLAYHOUSE_DATA_DIRECTORY="${launch_data_directory}"
 export PLAYHOUSE_WORKTREE_LABEL="${worktree_label}"
 terminate_running_playhouse "now that the new build is ready"
 playhouse_clear_inherited_bridge_overrides
+if [[ "$PLAYHOUSE_PROFILE_PLATFORM" != linux ]]; then
+  runtime="$(bash ../scripts/dev-runtime-mac.sh "$PLAYHOUSE_ELECTRON_ID")"
+  exec "$runtime" .
+fi
 exec node_modules/.bin/electron .

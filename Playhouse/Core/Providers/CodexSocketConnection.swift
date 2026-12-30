@@ -122,9 +122,9 @@ package final class CodexSocketConnection: @unchecked Sendable {
         if count < 126 {
             frame.append(0x80 | UInt8(count))
         } else if count < 65_536 {
-            frame += [0x80 | 126, UInt8(count >> 8), UInt8(count & 0xFF)]
+            frame += [UInt8(0x80 | 126), UInt8(count >> 8), UInt8(count & 0xFF)]
         } else {
-            frame.append(0x80 | 127)
+            frame.append(UInt8(0x80 | 127))
             frame += (0..<8).reversed().map { UInt8((UInt64(count) >> (UInt64($0) * 8)) & 0xFF) }
         }
         let mask = (0..<4).map { _ in UInt8.random(in: 0...255) }
