@@ -123,4 +123,9 @@
   .card-host :global(.stack:has(> [data-testid^="task-created-time-"]):has(.ph-pill-row) > [data-testid^="task-created-time-"]) { display: none; }
   .card-host :global(.stack:has(> .pill-picker)), .card-host :global(.stack:has(> [data-testid^="task-card-plugins-"])) { flex-shrink: 0; }
   .card-host :global(.stack:has(> .pill-picker) + .stack) { flex-shrink: 0; }
+  :global(html[data-platform="darwin"]) .card-host :global([data-testid^="task-title-"] [data-atom="Text"]) {
+    -webkit-text-stroke-width: 0;
+    translate: 0.5px 0;
+  }
+  :global(html[data-platform="darwin"]) .card-host :global([data-testid^="task-created-time-"]) { translate: 1px 0; }
 </style>

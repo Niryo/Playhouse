@@ -566,4 +566,7 @@
     -webkit-font-smoothing: antialiased;
     letter-spacing: -0.25px;
   }
+  :global(html[data-platform="darwin"]) .archive-button :global([data-icon]) { translate: 0 0.5px; filter: drop-shadow(0 0.5px currentColor); }
+  :global(html[data-platform="darwin"]) .new-task { font-variation-settings: "wght" 560; border-radius: 5px; }
+  :global(html[data-platform="darwin"]) .new-task :global([data-icon]) { filter: drop-shadow(0.4px 0 white); }
 </style>

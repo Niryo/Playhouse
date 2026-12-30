@@ -62,3 +62,20 @@ At 456c7349 with local changes. Full cross-platform repeat remains with the depe
 * scripts/test-e2e.sh passed one full invocation in 1,610 s. Static 8 s, build 224 s, fixture 42 s and CLI/XPC 1,336 s. All 374 contract IDs matched exactly once with 374 passes and zero skips. The direct full gate is recorded here separately from the historical CLI aggregate. Both static parity checks passed and the generated matrix was unchanged.
 
 The sweep outlier, native system surfaces and typography differences, nondeterministic timestamps and paths, and missing historical native cases preclude complete parity. No tolerances were relaxed.
+
+## Visual exception approved 2026-12-30
+
+Group 1 (finding 7) is accepted for visual sign-off for `screen-settings-folder-sheet-dark` and `screen-settings-folder-sheet-light`, including sheet position, appearance and underlying board differences. Keep the raw measurements, captures and functional chooser tests. This exception leaves comparison thresholds unchanged.
+
+## A9D3 follow-up on integrated 36057311
+
+Fresh isolated 1920×1200 Tart profiles, test_whole_screen_appearance. Native 20261230T060920Z-57592 (xcresult attachments), Electron baseline 20261230T061257Z-60008, repair 20261230T062732Z-79534. [All 15 measurements](a9d3/matched.csv) use the E801 matched method above, with no alignment offsets or threshold changes. Each strip shows native, before and after. The percentages precede enlargement for viewing.
+
+* [Group 2](a9d3/group-2.png). Plugins now measures 416 points wide and the provider picker 144. Plugin glyphs, separator contrast, blur and translucent backgrounds still differ. Debug uses the system menu and its standard measurement is unchanged.
+* [Group 3](a9d3/group-3.png). The first model has real focus and a visible ring on pointer open. The task menu uses the system text rounding adjustment. Symbol weights, corners, slider and outline edges differ.
+* [Group 4](a9d3/group-4.png). Account text is closer but still 125 vs 122 points with different glyph spacing. The help tag is still 188 vs 189. Button masks, bezel edges and font weights remain distinguishable.
+* [Group 5](a9d3/group-5.png). Title and date alignment improved on all three cards. The bubble now measures 73 points high. Font rasterization, card edges and live timestamp text still contribute.
+
+For a separate diagnostic, the repair run also saved the system menus and help tag at display resolution. Applying the same Lanczos reduction to both apps gives Plugins 12.981%, Debug 3.146% and Chat 0.999%. The regular Electron path uses sips. These figures explain part of the discrepancy and do not replace the original measurements. Debug and Chat remain AppKit surfaces with real menu and hover interactions. Full repeat parity stays on its existing card.
+
+Verification on the reviewed Electron source and test diff (SHA-1 5161def6e09d1ce1348a2ce4faf50144ea72b40d). Task, UI and architecture approved after narrowing Stop to the composer and adding direct geometry and styling checks. The original date translation failed the existing Waiting card assertion and was removed. CLI/XPC passed 374 distinct cases without skips in 1,601 seconds. Focused Playwright confirmation 20261230T065749Z-54473 passed 1/1 in 67.802 seconds with 48/48 captures. Twelve requested crops repeated pixel-for-pixel. Plugins measured 16.595%, Debug 11.333% and the timestamped bubble 5.508% on confirmation. The charts retain the first reviewed run. Linux remains paused.

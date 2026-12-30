@@ -92,7 +92,7 @@
   :global(html[data-platform="darwin"]) .bottom :global(button:has([data-atom="Panel"])) { --ph-color-accent: var(--ph-system-accent); }
   .bottom { margin-top: auto; display: flex; flex-direction: column; align-items: stretch; padding-bottom: 12px; }
   :global(html[data-platform="darwin"]) .bottom :global([data-testid$="-account"]) {
-    -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.075px;
     -webkit-text-stroke-width: 0;
   }
 </style>

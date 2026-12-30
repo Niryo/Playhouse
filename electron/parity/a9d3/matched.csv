@@ -1,0 +1,16 @@
+fixture,native,before,after,before_gt16_pct,after_gt16_pct
+plugins-menu-dark,416x272,421x272,416x272,23.056,16.591
+debug-menu-dark,171x58,171x58,171x58,11.363,11.363
+provider-picker-dark,144x93,142x93,144x93,14.785,12.918
+task-context-menu-dark,126x130,126x130,126x130,7.21,6.105
+model-picker-dark,346x202,346x202,346x202,8.997,6.295
+element-menu-row-dark,126x24,126x24,126x24,5.886,4.398
+chat-tooltip-dark,189x18,188x18,188x18,13.051,13.051
+element-new-task-button-dark,120x30,120x30,120x30,7.222,6.806
+element-done-archive-icon-dark,54x38,54x38,54x38,6.287,5.702
+element-agents-account-dark,122x11,125x11,125x11,34.255,26.764
+element-stop-button-dark,31x31,31x31,31x31,8.117,6.972
+element-task-card-dark,236x96,236x96,236x96,5.76,4.352
+element-backlog-card-dark,236x67,236x67,236x67,7.355,4.56
+element-waiting-card-dark,236x85,236x85,236x85,6.79,4.262
+element-user-bubble-dark,620x73,620x72,620x73,6.456,5.497

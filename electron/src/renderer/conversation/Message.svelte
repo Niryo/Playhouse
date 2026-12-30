@@ -284,4 +284,5 @@
   @keyframes card-in { from { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .hover-card { animation: none; } }
   .answer { position: relative; box-sizing: border-box; padding: 11px 15px; border-radius: 17px; background: var(--ph-color-panel); min-width: 0; }
+  :global(html[data-platform="darwin"]) .bubble { padding-top: 16px; }
 </style>

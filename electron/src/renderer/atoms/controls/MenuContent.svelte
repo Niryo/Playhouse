@@ -102,4 +102,6 @@
   :global(.ph-ctl-menu-icon) { display: inline-flex; justify-content: center; flex-shrink: 0; }
   :global(.ph-ctl-menu-title) { flex: 1 1 auto; }
   :global(.ph-ctl-menu-separator) { height: 1px; margin: 5px 10px; background: var(--ph-color-separator); }
+  :global(html[data-platform="darwin"] .ph-ctl-menu:has(.ph-ctl-menu-check) .ph-ctl-menu-row) { padding-inline: 8px 12px; }
+  :global(html[data-platform="darwin"] .ph-ctl-menu-row > [data-icon]) { transform: scale(0.8); }
 </style>
