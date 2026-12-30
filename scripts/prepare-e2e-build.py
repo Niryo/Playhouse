@@ -50,7 +50,9 @@ def configuration_key():
     if os.environ.get("XCODE_XCCONFIG_FILE"):
         override = Path(os.environ["XCODE_XCCONFIG_FILE"]).resolve()
         settings[str(override)] = hashlib.sha256(override.read_bytes()).hexdigest()
-    return json.dumps([arguments.architecture, arguments.profile_bundle_id,
+    # Xcode's old workspace also contains the native GUI executable. Mixing it
+    # into the CLI-only bundle breaks signature verification in release tests.
+    return json.dumps(["build-bridge.sh", arguments.architecture, arguments.profile_bundle_id,
                        toolchain_fingerprint(), settings], sort_keys=True)
 
 

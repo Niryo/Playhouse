@@ -430,7 +430,7 @@ test('test_task_dependencies_start_after_all_pull_requests_merge', { annotation:
   await expect(closed).toHaveCount(0)
   await dragToDone(page, review.getByTestId(`task-card-${abandoned}`))
   const confirm = alertNamed(page, 'This task has an unmerged pull request')
-  await expect(confirm).toContainText('close all open pull requests')
+  await expect(confirm).toContainText('close all open linked pull requests')
   await attachElementScreenshot(confirm, DEPENDENCIES, 'confirm-close-on-done')
   await confirm.getByRole('button', { name: 'Mark Done Anyway' }).click()
   await expect.poll(() => record(playhouse, abandoned).status).toBe('Done')

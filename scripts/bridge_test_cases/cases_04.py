@@ -28,6 +28,32 @@ class BridgeTestCases04:
             self.assertEqual(path.read_bytes(), contents, f"{path.name} stays as it was.")
         self.assertFalse([path.name for path in legacy.iterdir() if path.name.startswith((".store-migration-", ".swiftdata-"))])
         self.assertEqual(self.assert_success(self.call_cli("task", "list")[0])["tasks"], [], "The case's own board is a separate store.")
+
+    # case-contract: test_version_13_tasks_gain_completion_dates | Opening a version 13 board without board_tasks.completedAt adds the column before the first task read. The CLI and the visible board keep the existing Backlog task with its original title and no completion date.
+    def test_version_13_tasks_gain_completion_dates(self):
+        store = self.data_directory / TASK_STORE_FILE
+        environment = self.restart_service_environment("codex", "none")
+
+        def run(*command):
+            return self.assert_success(self.call_cli(*command, extra_environment=environment)[0])
+
+        title = "Before completion dates"
+        task = run("task", "create", "--title", title, "--prompt", "Keep this task.")
+        run("daemon", "shutdown")
+        with contextlib.closing(sqlite3.connect(store)) as db:
+            db.executescript("""
+                BEGIN;
+                ALTER TABLE board_tasks DROP COLUMN completedAt;
+                PRAGMA user_version = 13;
+                COMMIT;
+            """)
+
+        tasks = run("task", "list")["tasks"]
+        self.assertEqual([(t["id"], t["title"], t["status"]) for t in tasks], [(task["id"], title, "Backlog")])
+        with contextlib.closing(sqlite3.connect(store)) as db:
+            self.assertGreater(db.execute("PRAGMA user_version").fetchone()[0], 13)
+            self.assertEqual(db.execute("SELECT completedAt FROM board_tasks").fetchall(), [(None,)])
+
     # case-contract: test_legacy_artifact_store_gains_source_urls | A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview.
     def test_legacy_artifact_store_gains_source_urls(self):
         store = self.data_directory / TASK_STORE_FILE

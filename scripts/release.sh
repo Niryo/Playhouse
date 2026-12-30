@@ -59,8 +59,18 @@ git -C "${repository_root}" fetch --quiet origin master --tags
 [[ "$(git -C "${repository_root}" rev-parse HEAD)" == "$(git -C "${repository_root}" rev-parse origin/master)" ]] \
   || die "master is not at origin/master; push or pull first."
 
-latest="$(gh release view --repo "${repository}" --json tagName --jq .tagName 2>/dev/null || true)"
-latest="${latest#v}"
+latest_release() {
+  local tag count
+  if tag="$(gh release view --repo "${repository}" --json tagName --jq .tagName)" && [[ -n "$tag" ]]; then
+    semver "${tag#v}" || die "unexpected latest release tag: ${tag}"
+    printf '%s' "${tag#v}"
+    return
+  fi
+  # Only an empty published release list permits a first release without an upgrade test.
+  count="$(gh release list --repo "${repository}" --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)"
+  [[ "$count" == 0 ]] || die "could not identify the latest release."
+}
+latest="$(latest_release)"
 if [[ -n "${bump}" ]]; then
   [[ -z "${version}" ]] || die "pass a version or --bump, not both."
   base="${latest:-0.0.0}"
@@ -176,6 +186,10 @@ PY
   verification="$("${electron_app}/Contents/MacOS/playhouse-cli" update verify-bundle --bundle "${electron_app}" --version "${version}")" \
     || die "the app's own update check rejects the build: ${verification}"
 python3 -c 'import json,sys; sys.exit(0 if json.loads(sys.argv[1])["result"]["certificateSHA256"] else "release: missing signing certificate")' "$verification"
+if [[ -n "${latest}" ]]; then
+  step "Checking the task store upgrade from v${latest} with the packaged app"
+  python3 "${repository_root}/scripts/test-release-upgrade.py" "${repository}" "${latest}" "${public_key}" "${electron_app}"
+fi
 step "Packaging"
 archive_name="Playhouse-${version}.zip"
 archive="${output}/${archive_name}"
@@ -213,6 +227,8 @@ if ${dry_run}; then
 fi
 
 step "Publishing ${tag}"
+current_latest="$(latest_release)"
+[[ "${current_latest}" == "${latest}" ]] || die "the latest release changed during the build; restart the release."
 git -C "${repository_root}" tag -a "${tag}" -m "Playhouse ${version}"
 git -C "${repository_root}" push origin "${tag}"
 # A draft first, so the latest-release feed never points at a release whose

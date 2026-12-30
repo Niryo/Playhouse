@@ -12,7 +12,7 @@ class BridgeTestCases37:
 
     # Auto-start sends through the shared ConversationManager.send, the same path a one-time
     # schedule uses, so one representative provider (Claude) covers it.
-    # case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the Dependencies button beside the task status opens a popover with an empty state or a vertical list of status-colored task links. A link opens its task. Add dependencies opens a dialog that saves multiple selected tasks in selection order, confirmed by fresh CLI reads. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency. Done tasks disappear from choices while existing links remain. Each Done transition emits task.done once, including after reopening.
+    # case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, Add dependency opens the picker directly for an empty task and searches exclude Done tasks. Otherwise Dependencies opens a vertical list of status-colored task links. A link opens its task. Add dependencies opens a dialog that saves multiple selected tasks in selection order, confirmed by fresh CLI reads. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency. Done tasks disappear from choices while existing links remain. Each Done transition emits task.done once, including after reopening.
     def test_task_dependencies_start_the_task_once_all_are_done(self):
         environment = self.install_claude_fixture("claude-fixture-dependencies")
         executable = environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"]
@@ -39,6 +39,10 @@ class BridgeTestCases37:
         self.assertIsNone(self.assert_success(self.call_cli("task", "get", waiting)[0]).get("dependenciesMetAt"))
         # The Add dependencies dialog's choices: every task but the task itself and those it already
         # waits for, by title, each with its status; a search matches a title or an ID.
+        finished_candidate = self.create_task("Finished step", provider="claude")["id"]
+        self.seed_task_status("Done", finished_candidate)
+        for query in ("Finished step", finished_candidate):
+            self.assertEqual(self.assert_success(self.call_cli("task", "dependency", "choices", first, "--search", query)[0])["choices"], [])
         choices = self.assert_success(self.call_cli("task", "dependency", "choices", first)[0])
         self.assertEqual([(task["id"], task["title"], task["status"]) for task in choices["choices"]],
                          [(second, "Second step", "Backlog"), (waiting, "Waiting step", "Backlog")])
@@ -158,26 +162,27 @@ class BridgeTestCases37:
         done_watch = self.monitor("create", "--config", self.monitor_config(eventTrigger={
             "name": "task.done", "fields": {"taskID": abandoned}
         }))["id"]
-        state.write_text(heads + "731=merged\nhead.open=734\nhead.failure=735\n735.close=fail\n", encoding="utf-8")
+        state.write_text(heads + "731=merged\nhead.open=734\nhead.failure=735\n735.fail-close=true\n", encoding="utf-8")
         for number in (731, 733, 734, 735):
             self.assert_success(self.call_cli("task", "pr", "link", abandoned, "--url", base + str(number), extra_environment=environment)[0])
         self.assert_success(self.call_cli("task", "dependency", "add", still_waiting, "--on", abandoned, extra_environment=environment)[0])
         self.seed_task_status("Review", abandoned)
         self.assertTrue(self.dependencies(still_waiting)["waiting"])
-        done = self.assert_success(self.call_cli("task", "move", abandoned, "Done", "--allow-unmerged", extra_environment=environment)[0])
+        move = ("task", "move", abandoned, "Done", "--allow-unmerged")
+        failure, _ = self.call_cli(*move, expected_status=1, extra_environment=environment)
+        self.assertIn("close failed", failure["error"]["message"])
+        self.assertEqual(self.monitor("history", done_watch), [])
+        self.assertTrue(self.dependencies(still_waiting)["waiting"])
+        state.write_text(state.read_text().replace("735.fail-close=true", "735.fail-close=false"))
+        done = self.assert_success(self.call_cli(*move, extra_environment=environment)[0])
         self.assertEqual(done["status"], "Done")
         self.wait_for_task_status(still_waiting, {"Review", "Waiting Response"})
         self.assertFalse(self.dependencies(still_waiting)["waiting"])
-        self.wait_for(lambda: len(self.monitor("history", done_watch)) == 1, "Done even with a failed close.")
-        def links():
-            return {item["number"]: item for item in self.assert_success(self.call_cli("task", "get", abandoned)[0])["linkedPullRequests"]}
-        self.wait_for(lambda: links()[734]["isPullRequestClosed"], "Persist successful closure.")
-        self.assertFalse(links()[735]["isPullRequestClosed"])
+        self.wait_for(lambda: len(self.monitor("history", done_watch)) == 1, "Done after successful retry.")
+        links = {item["number"]: item for item in done["linkedPullRequests"]}
+        self.assertTrue(links[734]["isPullRequestClosed"])
+        self.assertTrue(links[735]["isPullRequestClosed"])
         self.assert_success(self.call_cli("task", "move", abandoned, "Done", extra_environment=environment)[0])
-        with state.open("a") as output:
-            output.write("735=merged\n")
-        self.assert_success(self.call_cli("task", "pr", "status", abandoned, extra_environment=environment)[0])
-        self.assertTrue(links()[735]["isPullRequestMerged"])
         fallback = self.create_task("Fallback prerequisite", provider="claude")["id"]
         queued = self.create_task("Fallback dependent", provider="claude")["id"]
         with state.open("a") as output:
@@ -189,6 +194,10 @@ class BridgeTestCases37:
             self.assert_success(self.call_cli("schedule", "tick", extra_environment=environment)[0])
         self.assertEqual(len(self.monitor("history", done_watch)), 1)
         self.wait_for_task_status(queued, {"Review", "Waiting Response"})
+        with state.open("a") as output:
+            output.write("736=merged\n")
+        self.assert_success(self.call_cli("task", "pr", "status", fallback, extra_environment=environment)[0])
+        self.assertTrue(self.assert_success(self.call_cli("task", "get", fallback)[0])["linkedPullRequests"][0]["isPullRequestMerged"])
         self.assertEqual(self.fixture_user_prompts(executable), ["Fixture task description."] * 3)
 
     # case-contract: test_task_dependencies_reject_cycles_and_can_be_removed | A task can't depend on itself or on a task that depends on it, directly or only through other tasks (a chain C→B→A rejects A depending on C); an unknown task is not_found, and dependency add or remove without --on is rejected; each leaves the dependencies as they were. task dependency remove stops a task waiting for the named tasks, keeping the rest in order, and rejects a task it doesn't wait for; the Dependencies popover drops the removed link and shows an empty state when there are no dependencies. The add dialog reports a cycle and leaves the saved list empty. Removing the last unfinished dependency starts the task when the rest are Done. Deleting a task's last unfinished dependency starts it when the rest are Done. Deleting a task takes it off every task that depended on it. A task whose dependencies are all Done but that has no description is left Blocked saying so, and no turn starts.

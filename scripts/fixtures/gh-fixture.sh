@@ -91,11 +91,19 @@ head_branch() {
   awk -F= -v number="$1" 'index($1, "head.") == 1 && $2 == number { print substr($1, 6); exit }' "$PLAYHOUSE_E2E_GH_STATE_PATH"
 }
 if [ "$1" = pr ] && [ "$2" = close ]; then
-    number=${3##*/}
-    echo "close $3" >> "$PLAYHOUSE_E2E_GH_CALL_LOG"
-    grep -qx "$number.close=fail" "$PLAYHOUSE_E2E_GH_STATE_PATH" && exit 1
-    echo "$number.closed=true" >> "$PLAYHOUSE_E2E_GH_STATE_PATH"
-    exit 0
+  number=$(url_number "$3")
+  printf 'close %s\n' "$number" >> "$PLAYHOUSE_E2E_GH_CALL_LOG"
+  if [ "$(state_value "$number.fail-close")" = true ]; then echo "close failed" >&2; exit 1; fi
+  printf '\n%s.closed=true\n' "$number" >> "$PLAYHOUSE_E2E_GH_STATE_PATH"
+  exit 0
+fi
+if [ "$1" = pr ] && [ "$2" = view ] && [ "$5" = state,baseRefName ]; then
+  number=$(url_number "$3")
+  pr_state=OPEN
+  if [ "$(state_value "$number")" = merged ]; then pr_state=MERGED
+  elif [ "$(state_value "$number.closed")" = true ]; then pr_state=CLOSED; fi
+  printf '{"state":"%s"}\n' "$pr_state"
+  exit 0
 fi
 if [ "$1" = pr ] && [ "$2" = view ] && [ "$4" = --json ] && [ "$5" = number,url,state,headRefName,baseRefName,isCrossRepository ]; then
   printf 'detect\t%s\t%s\n' "$PWD" "$*" >> "$PLAYHOUSE_E2E_GH_DETECT_LOG"

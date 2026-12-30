@@ -211,7 +211,7 @@
     if (result.reason === 'unmerged_pull_requests') {
       alert = {
         title: 'This task has an unmerged pull request',
-        message: "Marking this task Done will close all open pull requests, remove its managed worktrees and keep its branches.",
+        message: "Marking this task Done will close all open linked pull requests, remove its worktrees and keep its branches.",
         buttons: [
           { title: 'Mark Done Anyway', role: 'destructive', help: 'Mark Done Anyway', action: () => void move(task, 'Done', { ...options, allowUnmergedPullRequests: true }) },
           { title: 'Cancel', role: 'cancel', help: 'Cancel marking this task Done' }

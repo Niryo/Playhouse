@@ -514,24 +514,6 @@ extension BoardTaskManager {
         return prepared
     }
 
-    private func recordClosedPullRequest(_ url: String, taskID: UUID) async throws {
-        try await withTaskOperationLock(taskID) {
-            let task = try requireTask(taskID)
-            guard task.status == .done else { return }
-            var worktrees = task.repositoryWorktrees
-            var links = task.linkedPullRequests
-            for i in worktrees.indices where worktrees[i].pullRequestURL == url && !worktrees[i].isPullRequestMerged {
-                worktrees[i].isPullRequestClosed = true
-            }
-            for i in links.indices where links[i].url == url && !links[i].isPullRequestMerged {
-                links[i].isPullRequestClosed = true
-            }
-            task.repositoryWorktrees = worktrees
-            task.linkedPullRequests = links
-            try await saveTaskContext(taskID: taskID)
-        }
-    }
-
     /// Moves a Done task back to In Progress for a follow-up turn, so a task an agent is
     /// working on sits in the board's columns rather than the archive. Moving to Done removed
     /// its managed worktrees, so each one is renewed from the merge target first.
@@ -809,6 +791,41 @@ extension BoardTaskManager {
                 }
                 if !dirty.isEmpty { throw PlayhouseManagerError.uncommittedChanges(dirty) }
             }
+            var resolvedRepositories = originalRepositories
+            var resolvedLinks = originalLinkOnly
+            if allowUnmergedPullRequests {
+                var urls = Set(linkOnlyRecords.filter { !$0.isPullRequestMerged }.map(\.url))
+                for record in linkedRecords where !record.isPullRequestMerged {
+                    guard let url = record.pullRequestURL else {
+                        throw PlayhouseManagerError.invalidTransition("Missing linked pull request URL.")
+                    }
+                    urls.insert(url)
+                }
+                if !urls.isEmpty {
+                    let executable = try pullRequestService.resolveExecutable()
+                    for url in urls.sorted() {
+                        let (merged, base) = try await pullRequestService.closeIfOpen(url: url, executable: executable)
+                        for index in resolvedRepositories.indices where resolvedRepositories[index].pullRequestURL == url {
+                            let record = resolvedRepositories[index]
+                            if merged, let number = record.pullRequestNumber {
+                                confirmations.append(ConfirmedPullRequestMerge(url: url, number: number,
+                                    repository: record.repositoryPath, targetBranch: base ?? record.mergeTarget))
+                            }
+                            resolvedRepositories[index].isPullRequestMerged = merged
+                            resolvedRepositories[index].isPullRequestClosed = !merged
+                        }
+                        for index in resolvedLinks.indices where resolvedLinks[index].url == url {
+                            let record = resolvedLinks[index]
+                            if merged {
+                                confirmations.append(ConfirmedPullRequestMerge(url: url, number: record.number,
+                                    repository: record.repository, targetBranch: base ?? record.baseRefName))
+                            }
+                            resolvedLinks[index].isPullRequestMerged = merged
+                            resolvedLinks[index].isPullRequestClosed = !merged
+                        }
+                    }
+                }
+            }
             // Each worktree is renamed aside and unregistered here; its files are deleted in
             // the background, so the move never waits for them.
             try await withRepositoryAllocationLocks(originalRepositories.map(\.repositoryPath)) {
@@ -818,7 +835,10 @@ extension BoardTaskManager {
             }
             task.status = .done
             task.statusMessage = nil
-            if !allowUnmergedPullRequests {
+            if allowUnmergedPullRequests {
+                task.repositoryWorktrees = resolvedRepositories
+                task.linkedPullRequests = resolvedLinks
+            } else {
                 // Every linked pull request was confirmed merged on the way to Done.
                 task.repositoryWorktrees = task.repositoryWorktrees.map { record in
                     var record = record
@@ -833,24 +853,6 @@ extension BoardTaskManager {
             }
             clearProgressReport(task)
             try await saveConfirmedMerges(confirmations, on: task)
-            if allowUnmergedPullRequests {
-                let urls = linkedRecords.filter { !$0.isPullRequestMerged }.compactMap(\.pullRequestURL)
-                    + linkOnlyRecords.filter(\.isOpen).map(\.url)
-                if !urls.isEmpty {
-                    BridgeBackgroundWork.start { [self] in
-                        for url in Set(urls) {
-                            do {
-                                try await pullRequestService.close(url: url)
-                                try await recordClosedPullRequest(url, taskID: id)
-                            } catch {
-                                PlayhouseDiagnostics.record("task.done.close.failed", fields: [
-                                    "taskID": id.uuidString, "url": url, "error": error.localizedDescription
-                                ])
-                            }
-                        }
-                    }
-                }
-            }
             return BoardTaskRecord(task: task)
         } }
         if requestedSource == .review || !TaskStatus.manualDoneSources.contains(requestedSource) {

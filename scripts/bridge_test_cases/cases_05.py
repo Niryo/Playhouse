@@ -921,6 +921,12 @@ Playhouse.service.on("task.pullRequestMerged", function (event) {
         monitor_id = self.monitor("create", "--config", self.monitor_config(eventTrigger={
             "name": "task.pullRequestMerged", "fields": {"taskID": task["id"]}
         }))["id"]
+        executable.write_text("""#!/bin/sh
+if [ "$5" = state,baseRefName ]; then echo '{"state":"OPEN"}'; exit 0; fi
+if [ "$2" = close ]; then exit 0; fi
+echo 'fixture probe failure' >&2
+exit 1
+""", encoding="utf-8")
         moved, _ = self.call_cli("task", "move", task["id"], "Done", "--allow-unmerged", extra_environment=environment)
         self.assertEqual(self.assert_success(moved)["status"], "Done")
         self.assertFalse(worktree.exists(), "Moving to Done removes the worktree a later probe would read.")

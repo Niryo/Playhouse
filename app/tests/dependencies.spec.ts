@@ -32,7 +32,7 @@ async function openTask(page: Page, title: string) {
 }
 
 const STARTS = 'test_task_dependencies_start_the_task_once_all_are_done'
-// case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, the Dependencies button beside the task status opens a popover with an empty state or a vertical list of status-colored task links. A link opens its task. Add dependencies opens a dialog that saves multiple selected tasks in selection order, confirmed by fresh CLI reads. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency. Done tasks disappear from choices while existing links remain. Each Done transition emits task.done once, including after reopening.
+// case-contract: test_task_dependencies_start_the_task_once_all_are_done | task dependency add makes a task wait for other tasks, in the order they were added, skipping one it already waits for; task get lists its dependencyIDs across fresh CLI reads (an empty list for a task with none), and task dependency list names each dependency with its status, the tasks that depend on a task, and whether the task is still waiting. In the window, Add dependency opens the picker directly for an empty task and searches exclude Done tasks. Otherwise Dependencies opens a vertical list of status-colored task links. A link opens its task. Add dependencies opens a dialog that saves multiple selected tasks in selection order, confirmed by fresh CLI reads. While any dependency isn't Done the task stays in Backlog and no turn starts; once the last one moves to Done (by task move, or by dragging its card to Done in the window) the task starts by itself with its saved description, records when its dependencies were met, keeps its dependencies listed and follows the ordinary lifecycle, and the header shows each link as Done. It starts once: a later start-ready starts nothing. A Backlog task given dependencies that are all Done already starts at once. Agents can reach the API: task dependency add, remove and list are in the task and chat agents' help (start-ready is internal and isn't), and the auto-started turn's injected instructions tell its agent that tasks can be sequenced with task dependency. Done tasks disappear from choices while existing links remain. Each Done transition emits task.done once, including after reopening.
 test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhouse }) => {
   const claude = playhouse.claudeFixture('claude-fixture-ui-dependencies')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = claude
@@ -52,12 +52,9 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   const dependencies = el('task-header-dependencies')
   await expect(dependencies).toBeVisible({ timeout: 10_000 })
   await expect(link(first)).toHaveCount(0)
-  await expect(dependencies).toHaveText('Dependencies (0)')
+  await expect(dependencies).toHaveText('Add dependency')
+  await attachElementScreenshot(dependencies, STARTS, 'add-dependency')
   await dependencies.click()
-  await expect(el('task-dependencies-empty')).toBeVisible({ timeout: 5_000 })
-  await attachScreenshot(page, STARTS, 'empty-dependencies-popover')
-  await attachElementScreenshot(el('task-dependencies-popover'), STARTS, 'empty-dependencies')
-  await el('task-dependencies-add').click()
   const picker = el('task-dependencies-picker')
   await expect(picker).toBeVisible({ timeout: 5_000 })
   const save = el('task-dependencies-save')
@@ -67,6 +64,11 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   await expect(firstChoice).toBeVisible({ timeout: 5_000 })
   await expect(el(`task-dependencies-choice-${finishedCandidate}`)).toHaveCount(0)
   await expect(el(`task-dependencies-choice-${waiting}`)).toHaveCount(0)
+  await attachElementScreenshot(picker, STARTS, 'available-dependencies')
+  const search = el('task-dependencies-search').locator('input')
+  await search.fill('Finished step')
+  await expect(el('task-dependencies-no-choices')).toBeVisible()
+  await search.fill('')
   await firstChoice.click()
   await secondChoice.click()
   await expect(firstChoice).toHaveAttribute('data-accessibility-value', 'Selected')
@@ -166,7 +168,6 @@ test('test_task_dependencies_start_the_task_once_all_are_done', async ({ playhou
   const late = createClaudeTask(playhouse, 'Late step')
   await openTask(page, 'Late step')
   await dependencies.click()
-  await el('task-dependencies-add').click()
   const activeChoice = el(`task-dependencies-choice-${waiting}`)
   await expect(activeChoice).toBeVisible()
   await expect(firstChoice).toHaveCount(0)
@@ -223,8 +224,6 @@ test('test_task_dependencies_reject_cycles_and_can_be_removed', async ({ playhou
   await openTask(page, 'Base step')
   await expect(el('task-header-status')).toBeVisible({ timeout: 10_000 })
   await el('task-header-dependencies').click()
-  await expect(el('task-dependencies-empty')).toBeVisible({ timeout: 5_000 })
-  await el('task-dependencies-add').click()
   const topChoice = el(`task-dependencies-choice-${top}`)
   await expect(topChoice).toBeVisible({ timeout: 5_000 })
   await topChoice.click()

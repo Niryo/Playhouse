@@ -84,8 +84,8 @@
     const b = new TreeBuilder()
     const press = (action: () => void) => (event: string) => { if (event === 'onPress') action() }
     const popover = b.node('Popover', { isPresented: showsPopover, arrowEdge: 'bottom', width: 420, inset: 12 }, [
-      b.node('Button', { style: 'bordered', controlSize: 'small', testID: 'task-header-dependencies' }, [b.node('Text', { text: `Dependencies (${task.dependencyIDs.length})`, size: 11 })],
-        press(() => { showsPopover = !showsPopover }), ['onPress']),
+      b.node('Button', { style: 'bordered', controlSize: 'small', testID: 'task-header-dependencies' }, [b.node('Text', { text: task.dependencyIDs.length ? `Dependencies (${task.dependencyIDs.length})` : 'Add dependency', size: 11 })],
+        press(task.dependencyIDs.length ? () => { showsPopover = !showsPopover } : openPicker), ['onPress']),
       b.node('Stack', { spacing: 10, align: 'leading', group: true, testID: 'task-dependencies-popover', fillWidth: true }, [
         links.length === 0
           ? b.node('Text', { text: 'No dependencies', size: 12, color: 'secondary', testID: 'task-dependencies-empty' })

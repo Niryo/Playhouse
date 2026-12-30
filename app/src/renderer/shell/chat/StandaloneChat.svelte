@@ -269,14 +269,14 @@
   // or a parallel page closed into it): each idle history read (one the daemon's revisions asked
   // for) and a turn's end (refreshChatPageStatus). The page map is a read over the whole chat, so a
   // running turn's history polls don't re-read it.
-  const pageKey = $derived(!transcript.loaded ? undefined : responding ? 'responding' : transcript.revision)
+  const pageKey = $derived(!transcript.loaded ? undefined : responding ? `running-${transcript.latestTurnID}` : transcript.revision)
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
   function refreshPages() {
     clearTimeout(refreshTimer)
     refreshTimer = setTimeout(() => { void pages.refresh(); void bubbles.refresh() }, 100)
   }
   $effect(() => {
-    if (pageKey === undefined || pageKey === 'responding') return
+    if (pageKey === undefined) return
     refreshPages()
   })
 

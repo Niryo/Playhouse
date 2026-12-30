@@ -190,10 +190,6 @@ package enum GitHubPullRequestManager {
         return state
     }
 
-    static func close(url: String, executable: String) throws {
-        _ = try run(executable, ["pr", "close", url], directory: checkoutFreeDirectory)
-    }
-
     /// The pull request at `url`, read by URL alone for `task pr link --url`.
     package static func viewLinked(url: String, executable: String) throws -> LinkedPullRequestDetails {
         let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName,isCrossRepository"], directory: checkoutFreeDirectory)
@@ -428,6 +424,23 @@ package enum GitHubPullRequestManager {
         return components.count >= 2 ? "\(components[0])/\(components[1])" : nil
     }
 
+    static func closeIfOpen(url: String, executable: String) throws -> (merged: Bool, base: String?) {
+        struct Status: Decodable {
+            let state: String
+            let baseRefName: String?
+        }
+        let result = try run(executable, ["pr", "view", url, "--json", "state,baseRefName"], directory: checkoutFreeDirectory)
+        let status = try JSONDecoder().decode(Status.self, from: Data(result.utf8))
+        switch status.state {
+        case "MERGED": return (true, status.baseRefName)
+        case "CLOSED": return (false, nil)
+        case "OPEN":
+            _ = try run(executable, ["pr", "close", url], directory: checkoutFreeDirectory)
+            return (false, nil)
+        default: throw PlayhouseManagerError.invalidTransition("Unknown pull request state for \(url).")
+        }
+    }
+
     private static func run(_ executable: String, _ arguments: [String], directory: String) throws -> String {
         let result: PlayhouseProcessResult
         // A quarantined test fixture script runs through its interpreter.
@@ -626,11 +639,10 @@ package struct PlayhousePullRequestService {
         }
     }
 
-    func close(url: String) async throws {
-        let executable = try resolveExecutable()
-        await recordStarted("close", executable: executable)
+    /// Returns whether the PR was merged instead of closed.
+    package func closeIfOpen(url: String, executable: String) async throws -> (merged: Bool, base: String?) {
         try await PlayhouseBackgroundOperation.run {
-            try GitHubPullRequestManager.close(url: url, executable: executable)
+            try GitHubPullRequestManager.closeIfOpen(url: url, executable: executable)
         }
     }
 
@@ -721,7 +733,7 @@ package enum PlayhouseManagerError: LocalizedError {
         case .invalidTransition(let message):
             message
         case .unmergedPullRequests(let numbers):
-            "Pull request(s) \(numbers.map { "#\($0)" }.joined(separator: ", ")) haven't been merged. Confirm that you want to close open pull requests and mark this task Done."
+            "Pull request(s) \(numbers.map { "#\($0)" }.joined(separator: ", ")) haven't been merged. Open linked pull requests will be closed. Confirm that you want to mark this task Done."
         case .uncommittedChanges(let paths):
             "Marking this task Done removes its worktree and discards the uncommitted changes in \(paths.joined(separator: ", ")). Confirm that you want to discard them."
         }

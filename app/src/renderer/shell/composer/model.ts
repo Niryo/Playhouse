@@ -121,7 +121,9 @@ function toolbar(b: TreeBuilder, model: ComposerModel, on: ComposerActions): Plu
   if (model.queueDisabled !== undefined) {
     const disabled = model.queueDisabled
     primaryGroup.push(b.node('Button', { disabled, testID: 'composer-queue-message-button', label: 'Queue message', help: 'Queue this follow-up for after the current turn' }, [
-      primaryIcon(b, 'list.bullet.rectangle', 'primary', 0.72, 12, 13, disabled, 26)
+      b.node('Panel', { width: 26, height: 26, padding: 0, opacity: disabled ? 0.45 : 1 }, [
+        b.node('Icon', { name: 'playhouse.queue', size: 17, color: 'secondary' })
+      ])
     ], () => on.queue(), ['onPress']))
   }
   trailing.push(b.node('Stack', { axis: 'h', spacing: 5 }, primaryGroup))

@@ -28,9 +28,9 @@ final class ModelStoreTests: XCTestCase {
     /// persisted property without bumping the version leaves existing stores unreadable.
     /// Update `version` and this list together.
     func testTheSchemaVersionMatchesThePersistedColumns() {
-        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String], artifacts: [String]) = (13, [
+        let recorded: (version: Int, boardTasks: [String], standaloneChats: [String], boardEpics: [String], boardLabels: [String], artifacts: [String]) = (14, [
             "id", "title", "statusRawValue", "lifecycleRevision", "statusMessage", "progressTypeRawValue", "progressLabel",
-            "progressDetail", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
+            "progressDetail", "completedAt", "createdAt", "inProgressStartedAt", "totalInProgressSeconds", "codexThreadID", "claudeSessionID",
             "openCodeSessionID", "conversationProviderRawValue", "conversationEffortRawValue", "conversationContextModeRawValue",
             "conversationModelIDsData", "savedPrompt", "pendingSubmittedPrompt", "hasUnsentDraft", "draftEditedAt",
             "workspaceRootPathsData", "repositoryWorktreesData", "pastRepositoryWorktreesData", "linkedPullRequestsData",
@@ -362,6 +362,7 @@ final class ModelStoreTests: XCTestCase {
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependencyIDsData")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN dependenciesMetAt")
                 try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN confirmedPullRequestMergesData")
+                try db.execute(sql: "ALTER TABLE board_tasks DROP COLUMN completedAt")
                 try db.execute(sql: "DROP TABLE monitor_event_subscriptions")
                 try db.execute(sql: "PRAGMA user_version = \(ModelStoreSchema.version - 1)")
             }
@@ -387,12 +388,15 @@ final class ModelStoreTests: XCTestCase {
         reopened.insert(dependency)
         let older = try XCTUnwrap(try reopened.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first)
         older.dependencyIDs = [dependency.id]
+        XCTAssertNil(older.completedAt)
+        older.completedAt = Date(timeIntervalSince1970: 1_750_000_000)
         XCTAssertNil(older.confirmedPullRequestMergesData)
         older.confirmedPullRequestMergesData = try JSONEncoder().encode(["github.com/test/repo/pull/1"])
         try reopened.save()
         let again = PlayhouseModelContext(container: try PlayhouseModelContainer(storeURL: storeURL))
         let upgraded = try XCTUnwrap(try again.fetch(ModelFetch<BoardTask>(.equals("title", "Older store"))).first)
         XCTAssertEqual(upgraded.dependencyIDs, [dependency.id])
+        XCTAssertEqual(upgraded.completedAt, older.completedAt)
         XCTAssertEqual(upgraded.confirmedPullRequestMergesData, older.confirmedPullRequestMergesData)
         let subscriptionColumns = try container.pool.read { try $0.columns(in: "monitor_event_subscriptions").map(\.name) }
         XCTAssertEqual(subscriptionColumns, ["monitorID", "eventName"])

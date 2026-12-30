@@ -229,6 +229,25 @@ with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True) 
     'No import snapshot is written.').toEqual([])
 })
 
+// case-contract: test_version_13_tasks_gain_completion_dates | Opening a version 13 board without board_tasks.completedAt adds the column before the first task read. The CLI and the visible board keep the existing Backlog task with its original title and no completion date.
+test('test_version_13_tasks_gain_completion_dates', async ({ playhouse }) => {
+  const title = 'Before completion dates'
+  playhouse.cli('task', 'create', '--title', title, '--prompt', 'Keep this task.')
+  playhouse.cli('daemon', 'shutdown')
+  const store = join(playhouse.dataDirectory, 'Playhouse-v3.sqlite')
+  const downgrade = spawnSync('/usr/bin/sqlite3', [store,
+    'BEGIN; ALTER TABLE board_tasks DROP COLUMN completedAt; PRAGMA user_version = 13; COMMIT;'
+  ], { encoding: 'utf8' })
+  expect(downgrade.status, downgrade.stderr).toBe(0)
+
+  const { page } = await launchOnBoard(playhouse)
+  await expectTaskIn(page, title, 'Backlog')
+  const result = spawnSync('/usr/bin/sqlite3', ['-readonly', store, 'SELECT completedAt IS NULL FROM board_tasks;'], { encoding: 'utf8' })
+  expect(result.status, result.stderr).toBe(0)
+  expect(result.stdout.trim()).toBe('1')
+  await attachScreenshot(page, 'test_version_13_tasks_gain_completion_dates', 'upgraded-backlog')
+})
+
 const LEGACY_ARTIFACTS = 'test_legacy_artifact_store_gains_source_urls'
 
 // case-contract: test_legacy_artifact_store_gains_source_urls | A populated version 12 task store whose conversation_artifacts table lacks sourceURL upgrades when it opens, before any artifact is read, including when several services open it at once. Its artifacts keep every stored value and preview and have no URL, a URL saved afterwards is still there after the store reopens, and deleting a task with a legacy artifact leaves other tasks and their artifacts alone. A store that already gained the column by hand keeps its URLs, and a fresh store saves and reopens one. A failed upgrade reports the exact SQLite error and leaves the stored rows, columns and version as they were, so the next open can finish it. The visible app opens the legacy store on its board, shows the legacy preview with Copy path and a later artifact with Copy URL after a relaunch, and deletes the legacy task while the other task keeps its preview.
