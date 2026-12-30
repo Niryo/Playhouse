@@ -626,7 +626,7 @@ package final class PlayhouseBridgeRuntime {
                     ))
                     // A move to Done may satisfy a task dependency.
                     let conversations = ConversationManager(tasks: taskManager, clients: conversationClients(), settingsManager: settings)
-                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies()
+                    _ = await TaskScheduler(tasks: taskManager, conversations: conversations).startTasksWithFinishedDependencies(dependingOn: taskID)
                 }
             case "task.pr.autopilot", "task.pr.create", "task.pr.link", "task.pr.unlink",
                  "task.pr.conflicts", "task.pr.status", "task.pr.resolve", "task.pr.sync",

@@ -190,6 +190,10 @@ package enum GitHubPullRequestManager {
         return state
     }
 
+    static func close(url: String, executable: String) throws {
+        _ = try run(executable, ["pr", "close", url], directory: checkoutFreeDirectory)
+    }
+
     /// The pull request at `url`, read by URL alone for `task pr link --url`.
     package static func viewLinked(url: String, executable: String) throws -> LinkedPullRequestDetails {
         let result = try run(executable, ["pr", "view", url, "--json", "number,url,state,headRefName,baseRefName,isCrossRepository"], directory: checkoutFreeDirectory)
@@ -622,6 +626,14 @@ package struct PlayhousePullRequestService {
         }
     }
 
+    func close(url: String) async throws {
+        let executable = try resolveExecutable()
+        await recordStarted("close", executable: executable)
+        try await PlayhouseBackgroundOperation.run {
+            try GitHubPullRequestManager.close(url: url, executable: executable)
+        }
+    }
+
     package func viewLinked(url: String, executable: String) async throws -> GitHubPullRequestManager.LinkedPullRequestDetails {
         await recordStarted("viewLinked", executable: executable)
         return try await PlayhouseBackgroundOperation.run {
@@ -709,7 +721,7 @@ package enum PlayhouseManagerError: LocalizedError {
         case .invalidTransition(let message):
             message
         case .unmergedPullRequests(let numbers):
-            "Pull request(s) \(numbers.map { "#\($0)" }.joined(separator: ", ")) haven't been merged. Confirm that you want to mark this task Done."
+            "Pull request(s) \(numbers.map { "#\($0)" }.joined(separator: ", ")) haven't been merged. Confirm that you want to close open pull requests and mark this task Done."
         case .uncommittedChanges(let paths):
             "Marking this task Done removes its worktree and discards the uncommitted changes in \(paths.joined(separator: ", ")). Confirm that you want to discard them."
         }

@@ -237,7 +237,7 @@
   const primary = $derived.by(() => {
     const hasQuestion = !!c.userInputRequest || !!transcript.userInputRequest
     if (!c.pausing && (hasQuestion || c.responding || c.providerTurnActive)) {
-      if (c.hasContent && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
+      if ((c.hasContent || c.hasComments) && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
       return { kind: 'stop' as const, disabled: false, help: `Pause ${c.providerName} response` }
     }
     return { kind: 'send' as const, disabled: (!c.hasContent && !c.hasComments) || c.responding || c.historyLoading || c.preparing, help: 'Send message' }
@@ -333,7 +333,12 @@
     if (!text.trim()) return
     c.typed('', false)
     c.focusRequest++
-    void bubbles.send(text, restored => { if (!c.draft.trim()) c.typed(restored, false) })
+    const recalled = pages.recalled
+    pages.recalled = []
+    void bubbles.send(text, recalled.map(page => page.id), restored => {
+      if (!c.draft.trim()) c.typed(restored, false)
+      for (const page of recalled) pages.recall(page)
+    })
   }
 </script>
 

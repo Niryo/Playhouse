@@ -218,9 +218,10 @@ extension BoardTaskManager {
 
 extension BoardTask {
     package var satisfiesTaskDependency: Bool {
+        if status == .done { return true }
         let worktreePullRequests = repositoryWorktrees.filter { $0.pullRequestNumber != nil }
         let linked = linkedPullRequests
-        guard !worktreePullRequests.isEmpty || !linked.isEmpty else { return status == .done }
+        guard !worktreePullRequests.isEmpty || !linked.isEmpty else { return false }
         return worktreePullRequests.allSatisfy(\.isPullRequestMerged)
             && linked.allSatisfy(\.isPullRequestMerged)
     }

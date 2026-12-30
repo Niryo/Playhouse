@@ -668,7 +668,7 @@ extension ConversationManager {
     package func standaloneChatPageContext(taskID: UUID, headerPageID: String?, fullPageIDs: [String]) -> String? {
         guard headerPageID != nil || !fullPageIDs.isEmpty,
               let chatManager = try? tasks.standaloneChatManager(for: taskID) else { return nil }
-        func chatPage(_ pageID: String) -> ConversationHandoff.ChatPage? {
+        func chatPage(_ pageID: String, in chatManager: StandaloneChatManager) -> ConversationHandoff.ChatPage? {
             guard let page = try? chatManager.page(id: pageID),
                   let archived = try? chatManager.messages(pageID: pageID) else { return nil }
             return ConversationHandoff.ChatPage(page: page, messages: archived.map { message in
@@ -683,12 +683,14 @@ extension ConversationManager {
                 )
             })
         }
-        let current = headerPageID.flatMap(chatPage)
-        let attached = fullPageIDs.compactMap(chatPage).filter { !$0.messages.isEmpty }
+        let current = headerPageID.flatMap { chatPage($0, in: chatManager) }
         // A parallel bubble's agent sees the standalone chat's pages, as its own page joins them.
         let recentPagesManager = (try? tasks.conversationSubject(taskID))?.isParallelChatBubble == true
             ? (try? tasks.standaloneChatManager(scope: StandaloneChatManager.defaultChatID)) ?? chatManager
             : chatManager
+        let attached = fullPageIDs.compactMap {
+            chatPage($0, in: chatManager) ?? chatPage($0, in: recentPagesManager)
+        }.filter { !$0.messages.isEmpty }
         let recentPages = current == nil ? [] : ((try? recentPagesManager.listPages(limit: ConversationHandoff.recentChatPageLimit + 1)) ?? [])
             .filter { $0.id != headerPageID && $0.messageCount > 0 }
             .prefix(ConversationHandoff.recentChatPageLimit)

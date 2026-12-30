@@ -54,10 +54,10 @@ export class ChatBubbles {
   }
 
   /** Send in parallel: a running card at once; the text returns to an empty composer if the send fails before its bubble exists. */
-  async send(text: string, restore: (text: string) => void) {
+  async send(text: string, contextPages: string[], restore: (text: string) => void) {
     const pending = { key: crypto.randomUUID(), prompt: text.trim() }
     this.pending = [...this.pending, pending]
-    const result = await window.playhouse.sendChatBubble(text)
+    const result = await window.playhouse.sendChatBubble(text, contextPages)
     this.pending = this.pending.filter(item => item.key !== pending.key)
     if (this.disposed) return
     if (!result.ok) {

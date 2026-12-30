@@ -699,8 +699,9 @@ extension PlayhouseCLI {
                 let tail = Array(rest.dropFirst(2))
                 switch rest[1] {
                 case "send":
-                    let flags = try parseFlags(tail, valueFlags: ["--message", "--image"])
+                    let flags = try parseFlags(tail, valueFlags: ["--message", "--image", "--context-page"])
                     return BridgeRequest(command: "chat.bubble.send", arguments: [
+                        "contextPages": .array((flags["--context-page"] ?? []).map(BridgeValue.string)),
                         "message": .string(flags["--message"]?.first ?? ""),
                         "images": .array(try imageDataURLs(flags["--image"] ?? [])),
                     ])

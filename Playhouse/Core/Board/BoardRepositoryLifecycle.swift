@@ -514,6 +514,24 @@ extension BoardTaskManager {
         return prepared
     }
 
+    private func recordClosedPullRequest(_ url: String, taskID: UUID) async throws {
+        try await withTaskOperationLock(taskID) {
+            let task = try requireTask(taskID)
+            guard task.status == .done else { return }
+            var worktrees = task.repositoryWorktrees
+            var links = task.linkedPullRequests
+            for i in worktrees.indices where worktrees[i].pullRequestURL == url && !worktrees[i].isPullRequestMerged {
+                worktrees[i].isPullRequestClosed = true
+            }
+            for i in links.indices where links[i].url == url && !links[i].isPullRequestMerged {
+                links[i].isPullRequestClosed = true
+            }
+            task.repositoryWorktrees = worktrees
+            task.linkedPullRequests = links
+            try await saveTaskContext(taskID: taskID)
+        }
+    }
+
     /// Moves a Done task back to In Progress for a follow-up turn, so a task an agent is
     /// working on sits in the board's columns rather than the archive. Moving to Done removed
     /// its managed worktrees, so each one is renewed from the merge target first.
@@ -815,6 +833,24 @@ extension BoardTaskManager {
             }
             clearProgressReport(task)
             try await saveConfirmedMerges(confirmations, on: task)
+            if allowUnmergedPullRequests {
+                let urls = linkedRecords.filter { !$0.isPullRequestMerged }.compactMap(\.pullRequestURL)
+                    + linkOnlyRecords.filter(\.isOpen).map(\.url)
+                if !urls.isEmpty {
+                    BridgeBackgroundWork.start { [self] in
+                        for url in Set(urls) {
+                            do {
+                                try await pullRequestService.close(url: url)
+                                try await recordClosedPullRequest(url, taskID: id)
+                            } catch {
+                                PlayhouseDiagnostics.record("task.done.close.failed", fields: [
+                                    "taskID": id.uuidString, "url": url, "error": error.localizedDescription
+                                ])
+                            }
+                        }
+                    }
+                }
+            }
             return BoardTaskRecord(task: task)
         } }
         if requestedSource == .review || !TaskStatus.manualDoneSources.contains(requestedSource) {

@@ -924,6 +924,11 @@ package final class BoardTaskManager {
                     task.statusBeforeSave = nil
                     if from != task.statusRawValue {
                         PlayhouseEvents.publish(.statusChanged(taskID: task.id.uuidString, from: from, to: task.statusRawValue))
+                        if task.status == .done {
+                            PlayhouseEvents.publish(PlayhouseEvent(name: PlayhouseEventName.taskDone, payload: [
+                                "taskID": .string(task.id.uuidString), "from": .string(from), "to": .string(task.statusRawValue)
+                            ]))
+                        }
                         if from == TaskStatus.done.rawValue || task.status == .done {
                             refreshArchiveIndex(for: task.id)
                         }

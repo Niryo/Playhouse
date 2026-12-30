@@ -934,8 +934,10 @@ export class ComposerState {
 
   /** steerCurrentTurn: the message joins the running turn; one the turn missed waits in the queue. */
   async steer() {
-    if (!this.activeTurn || !this.hasContent) return
-    const text = this.draft
+    if (!this.activeTurn || (!this.hasContent && !this.hasComments)) return
+    const draft = this.draft
+    const extras = this.hasComments ? this.sendContext?.take(draft) : undefined
+    const text = extras?.message ?? draft
     const images = this.images
     const local = this.transcript?.showLocalMessage(text, images, true)
     this.clearHandedOff('steer_started')
@@ -943,16 +945,23 @@ export class ComposerState {
     const result = await call<{ accepted: boolean; queued: boolean }>({ op: 'steer', taskID: this.taskID, message: text, images })
     if (!result.ok) {
       if (local) this.transcript?.removeLocalMessage(local)
-      this.giveBack(text, images)
+      extras?.settle('failed')
+      this.giveBack(draft, images)
       if (result.code !== 'turn_stopped') this.error = result.message
       return
     }
-    if (result.value.accepted) return
+    if (result.value.accepted) { extras?.settle('sent'); return }
     if (local) this.transcript?.removeLocalMessage(local)
     if (!result.value.queued) {
       const missed = await call({ op: 'queue.missed-steer', taskID: this.taskID, message: text, images })
-      if (!missed.ok) { this.giveBack(text, images); this.error = missed.message }
+      if (!missed.ok) {
+        extras?.settle('failed')
+        this.giveBack(draft, images)
+        this.error = missed.message
+        return
+      }
     }
+    extras?.settle('sent')
     void this.refreshQueue()
     this.transcript?.changed()
   }

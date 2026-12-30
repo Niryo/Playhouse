@@ -65,6 +65,7 @@ extension PlayhouseBridgeRuntime {
             let history = try await conversations.sendInParallel(
                 text: request.arguments["message"]?.string ?? "",
                 imageDataURLs: request.arguments["images"]?.strings ?? [],
+                contextPageIDs: request.arguments["contextPages"]?.strings ?? [],
                 onBubbleCreated: { bubble in
                     created = bubble
                     if let payload = try? Self.value(bubble) {

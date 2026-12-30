@@ -131,7 +131,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   chatPageTurns: () => ipcRenderer.invoke('chat-page-turns'),
   chatPage: pageID => ipcRenderer.invoke('chat-page', pageID),
   chatBubbles: () => ipcRenderer.invoke('chat-bubbles'),
-  sendChatBubble: message => ipcRenderer.invoke('send-chat-bubble', message),
+  sendChatBubble: (message, pages) => ipcRenderer.invoke('send-chat-bubble', message, pages),
   closeChatBubble: bubbleID => ipcRenderer.invoke('close-chat-bubble', bubbleID),
   tokenStats: (taskID, turnID) => ipcRenderer.invoke('token-stats', taskID, turnID),
   rawInput: query => ipcRenderer.invoke('raw-input', query),

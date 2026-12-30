@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ElectronApplication, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
@@ -19,7 +19,7 @@ import { waitForStableFrame, expectStaysAbsent } from './support/transcript-live
 
 const CASE = 'test_conversation_persists_unsent_comments'
 
-// case-contract: test_conversation_persists_unsent_comments | Unsent conversation comments are saved with the task draft. Through CLI/XPC, a saved comment list reports its count on a fresh read, malformed input is rejected with invalid_argument and leaves the saved comments unchanged, a later draft save keeps them, appending a list adds only comments not already saved (how a send that ends without delivering its comments returns them without overwriting newer ones), and an empty list clears them, as the composer chip's Discard comments badge does. Saving comments after a sent prompt leaves hasUnsentDraft false, so the sent prompt never returns to the composer as a draft. In the app, comments added to a conversation through the selection pill's Comment popover are saved as they are added and survive switching to another task and back and quitting and relaunching: the composer shows the pending comment count and the highlights are restored. Sending them delivers their source ranges, clears the saved comments, and reopening the task shows no pending comment and no duplicate. Once sent, a comment can no longer be edited (task comments edit reports not_found), and clicking its text reopens it read-only in the comment popover, whose field can still add a new comment there. The comment chip's X badge (Discard comments) discards every unsent comment at once: the chip and their highlights go, the sent comment stays, and pendingCommentCount is 0 on a fresh read. In the app, a comment sent from the composer leaves the chip as soon as it is sent: while the turn carrying it still runs, the chip and its badge are gone and pendingCommentCount is 0, and the comment does not return to the chip when that turn ends.
+// case-contract: test_conversation_persists_unsent_comments | Unsent conversation comments are saved with the task draft. Through CLI/XPC, a saved comment list reports its count on a fresh read, malformed input is rejected with invalid_argument and leaves the saved comments unchanged, a later draft save keeps them, appending a list adds only comments not already saved (how a send that ends without delivering its comments returns them without overwriting newer ones), and an empty list clears them, as the composer chip's Discard comments badge does. Saving comments after a sent prompt leaves hasUnsentDraft false, so the sent prompt never returns to the composer as a draft. In the app, comments added to a conversation through the selection pill's Comment popover are saved as they are added and survive switching to another task and back and quitting and relaunching: the composer shows the pending comment count and the highlights are restored. Sending them delivers their source ranges, clears the saved comments, and reopening the task shows no pending comment and no duplicate. Once sent, a comment can no longer be edited (task comments edit reports not_found), and clicking its text reopens it read-only in the comment popover, whose field can still add a new comment there. The comment chip's X badge (Discard comments) discards every unsent comment at once: the chip and their highlights go, the sent comment stays, and pendingCommentCount is 0 on a fresh read. In the app, a comment sent from the composer leaves the chip as soon as it is sent: while the turn carrying it still runs, the chip and its badge are gone and pendingCommentCount is 0, and the comment does not return to the chip when that turn ends. During a live turn Send delivers a pending comment alone or with the draft.
 test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
   test.setTimeout(360_000)
   const claude = playhouse.claudeFixture('claude-fixture-reattach')
@@ -252,6 +252,25 @@ test('test_conversation_persists_unsent_comments', async ({ playhouse }) => {
     await expect(sent).toBeVisible()
     await expect(sent).not.toContainText('response-comments')
     await attachScreenshot(page, CASE, 'Claude sent comment running')
+    const reply = page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'Before restart.' }).first()
+    for (const draft of ['', 'Include this draft']) {
+      await expect(page.getByTestId('task-conversation').getByTestId('pause-response-button')).toBeVisible()
+      await selectText(page, reply, draft ? 'restart' : 'Before')
+      const comment = draft ? 'Second live comment' : 'First live comment'
+      await addCommentFromSelection(page, comment)
+      const send = page.getByTestId('task-conversation').getByTestId('send-message-button')
+      await expect(send).toBeEnabled()
+      if (draft) {
+        await page.getByTestId('task-conversation').getByTestId('message-composer').click()
+        await page.keyboard.insertText(draft)
+      }
+      await attachScreenshot(page, CASE, draft ? 'Live comment with draft' : 'Live comment without draft')
+      await send.click()
+      await expect.poll(() => existsSync(claude + '.reattach-steers') &&
+        readFileSync(claude + '.reattach-steers', 'utf8').split('\n').filter(line =>
+          line.includes(comment) && line.includes(draft)).length, { timeout: 15000 }).toBe(1)
+      await expect.poll(() => playhouse.cli('task', 'get', claudeID).pendingCommentCount).toBe(0)
+    }
   } finally { writeFileSync(claude + '.reattach-release', '') }
   await expect.poll(() => playhouse.cli('task', 'get', claudeID).status, { timeout: 30_000 }).toBe('Waiting Response')
   await expect(sent).toBeVisible()
