@@ -96,12 +96,18 @@ test(BENCH, async ({ playhouse }) => {
   expect(await scrollValue(page), 'Every page is loaded.').toMatch(new RegExp(`^Showing latest ${total} `))
 
   // The POC's sweep: from the bottom to the top over 600 frames, then 120 endpoint jumps.
+  await app.evaluate(({ contentTracing }) => contentTracing.startRecording({
+    included_categories: ['devtools.timeline', 'toplevel', 'blink.user_timing', 'v8', 'cc', 'gpu']
+  }))
   const sweep = await page.evaluate(async () => {
     const pane = document.querySelector<HTMLElement>('[data-testid="conversation-scroll-view"]')!
     const frame = () => new Promise<number>(resolve => requestAnimationFrame(resolve))
     pane.scrollTop = pane.scrollHeight
     for (let settle = 0; settle < 30; settle++) await frame()
     let last = await frame(), gaps = 0, peak = 0, travel = 0, previous = pane.scrollTop
+    performance.mark('sweepStart')
+    const startTop = previous, startBottom = pane.scrollHeight - pane.clientHeight
+    let sweepEnd = 0, missedJumps = 0
     const startedAt = last
     const times: number[] = []
     const channel = new MessageChannel()
@@ -120,6 +126,9 @@ test(BENCH, async ({ playhouse }) => {
       // ResizeObserver after layout, so wait for the task after the frame (as the POC's rows,
       // measured up front, needed no such wait).
       await new Promise<void>(resolve => { channel.port1.onmessage = () => resolve(); channel.port2.postMessage(0) })
+
+      if (step === 600) sweepEnd = pane.scrollTop
+      if (step > 600 && Math.abs(pane.scrollTop - (step % 2 ? pane.scrollHeight - pane.clientHeight : 0)) > 1) missedJumps++
 
       // A gap is blank space where a row is missing: not on a mounted row, nor in the layout's
       // 16px spacing between two of them, nor in the column's padding at either end.
@@ -148,8 +157,9 @@ test(BENCH, async ({ playhouse }) => {
     }
     channel.port1.close()
     channel.port2.close()
-    return { stalls, sweep: summary(times.slice(0, 600)), endpoints: summary(times.slice(600)), gaps, gapSamples, samples: 720 * 3, peak, travel, extent: pane.scrollHeight }
+    return { startTop, startBottom, sweepEnd, missedJumps, stalls, sweep: summary(times.slice(0, 600)), endpoints: summary(times.slice(600)), gaps, gapSamples, samples: 720 * 3, peak, travel, extent: pane.scrollHeight }
   })
+  await app.evaluate(({ contentTracing }, path) => contentTracing.stopRecording(path), join(captureDirectory(BENCH), 'frames.pftrace'))
   const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map(metric => ({ type: metric.type, workingSetKB: metric.memory.workingSetSize })))
   const mib = (kb: number) => Math.round(kb / 1024)
   const result = {
@@ -162,4 +172,10 @@ test(BENCH, async ({ playhouse }) => {
   await attachScreenshot(page, BENCH, 'long-history-after-the-sweep')
   expect(result.gaps, 'No sampled point of the viewport is left without a row.').toBe(0)
   await expect(scrollView(page)).toBeVisible()
+  expect(result.startBottom).toBeGreaterThan(100_000)
+  expect(Math.abs(result.startBottom - result.startTop)).toBeLessThanOrEqual(1)
+  expect(result.sweepEnd).toBeLessThanOrEqual(1)
+  expect(result.missedJumps).toBe(0)
+  expect(result.sweep.worst, JSON.stringify(result.stalls)).toBeLessThan(100)
+  expect(result.endpoints.worst, JSON.stringify(result.stalls)).toBeLessThan(100)
 })

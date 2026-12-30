@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { profile } from '../../profile.mjs'
-import { homedir, tmpdir } from 'node:os'
+import { homedir, tmpdir, version } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
@@ -242,6 +242,13 @@ function setHighlight(enabled: boolean) {
   const item = Menu.getApplicationMenu()?.getMenuItemById('highlight-native-atoms')
   if (item) item.checked = enabled
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send('highlight', enabled)
+}
+
+// On Apple silicon guests the paravirtual Metal surface can block presentation
+// for 100–180 ms in CALayerTreeCoordinator::ApplyBackpressure during scrolling.
+// Keep GPU compositing on physical Macs. os.version() reads the kernel build.
+if (process.platform === 'darwin' && version().endsWith('_ARM64_VMAPPLE')) {
+  app.commandLine.appendSwitch('disable-gpu-compositing')
 }
 
 // Colors are authored in sRGB, as the native appearance's; without this Chromium composites in the

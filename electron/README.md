@@ -169,6 +169,30 @@ explained, so the worst frame is a follow-up to watch. Memory is higher than the
 window also holds the board, the daemon connection, Shiki's worker and the real rows (Markdown,
 tool calls, images).
 
+### Metal presentation stalls in macOS guests
+
+On 2026-12-30, two isolated Tart runs at #645 and two with software compositing used fresh
+profiles, the same fixture and window above, and Chromium tracing during the 600-frame sweep
+and 120 jumps. Times in milliseconds, with p95 and worst measured between animation frames.
+
+| Run | Cold / warm | Page all | Sweep fps | Sweep p95 / worst | Jumps p95 / worst |
+| --- | --- | --- | --- | --- | --- |
+| Before 1 | 343 / 135 | 1349 | 59.2 | 18.0 / 150.0 | 17.9 / 19.3 |
+| Before 2 | 315 / 114 | 1360 | 59.3 | 18.1 / 116.7 | 17.9 / 20.1 |
+| After 1 | 265 / 111 | 1392 | 60.0 | 19.9 / 22.7 | 19.5 / 21.0 |
+| After 2 | 243 / 118 | 1486 | 60.0 | 20.2 / 22.9 | 19.4 / 21.1 |
+
+The stalls at steps 273 and 284 overlapped 179.9 and 103.8 ms waits in
+`ImageTransportSurfaceOverlayMac::Present` → `CALayerTreeCoordinator::ApplyBackpressure`
+on Apple's paravirtual Metal device. Neither trace after the change contained that path.
+Electron uses software compositing for all windows on ARM64_VMAPPLE guests only. The p95
+increased slightly. These results do not measure physical Macs or explain every historical stall.
+
+All four runs covered every sampled point. Both fixed runs reached the top from the bottom
+and hit all 120 endpoints. The benchmark saves `frames.pftrace` alongside `benchmark.json`.
+Align its `sweepStart` mark with the reported stall offsets and inspect the surrounding
+presentation and renderer tasks. A gap of 100 ms or more in either phase fails the benchmark.
+
 ## Composer and turn controls
 
 `shell/composer` ports the native composer (ComposerView, TaskConversationComposerView,
