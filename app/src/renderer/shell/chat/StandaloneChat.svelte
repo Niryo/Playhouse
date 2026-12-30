@@ -237,7 +237,7 @@
   const primary = $derived.by(() => {
     const hasQuestion = !!c.userInputRequest || !!transcript.userInputRequest
     if (!c.pausing && (hasQuestion || c.responding || c.providerTurnActive)) {
-      if (c.hasContent && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
+      if ((c.hasContent || c.hasComments) && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
       return { kind: 'stop' as const, disabled: false, help: `Pause ${c.providerName} response` }
     }
     return { kind: 'send' as const, disabled: (!c.hasContent && !c.hasComments) || c.responding || c.historyLoading || c.preparing, help: 'Send message' }

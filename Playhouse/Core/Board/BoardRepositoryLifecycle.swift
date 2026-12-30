@@ -791,6 +791,41 @@ extension BoardTaskManager {
                 }
                 if !dirty.isEmpty { throw PlayhouseManagerError.uncommittedChanges(dirty) }
             }
+            var resolvedRepositories = originalRepositories
+            var resolvedLinks = originalLinkOnly
+            if allowUnmergedPullRequests {
+                var urls = Set(linkOnlyRecords.filter { !$0.isPullRequestMerged }.map(\.url))
+                for record in linkedRecords where !record.isPullRequestMerged {
+                    guard let url = record.pullRequestURL else {
+                        throw PlayhouseManagerError.invalidTransition("Missing linked pull request URL.")
+                    }
+                    urls.insert(url)
+                }
+                if !urls.isEmpty {
+                    let executable = try pullRequestService.resolveExecutable()
+                    for url in urls.sorted() {
+                        let (merged, base) = try await pullRequestService.closeIfOpen(url: url, executable: executable)
+                        for index in resolvedRepositories.indices where resolvedRepositories[index].pullRequestURL == url {
+                            let record = resolvedRepositories[index]
+                            if merged, let number = record.pullRequestNumber {
+                                confirmations.append(ConfirmedPullRequestMerge(url: url, number: number,
+                                    repository: record.repositoryPath, targetBranch: base ?? record.mergeTarget))
+                            }
+                            resolvedRepositories[index].isPullRequestMerged = merged
+                            resolvedRepositories[index].isPullRequestClosed = !merged
+                        }
+                        for index in resolvedLinks.indices where resolvedLinks[index].url == url {
+                            let record = resolvedLinks[index]
+                            if merged {
+                                confirmations.append(ConfirmedPullRequestMerge(url: url, number: record.number,
+                                    repository: record.repository, targetBranch: base ?? record.baseRefName))
+                            }
+                            resolvedLinks[index].isPullRequestMerged = merged
+                            resolvedLinks[index].isPullRequestClosed = !merged
+                        }
+                    }
+                }
+            }
             // Each worktree is renamed aside and unregistered here; its files are deleted in
             // the background, so the move never waits for them.
             try await withRepositoryAllocationLocks(originalRepositories.map(\.repositoryPath)) {
@@ -800,7 +835,10 @@ extension BoardTaskManager {
             }
             task.status = .done
             task.statusMessage = nil
-            if !allowUnmergedPullRequests {
+            if allowUnmergedPullRequests {
+                task.repositoryWorktrees = resolvedRepositories
+                task.linkedPullRequests = resolvedLinks
+            } else {
                 // Every linked pull request was confirmed merged on the way to Done.
                 task.repositoryWorktrees = task.repositoryWorktrees.map { record in
                     var record = record

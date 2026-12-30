@@ -73,6 +73,10 @@ export function mask(name: string): Promise<Mask> {
 
 /** The mask without waiting, when the platform draws bundled glyphs (Linux or no symbol source). */
 export function immediateMask(name: string): Mask | undefined {
+  if (name === 'playhouse.queue') {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 14"><path d="M0 0v4l3-2z"/><path stroke="black" stroke-linecap="round" d="M5 2h12M5 5.5h12M5 9h12M5 12.5h12"/></svg>'
+    return { url: `url("data:image/svg+xml,${encodeURIComponent(svg)}")`, width: 1, height: 14 / 18 }
+  }
   if (platform !== 'darwin' || !symbolSource) return bundled(name)
   return undefined
 }

@@ -276,7 +276,7 @@ async function steerQueuedRow(page: Page, playhouse: Playhouse, rowID: string, t
 
 const STEERS = 'test_conversation_steers_and_queues_active_turn'
 
-// case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Send and Return steer the active turn. An accepted steer delivers its text and attached images, leaves the waiting queue intact, and clears the draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. In the UI, Queue appears only during an active turn with nonblank draft text. Send replaces Stop when there is a submittable draft, and Queue sits to the right of Send at a smaller size. Queue saves the follow-up with its attached image, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
+// case-contract: test_conversation_steers_and_queues_active_turn | When a steer misses its active turn, CLI/XPC and UI accept it into the durable queue for its own turn; opening an empty task waits for the model-aware prompt and omits the generic Start a conversation heading; with no active turn, missed composer and queued-row steers start their own turns without blocking other steering and leave the queue; queued fallback survives process exit or app relaunch and is drained exactly once; a missed regular or queued-row steer arriving during targeted queue dispatch is drained afterward exactly once; a follow-up being delivered stays claimed as dispatching and leaves the visible queue while its own turn runs, its message entering the conversation before that turn's reply; a missed queued-row steer from the CLI returns to the waiting queue and shows its row again in the app before the targeted turn ends; a failed targeted turn remains needs-action, stays out of the conversation history, and does not drain later messages; malformed steer images fail validation; CLI/XPC steering routes image data to a UI-owned active turn and appears in the conversation. Send and Return steer the active turn. An accepted steer delivers its text and attached images, leaves the waiting queue intact, and clears the draft and image preview; if the active turn changes before delivery, it clears the draft and queues the complete message for its own turn; a steer the provider refuses for any other reason reports the provider's error, is not queued, and returns its text and image to the composer with no message left in the transcript. In the UI, Queue appears only during an active turn with nonblank draft text. Send replaces Stop for pending comments or a draft and steers comments with any draft once, and Queue sits to the right of Send at a smaller size. Queue saves the follow-up with its attached image, clears the draft and preview so Stop returns, and marks the row with its image count; the queued image persists across reopening without returning to the composer, and malformed queued images fail validation. Its row Steer uses the active turn ID, delivers both text and image to the provider, appears in the transcript with its image, and removes the item only after acceptance. The active response control is labeled Stop response. Follow-ups persist across reopening, expose per-row Steer, Edit, Copy, and Remove actions, and a distinct after-turn follow-up dispatches once after a matching completion and is removed only after successful delivery; removing an unknown queue ID fails without changing the queue.
 test('test_conversation_steers_and_queues_active_turn', async ({ playhouse }) => {
   test.setTimeout(600_000)
   const fixture = playhouse.codexFixture('steer-queue-serial-success-wait')
@@ -350,10 +350,36 @@ test('test_conversation_steers_and_queues_active_turn', async ({ playhouse }) =>
     const remoteSteer = playhouse.cli('conversation', 'steer', taskID, '--message', steeringText, '--image', cliImage)
     expect(remoteSteer.accepted, 'CLI/XPC steering should route to the UI-owned active turn.').toBe(true)
     await expect(transcriptMessage(page, steeringText)).toBeAttached({ timeout: 10_000 })
-    const cliSteerID = await userMessageID(page, steeringText)
+    let cliSteerID = await userMessageID(page, steeringText)
     expect(cliSteerID, 'The CLI/XPC steer should render as a user message.').not.toBe('')
     await expect(transcriptImages(page).first(), 'An image-bearing CLI/XPC steer should render in the visible transcript.').toBeAttached({ timeout: 5_000 })
     await expect(transcriptImages(page)).toHaveCount(1)
+
+    for (const draft of ['', 'Also simplify this.']) {
+      const comment = draft ? 'Comment with draft.' : 'Comment alone.'
+      await returnToBoard(page)
+      playhouse.cli('task', 'comments', taskID, '--json', JSON.stringify([{
+        id: crypto.randomUUID().toUpperCase(), messageID: cliSteerID, blockID: 0,
+        startOffset: 0, endBlockID: 0, endOffset: 4, text: steeringText.slice(0, 4), comment, pending: true
+      }]))
+      await openTask(page, title)
+      await expect(page.getByTestId('pending-comment-count')).toBeVisible()
+      await expect(transcriptMessage(page, steeringText)).toBeAttached()
+      cliSteerID = await userMessageID(page, steeringText)
+      await expect(page.getByTestId('pause-response-button')).toHaveCount(0)
+      await expect(page.getByTestId('send-message-button')).toBeEnabled()
+      if (draft) {
+        await typeInComposer(page, draft)
+        const queueButton = page.getByTestId('composer-queue-message-button')
+        await expect(queueButton).toHaveAccessibleName('Queue message')
+        await expect(queueButton.locator('[data-icon="playhouse.queue"]')).toBeVisible()
+        await attachScreenshot(page, STEERS, 'comment-draft-queue')
+      }
+      await page.getByTestId('send-message-button').click()
+      await expect(page.getByTestId('pending-comment-count')).toHaveCount(0)
+      await expect(page.getByTestId('pause-response-button')).toBeVisible()
+      await expect.poll(() => playhouse.cli('task', 'get', taskID).pendingCommentCount).toBe(0)
+    }
 
     // Send steers the active turn with its text and pasted image.
     const uiSteeringText = 'Make the final change concise and focused.'
@@ -686,7 +712,13 @@ test('test_conversation_steers_and_queues_active_turn', async ({ playhouse }) =>
     const deliveredImages: string[] = imageFallbackTurn?.images ?? []
     expect(deliveredImages.length, 'The missed composer steer should retain its image through normal queued delivery.').toBe(1)
     expect(deliveredImages[0].startsWith('data:image/png;base64,')).toBe(true)
-    const steerRequests: any[] = history.steerRequests ?? []
+    const steerRequests: any[] = [...history.steerRequests]
+    const comments = steerRequests.splice(1, 2)
+    for (const [index, phrase] of ['Comment alone.', 'Comment with draft.'].entries()) {
+      expect(comments[index].expectedTurnId).toBe(deliveredTurns[0].turnID)
+      expect(comments[index].input[0].text.split(phrase)).toHaveLength(2)
+      expect(comments[index].input[0].text.split('Also simplify this.')).toHaveLength(index + 1)
+    }
     const rejectedSteerRequests: any[] = history.rejectedSteerRequests ?? []
     // The daemon owns the targeted turns too, so both CLI steers sent during them (the overlap
     // steer and the missed row steer) reach Codex and are rejected before they queue.

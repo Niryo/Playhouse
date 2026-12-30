@@ -290,7 +290,7 @@
     let primary: ComposerModel['primary']
     if (armed) {
       primary = { kind: 'schedule', disabled: armed.disabled, help: `Schedule: ${armed.summary}`, label: armed.label, value: armed.summary, testID: 'send-message-button' }
-    } else if (turnShown && c.hasContent) {
+    } else if (turnShown && (c.hasContent || c.hasComments)) {
       primary = { kind: 'send', disabled: readOnly || c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message', label: 'Send message', value: '', testID: 'send-message-button' }
     } else if (turnShown) {
       primary = { kind: 'stop', disabled: false, help: `Pause ${name} response`, label: 'Stop response', value: '', testID: 'pause-response-button' }
