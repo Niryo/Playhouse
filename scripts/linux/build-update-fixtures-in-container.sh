@@ -6,10 +6,8 @@ scratch="$1"
 architecture="$(dpkg --print-architecture)"
 flags=()
 if [[ "$architecture" == amd64 ]]; then flags+=(--amd64-fixture); fi
-# playhouse (the GTK app) or playhouse-electron (the Electron app, from /electron-inputs).
-package="${2:-playhouse}"
+package="${2:-playhouse-electron}"
 case "$package" in
-  playhouse) root=usr/lib/playhouse; application=usr/lib/playhouse/playhouse; manifest=playhouse-linux-release.json ;;
   playhouse-electron)
     root=usr/lib/playhouse-electron; application=usr/lib/playhouse-electron/playhouse-electron
     manifest=playhouse-electron-linux-release.json ;;
@@ -20,7 +18,6 @@ chmod 700 /fixture-keys
 tar -C /src --exclude='Playhouse/.build' --exclude='Playhouse/.swiftpm' -cf - Playhouse Vendor |
   tar -C /work -xf -
 cd /work/Playhouse
-cp /src/scripts/linux/Package.resolved Package.resolved
 openssl genpkey -algorithm ED25519 -out /fixture-keys/signing.pem
 openssl req -new -newkey rsa:2048 -nodes -keyout /fixtures/server-key.pem -x509 -days 7 -sha256 \
   -out /fixtures/server-cert.pem -subj '/CN=Playhouse Linux Update Fixture' \
@@ -66,11 +63,7 @@ PY
 
 printf 'Local Playhouse signed-update fixture.\n' >/fixture-keys/notes
 mkdir /fixture-build
-if [[ "$package" == playhouse ]]; then
-  bash /src/scripts/linux/build-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture
-else
   bash /src/scripts/linux/build-electron-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture /electron-inputs
-fi
 
 sign_manifest() {
   openssl pkeyutl -sign -rawin -inkey /fixture-keys/signing.pem \

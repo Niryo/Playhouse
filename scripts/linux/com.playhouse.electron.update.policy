@@ -2,8 +2,8 @@
 <!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <action id="com.playhouse.electron.update">
-    <description>Install a signed Playhouse Electron update</description>
-    <message>Administrator authorization is required to install a signed Playhouse Electron update</message>
+    <description>Install a signed Playhouse update</description>
+    <message>Administrator authorization is required to install a signed Playhouse update</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

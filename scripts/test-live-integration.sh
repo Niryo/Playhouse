@@ -24,6 +24,14 @@ if [[ "$provider" != claude && "$provider" != codex && "$provider" != opencode &
   printf 'Unknown provider: %s (use claude, codex, opencode, or all)\n' "$provider" >&2
   exit 2
 fi
+if [[ "$provider" == opencode ]]; then
+  echo "OpenCode integration runs headless."
+  skip_ui=1
+fi
+if (( skip_ui == 0 )) && [[ "${PLAYHOUSE_LIVE_UI_ON_HOST:-}" != 1 ]]; then
+  echo "Use --skip-ui or set PLAYHOUSE_LIVE_UI_ON_HOST=1 for an authorized live UI run." >&2
+  exit 2
+fi
 if (( skip_ui == 0 )) && [[ "${PLAYHOUSE_UI_TESTS_CONFIRMED:-0}" != "1" ]]; then
   bash "${repository_root}/scripts/confirm-ui-tests.sh"
 fi
@@ -57,8 +65,5 @@ fi
 ui_providers=("$provider")
 [[ "$provider" == all ]] && ui_providers=(claude codex)
 for ui_provider in "${ui_providers[@]}"; do
-  # Shared live UI cases run for every provider; Goal is Codex-only.
-  for ui_case in $(awk -v provider="$ui_provider" '$1 == "all" || $1 == provider { print $2 }' "${repository_root}/scripts/live-ui-cases.txt"); do
-    PLAYHOUSE_LIVE_PROVIDER="${ui_provider}" "${repository_root}/scripts/test-ui.sh" --case "${ui_case}"
-  done
+  "$repository_root/scripts/test-live-ui.sh" --provider "$ui_provider"
 done

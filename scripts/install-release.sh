@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # Installs the latest Playhouse release (or --version x.y.z) into /Applications
 # (or --destination <folder>). Later versions update themselves from inside the app.
-# --electron installs the Electron app (Playhouse Electron.app) instead, from the
-# release's playhouse-electron-release.json feed; it keeps its own data and sits
-# beside Playhouse.app, which it never replaces.
 #
 # Releases are signed with a self-signed certificate and not notarized, so a
 # copy downloaded by a browser is blocked by Gatekeeper. This script downloads
@@ -14,15 +11,14 @@ set -euo pipefail
 repository="Niryo/Playhouse"
 destination="/Applications"
 version=""
-feed="playhouse-release.json"
+feed="playhouse-electron-release.json"
 app_name="Playhouse.app"
 executable="Playhouse"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version="${2#v}"; shift 2 ;;
     --destination) destination="${2:?}"; shift 2 ;;
-    --electron) feed="playhouse-electron-release.json"; app_name="Playhouse Electron.app"; executable="Playhouse Electron"; shift ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) printf 'install-release: unknown option %s\n' "$1" >&2; exit 2 ;;
   esac
 done

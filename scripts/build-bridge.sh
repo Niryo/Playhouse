@@ -4,26 +4,14 @@ set -euo pipefail
 repository_root="${SRCROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 source "${repository_root}/scripts/app-profile.sh"
 playhouse_load_app_profile "${repository_root}"
-playhouse_verify_build_identity "${PRODUCT_BUNDLE_IDENTIFIER:-com.playhouse.app}"
-app_contents="${TARGET_BUILD_DIR:?}/${CONTENTS_FOLDER_PATH:?}"
-app_macos="${app_contents}/MacOS"
-cli_executable="${app_macos}/playhouse-cli"
-app_executable="${app_macos}/${EXECUTABLE_NAME:?}"
-# The daemon ships flat in Contents/MacOS, a sibling of the CLI, not as its own
-# bundle: `Bundle.main` resolution for any executable under
-# `<App>.app/Contents/MacOS/` already finds the app's own Info.plist by path
-# structure alone, so the daemon gets the same app identity as the GUI process
-# without needing a separate bundle/Info.plist (unlike the XPC service this
-# replaced, which needed its own bundle specifically for XPC's service
-# discovery).
-daemon_executable="${app_macos}/playhouse-daemon"
-architecture="${CURRENT_ARCH:-}"
-if [[ -z "${architecture}" || "${architecture}" == "undefined_arch" ]]; then
-  architecture="${ARCHS%% *}"
-fi
-if [[ -z "${architecture}" ]]; then
-  architecture="$(uname -m)"
-fi
+TARGET_BUILD_DIR="${1:-${PLAYHOUSE_PROFILE_DERIVED_DATA}/Build/Products/Debug}"
+PRODUCT_BUNDLE_IDENTIFIER="${2:-${PLAYHOUSE_PROFILE_BUNDLE_ID}}"
+playhouse_verify_build_identity "$PRODUCT_BUNDLE_IDENTIFIER"
+app_contents="$TARGET_BUILD_DIR/Playhouse.app/Contents"
+app_macos="$app_contents/MacOS"
+cli_executable="$app_macos/playhouse-cli"
+architecture="$(uname -m)"
+daemon_executable="$app_macos/playhouse-daemon"
 deployment_target="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 sdk="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 debug_flags=()
@@ -47,15 +35,16 @@ mkdir -p "${app_macos}"
 # The scheduler LaunchAgent, which fires scheduled tasks while the app is closed.
 python3 "${repository_root}/scripts/write-scheduler-agent.py" "${app_contents}" "${PRODUCT_BUNDLE_IDENTIFIER:-com.playhouse.app}"
 
-if [[ ! -x "${app_executable}" ]]; then
-  printf 'The Playhouse app executable is missing before the bridge tools are embedded: %s\n' "${app_executable}" >&2
-  exit 1
-fi
+mkdir -p "$app_contents/Resources"
+rsync -a --delete "$repository_root/Playhouse/Resources/PluginRuntime/" "$app_contents/Resources/PluginRuntime/"
+python3 - "$app_contents/Info.plist" "$PRODUCT_BUNDLE_IDENTIFIER" <<'PYINFO'
+import plistlib, sys
+with open(sys.argv[1], 'wb') as stream:
+    plistlib.dump(dict(CFBundleIdentifier=sys.argv[2], CFBundleName="Playhouse",
+                      CFBundleExecutable="playhouse-cli", CFBundleVersion="1",
+                      CFBundleShortVersionString="0.1.0", CFBundlePackageType="APPL"), stream)
+PYINFO
 
-# The daemon links the same PlayhouseCore module the app builds from Playhouse/Core (every
-# Swift file in it), compiled here as its own static module because this raw swiftc build
-# can't resolve Swift packages. The app target's macOS platform services are compiled into
-# the daemon itself, which installs them at launch.
 core_sources=()
 while IFS= read -r source; do
   core_sources+=("${source}")
@@ -66,7 +55,7 @@ if (( ${#core_sources[@]} == 0 )); then
 fi
 daemon_sources=(
   "${repository_root}/Playhouse/Bridge/DaemonMain.swift"
-  "${repository_root}/Playhouse/App/Platform/MacPlatformServices.swift"
+  "${repository_root}/Playhouse/Bridge/MacPlatformServices.swift"
 )
 
 # Reuse the compiled core for the CLI as well. Both tools must use the
@@ -184,11 +173,6 @@ xcrun --sdk macosx swiftc ${PLAYHOUSE_E2E_JOBS:+"-j${PLAYHOUSE_E2E_JOBS}"} \
 
 
 chmod 755 "${cli_executable}" "${daemon_executable}"
-if [[ "${app_executable}" -ef "${cli_executable}" || "${app_executable}" -ef "${daemon_executable}" ]]; then
-  printf 'The CLI/daemon must not replace the Playhouse app executable: %s\n' "${app_executable}" >&2
-  exit 1
-fi
-
 codesign --force --sign - --timestamp=none "${cli_executable}"
 codesign --force --sign - --timestamp=none "${daemon_executable}"
 printf '%s\n' "${bridge_fingerprint}" > "${bridge_stamp}"

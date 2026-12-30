@@ -64,10 +64,8 @@ def source_fingerprint(configuration):
     digest.update(configuration.encode())
     for raw_path in sorted(path for path in paths if path):
         relative_path = Path(os.fsdecode(raw_path))
-        # These directories are development instructions/docs, not Xcode inputs. No build phase
-        # reads electron/ either: it has its own build, and its parity ledger changes with every run.
-        # Keep app resources, project settings, and build scripts conservative.
-        if relative_path.parts[0] in {"docs", ".agents", ".codex", "electron"}:
+        # UI sources are built separately for package and Playwright cases.
+        if relative_path.parts[0] in {"docs", ".agents", ".codex", "app"}:
             continue
         # The bridge cases and provider fixtures run from the checkout at test time;
         # no build phase reads them, so editing them must not force a rebuild.
@@ -77,20 +75,12 @@ def source_fingerprint(configuration):
             "README.md",
             "AGENTS.md",
             "Playhouse/BridgeTests/BridgeTestContracts.json",
-            "scripts/check-button-feedback.py",
-            "scripts/check-e2e-build-cache.py",
-            "scripts/check-electron-parity.py",
-            "scripts/check-hover-scrollers.py",
             "scripts/check-test-parity.py",
             "scripts/prepare-e2e-fixture.py",
-            "scripts/run-every-suite.py",
-            "scripts/suite_inputs.py",
             "scripts/test-bridge.py",
             "scripts/test-e2e.sh",
             "scripts/cached-swiftc.py",
-            "scripts/test-electron-live.sh",
             "scripts/test-ui-tart.sh",
-            "scripts/check-e2e-locking.py",
             "workflow-improvements.md",
         }:
             continue
@@ -139,7 +129,7 @@ def cache_bundle_is_valid(app):
     return (
         all(path.is_file() and os.access(path, os.X_OK)
             for path in (app / "Contents/MacOS" / name for name in
-                         ("Playhouse", "playhouse-cli", "playhouse-daemon")))
+                         ("playhouse-cli", "playhouse-daemon")))
         and app_info.get("CFBundleIdentifier") == bundle_id
         and app_info.get("PlayhouseSourceWorktree") == str(root)
         and app_info.get("PlayhouseStoreCompatibilityVersion") == "2"
@@ -166,25 +156,8 @@ with (cache_root / f"{root_key}.lock").open("a+") as lock_file:
         print(f"Building E2E cache miss {fingerprint[:16]}.", file=sys.stderr, flush=True)
         marker = e2e_build_cache.begin_build(workspace, root, configuration)
         scratch = workspace / "DerivedData"
-        print(f"Xcode jobs={jobs} workspace={scratch}", file=sys.stderr)
         subprocess.run(
-            [
-                "xcodebuild", "build-for-testing", "-jobs", jobs,
-                *([] if os.environ.get("PLAYHOUSE_E2E_VERBOSE") == "1" else ["-quiet"]),
-                f"PLAYHOUSE_E2E_JOBS={jobs}",
-                f"OTHER_SWIFT_FLAGS=$(inherited) -j{jobs}",
-                "-project", str(root / "Playhouse.xcodeproj"),
-                "-scheme", "Playhouse",
-                "-configuration", "Debug",
-                "-destination", f"platform=macOS,arch={arguments.architecture}",
-                "-derivedDataPath", str(scratch),
-                "-only-testing:PlayhouseUITests/PlayhouseUITests",
-                "CODE_SIGNING_ALLOWED=YES",
-                "CODE_SIGN_IDENTITY=-",
-                f"ARCHS={arguments.architecture}",
-                "ONLY_ACTIVE_ARCH=YES",
-                f"PLAYHOUSE_APP_BUNDLE_IDENTIFIER={bundle_id}",
-            ],
+            ["bash", str(root / "scripts/build-bridge.sh"), str(scratch / "Build/Products/Debug"), bundle_id],
             pass_fds=(lock_file.fileno(),),
             cwd=root,
             stdout=sys.stderr,

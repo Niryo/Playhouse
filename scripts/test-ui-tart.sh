@@ -29,43 +29,13 @@ original_args=("$@")
 
 usage() {
 	cat <<'USAGE'
-Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--show-vm] [--live-provider <claude|codex>] [--case <case-id>]...
-       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --atom-references
-       scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] --electron [--atoms] [--case <case-id>]...
-       scripts/test-ui-tart.sh --transcript-benchmark | --transcript-check
-       scripts/test-ui-tart.sh [--vm <tart-vm>] --perf-reference <sizes>:<runs>:<soak minutes>:<idle seconds>
-
-Runs visible UI tests in a persistent Tart macOS VM. It snapshots the checkout
-inside the VM and copies test artifacts back to the host.
-Pass --show-vm to open the VM display through Screen Sharing.
-The VM remains running for subsequent focused runs by default.
-Pass --atom-references to render the macOS atom snapshot references in the VM
-instead of running UI tests, replacing scripts/atom-snapshots/macos.
-Pass --electron to run the Electron Playwright parity suite in the VM instead of
-XCTest: it builds the app-bundled CLI and daemon, runs the ported cases (only the
-named ones with --case) against isolated real stores, then compares their screen
-captures with scripts/screen-snapshots/macos on the host (electron/parity/compare.py).
-Pass PLAYHOUSE_UI_SCREEN_WIDTH=1920 PLAYHOUSE_UI_SCREEN_HEIGHT=1200 for captures.
-Add --atoms to --electron to also capture the Electron atom snapshots
-(scripts/atom-snapshots/catalog-fixtures.json) and compare them with
-scripts/atom-snapshots/macos; --atoms without --case captures only the atoms.
-Pass --perf-reference to drive the Linux performance harness's scenarios on macOS
-instead of running UI tests; scripts/perf/run-macos-tart.sh runs it and reads the results.
-Pass --stop-vm-after-run to stop it after this invocation.
-Pass --reset-vm-state to terminate leftover app/test processes first.
-The runner holds the host repository's .e2e.lock for the full UI test session.
-Pass --live-provider only when the guest has that provider's CLI and a login
-(Claude Code for claude, Codex CLI for codex). --live-codex is shorthand for
---live-provider codex.
-
+Usage: scripts/test-ui-tart.sh [--vm <tart-vm>] [--stop-vm-after-run] [--reset-vm-state] [--atoms] [--case <case-id>]...
 Environment:
   PLAYHOUSE_UI_TART_VM         VM name (default: playhouse-ui)
   PLAYHOUSE_UI_TART_ARTIFACTS  Host artifact root
   PLAYHOUSE_TEST_ARTIFACT_RETENTION_HOURS Hours to keep earlier runs' artifacts (default: 48)
-  PLAYHOUSE_UI_SCREEN_WIDTH    Guest screen width in points for the run (default: 1280)
-  PLAYHOUSE_UI_SCREEN_HEIGHT   Guest screen height in points for the run (default: 960)
-  PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS Per-case XCTest allowance (default: 180)
-  --live-provider <provider>   Run live UI cases against claude or codex; guest access is required
+  PLAYHOUSE_UI_SCREEN_WIDTH    Guest screen width in points for the run (default: 1920)
+  PLAYHOUSE_UI_SCREEN_HEIGHT   Guest screen height in points for the run (default: 1200)
   --stop-vm-after-run          Stop the persistent VM after this run
   --reset-vm-state             Reset guest app/test processes before this run
 USAGE
@@ -76,8 +46,6 @@ show_vm=0
 live_provider=""
 keep_vm=1
 reset_vm_state=0
-atom_references=0
-electron=0
 electron_atoms_requested=0
 perf_reference=""
 transcript_mode=""
@@ -115,42 +83,9 @@ while (($#)); do
 			reset_vm_state=1
 			shift
 			;;
-		--transcript-benchmark|--transcript-check)
-			if [[ -n "$transcript_mode" ]]; then
-				printf 'Select one transcript mode.\n' >&2
-				exit 2
-			fi
-			transcript_mode="$1"
-			shift
-			;;
-		--perf-reference)
-			# scripts/perf/run-macos-tart.sh: <sizes>:<runs>:<soak minutes>:<idle seconds>.
-			perf_reference="${2:?--perf-reference needs <sizes>:<runs>:<soak minutes>:<idle seconds>}"
-			shift 2
-			;;
-		--atom-references)
-			atom_references=1
-			shift
-			;;
-		--electron)
-			electron=1
-			shift
-			;;
 		--atoms)
 			electron_atoms_requested=1
 			shift
-			;;
-		--live-codex)
-			live_provider=codex
-			shift
-			;;
-		--live-provider)
-			if (($# < 2)) || [[ "$2" != claude && "$2" != codex ]]; then
-				printf 'Expected claude or codex after --live-provider.\n' >&2
-				exit 2
-			fi
-			live_provider="$2"
-			shift 2
 			;;
 		-h|--help)
 			usage
@@ -164,41 +99,9 @@ while (($#)); do
 	esac
 done
 
-# Bash 3.2 treats expanding an empty array under `set -u` as an unbound
-# variable. Pass an explicit sentinel so full-suite runs remain portable.
-if [[ -n "$transcript_mode" ]]; then
-	if (( ${#ui_cases[@]} || atom_references || electron || electron_atoms_requested )) || [[ -n "$live_provider$perf_reference" ]]; then
-		printf 'Run the transcript benchmark separately from other UI cases.\n' >&2
-		exit 2
-	fi
-	ui_cases=("$transcript_mode")
-elif (( atom_references == 1 )); then
-	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
-		printf 'Use --atom-references without --case or --live-provider.\n' >&2
-		exit 2
-	fi
-	ui_cases=(--atom-references)
-elif (( electron_atoms_requested == 1 && electron == 0 )); then
-	printf 'Use --atoms with --electron.\n' >&2
-	exit 2
-elif (( electron == 1 )); then
-	if [[ -n "$live_provider" || -n "$perf_reference" ]]; then
-		printf 'Use --electron without --live-provider or --perf-reference.\n' >&2
-		exit 2
-	fi
 	atoms_flag=()
 	(( electron_atoms_requested == 1 )) && atoms_flag=(--atoms)
-	ui_cases=(--electron ${atoms_flag[@]+"${atoms_flag[@]}"} ${ui_cases[@]+"${ui_cases[@]}"})
-elif [[ -n "$perf_reference" ]]; then
-	if ((${#ui_cases[@]} > 0)) || [[ -n "$live_provider" ]]; then
-		printf 'Use --perf-reference without --case or --live-provider.\n' >&2
-		exit 2
-	fi
-	ui_cases=(--perf-harness "$perf_reference")
-elif ((${#ui_cases[@]} == 0)); then
-	ui_cases=(--all-cases)
-fi
-
+	ui_cases=(--suite ${atoms_flag[@]+"${atoms_flag[@]}"} ${ui_cases[@]+"${ui_cases[@]}"})
 # Repository locks are worktree-local, while a Tart VM is shared host-wide.
 # Serialize startup, reuse, execution, and cleanup for each VM.
 if [[ "${PLAYHOUSE_UI_TART_VM_LOCKED:-0}" != "1" ]]; then
@@ -403,8 +306,8 @@ fi
 # The guest picks its screen size at boot, and it has come up both 1024 and 2560 points wide.
 # Window sizes, layout limits and scroll extents in the UI cases follow from it, so every run
 # uses the same screen. The setter is compiled once into the guest and reused.
-ui_screen_width="${PLAYHOUSE_UI_SCREEN_WIDTH:-1280}"
-ui_screen_height="${PLAYHOUSE_UI_SCREEN_HEIGHT:-960}"
+ui_screen_width="${PLAYHOUSE_UI_SCREEN_WIDTH:-1920}"
+ui_screen_height="${PLAYHOUSE_UI_SCREEN_HEIGHT:-1200}"
 if ! tart exec -i "$vm_name" /bin/bash -c '
 	set -e
 	tool_dir="$HOME/PlayhouseUITestRuns/bin"
@@ -512,19 +415,19 @@ fi
 reset_failed=0
 if [[ "$reset_vm_state" == "1" ]]; then
 	pkill -x Playhouse >/dev/null 2>&1 || true
-	pkill -x PlayhouseUITests-Runner >/dev/null 2>&1 || true
+	pkill -x Electron >/dev/null 2>&1 || true
 	pkill -x "Diagnostics Reporter" >/dev/null 2>&1 || true
 	pkill -f 'xcodebuild.*Playhouse' >/dev/null 2>&1 || true
 	for _ in $(seq 1 40); do
 		if ! pgrep -x Playhouse >/dev/null 2>&1 &&
-			! pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1 &&
+			! pgrep -x Electron >/dev/null 2>&1 &&
 			! pgrep -f 'xcodebuild.*Playhouse' >/dev/null 2>&1; then
 			break
 		fi
 		sleep 0.25
 	done
 	if pgrep -x Playhouse >/dev/null 2>&1 ||
-		pgrep -x PlayhouseUITests-Runner >/dev/null 2>&1 ||
+		pgrep -x Electron >/dev/null 2>&1 ||
 		pgrep -f 'xcodebuild.*Playhouse' >/dev/null 2>&1; then
 		reset_failed=1
 	fi
@@ -583,7 +486,7 @@ export_early_failure() {
 	stop_daemon_sampler >/dev/null 2>&1
 	mkdir -p "$snapshot_root" "$guest_tmp" "$guest_artifacts" 2>/dev/null || exit "$status"
 	if [[ ! -f "$guest_log" ]]; then
-		printf 'Guest UI runner exited before XCTest started (status %s).\n' "$status" > "$guest_log"
+		printf 'Guest UI runner exited before Playwright started (status %s).\n' "$status" > "$guest_log"
 	fi
 	ditto "$guest_log" "${guest_artifacts}/ui-test.log" >/dev/null 2>&1 || true
 	printf '%s\n' "$status" > "${guest_artifacts}/exit-status.txt" 2>/dev/null || true
@@ -595,8 +498,8 @@ if ! mkdir -p "$guest_artifacts"; then
 	printf 'Cannot create host artifact share path %s; guest run data is retained at %s.\n' "$guest_artifacts" "$snapshot_root" >&2
 	exit 74
 fi
-if [[ ! -d "$source_root/Playhouse.xcodeproj" ]]; then
-	printf 'Shared source directory is unavailable or missing Playhouse.xcodeproj: %s\n' "$source_root" >&2
+if [[ ! -d "$source_root/app/src" ]]; then
+	printf 'Shared source directory is unavailable or missing app/src: %s\n' "$source_root" >&2
 	printf 'The running VM was likely started outside this runner or with a different PLAYHOUSE_UI_TART_ARTIFACTS; stop it with `tart stop` and rerun.\n' >&2
 	exit 2
 fi
@@ -643,7 +546,7 @@ printf 'Xcode: %s\n' "$(xcodebuild -version | tr '\n' ' ')"
 # The base image restores a large Terminal window over newly launched apps.
 # Close it so macOS UI automation sees the app's visible window consistently.
 osascript -e 'tell application "Terminal" to quit' >/dev/null 2>&1 || true
-# XCTest intentionally exercises process failures. Keep macOS crash reports in
+# Playwright intentionally exercises process failures. Keep macOS crash reports in
 # artifacts/logs instead of letting Diagnostics Reporter block later UI actions.
 defaults write com.apple.CrashReporter DialogType none
 pkill -x "Diagnostics Reporter" >/dev/null 2>&1 || true
@@ -655,41 +558,15 @@ if [[ -n "$live_provider" ]]; then
 	export PLAYHOUSE_LIVE_PROVIDER="$live_provider"
 fi
 if (( reset_failed == 1 )); then
-	printf 'Guest reset did not finish: an existing Playhouse or Xcode test process is still running.\n' | tee "$guest_log"
+	printf 'Guest reset did not finish: an existing Playhouse or test process is still running.\n' | tee "$guest_log"
 	test_status=74
-elif [[ "${1:-}" == "--transcript-benchmark" || "${1:-}" == "--transcript-check" ]]; then
-	set +e
-	(
-		set -e
-		cd "$source_snapshot_root"
-		export TMPDIR="$guest_tmp/"
-		results="$guest_tmp/playhouse-ui.transcript"
-		if [[ "$1" == "--transcript-benchmark" ]]; then
-			scripts/benchmark-transcript.sh --out "$results"
-		else
-			# docs/transcript-performance.md specifies four real-board scenarios.
-			build_flag=()
-			for surface in task chat; do
-				for turns in 20 200; do
-					PLAYHOUSE_TRANSCRIPT_BENCHMARK_ONLY="$surface" PLAYHOUSE_BENCHMARK_TURNS="$turns" PLAYHOUSE_BENCHMARK_SCROLL=1 \
-						scripts/benchmark-transcript.sh ${build_flag[@]+"${build_flag[@]}"} --runs 1 --out "$results/$surface-$turns"
-					build_flag=(--skip-build)
-				done
-			done
-			python3 scripts/check-transcript-performance.py "$results"
-		fi
-	) 2>&1 | tee "$guest_log"
-	test_status=${PIPESTATUS[0]}
-	set -e
-elif [[ "${1:-}" == "--electron" ]]; then
-	# The Electron parity suite: Playwright drives the Electron app against the same app-bundled
-	# CLI and daemon the CLI suite builds, each case in its own isolated real store.
+else
 	shift
 	electron_cases=()
 	electron_atoms=0
 	while (($#)); do
 		if [[ "$1" == --atoms ]]; then electron_atoms=1; shift; continue; fi
-		[[ "$1" == --case && -n "${2:-}" ]] || { printf 'Unexpected Electron argument: %s\n' "$1" >&2; exit 2; }
+		[[ "$1" == --case && -n "${2:-}" ]] || { printf 'Unexpected argument: %s\n' "$1" >&2; exit 2; }
 		electron_cases+=("$2")
 		shift 2
 	done
@@ -697,12 +574,16 @@ elif [[ "${1:-}" == "--electron" ]]; then
 	(
 		set -e
 		export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/bin:${PATH}"
+		command -v pnpm >/dev/null && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' || {
+			echo "Install Node 22.15+ and pnpm 10.28.2 in playhouse-ui before running tests." >&2
+			exit 69
+		}
 		source "${source_snapshot_root}/scripts/app-profile.sh"
 		playhouse_load_app_profile "${source_snapshot_root}"
 		build_info="$(python3 "${source_snapshot_root}/scripts/prepare-e2e-build.py" --root "${source_snapshot_root}" \
 			--profile-bundle-id "${PLAYHOUSE_PROFILE_BUNDLE_ID}" --architecture "$(uname -m)")"
 		derived_data="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["derivedData"])' "$build_info")"
-		cd "${source_snapshot_root}/electron"
+		cd "${source_snapshot_root}/app"
 		pnpm install --frozen-lockfile
 		# Fetch Electron's binary once, before parallel Playwright workers would each start the
 		# package's lazy download into the same folder.
@@ -733,33 +614,6 @@ elif [[ "${1:-}" == "--electron" ]]; then
 		exit "$cases_status"
 	) 2>&1 | tee "$guest_log"
 	test_status=${PIPESTATUS[0]}
-	set -e
-elif [[ "${1:-}" == "--atom-references" ]]; then
-	# The references are the macOS source of truth for the Linux atom comparison. UTC and
-	# en_US match the Docker image, so dates and number formats render the same text.
-	# The app's asset catalog is compiled beside the tool, where SwiftUI finds an Icon's `asset`.
-	set +e
-	(
-		set -e
-		build=(--package-path "${source_snapshot_root}/Playhouse" --scratch-path "${HOME}/PlayhouseUITestRuns/AtomSnapshotsBuild")
-		swift build "${build[@]}" --product playhouse-atom-snapshots
-		bin="$(swift build "${build[@]}" --show-bin-path)"
-		xcrun actool "${source_snapshot_root}/Playhouse/Assets.xcassets" --compile "$bin" --platform macosx \
-			--minimum-deployment-target 14.0 --output-partial-info-plist "${guest_tmp}/assets.plist" >/dev/null
-		TZ=UTC LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 TMPDIR="$guest_tmp" "$bin/playhouse-atom-snapshots" \
-			"${source_snapshot_root}/scripts/atom-snapshots/catalog-fixtures.json" \
-			"${source_snapshot_root}/Playhouse/Resources/PluginRuntime" "${guest_artifacts}/atom-references"
-	) 2>&1 | tee "$guest_log"
-	test_status=${PIPESTATUS[0]}
-	set -e
-else
-	set +e
-	start_daemon_sampler
-	PLAYHOUSE_UI_TART_GUEST=1 PLAYHOUSE_UI_TESTS_CONFIRMED=1 PLAYHOUSE_UI_DASHBOARD=0 PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS="${PLAYHOUSE_UI_TEST_TIMEOUT_SECONDS:-180}" TMPDIR="$guest_tmp" "${source_snapshot_root}/scripts/test-ui.sh" "$@" 2>&1 | tee "$guest_log"
-	test_status=${PIPESTATUS[0]}
-	# Not in a pipeline: a subshell could neither wait for the sampler nor clear its PID.
-	stop_daemon_sampler > "${guest_tmp}/daemon-memory-peak.txt"
-	tee -a "$guest_log" < "${guest_tmp}/daemon-memory-peak.txt"
 	set -e
 fi
 if [[ -n "$live_provider" ]]; then
@@ -813,22 +667,16 @@ if (( test_status == 0 )) && [[ -s "${run_artifacts}/exit-status.txt" ]]; then
 	test_status="${test_status:-1}"
 fi
 
-if (( electron == 1 )) && [[ -d "${run_artifacts}/electron" ]]; then
+if [[ -d "${run_artifacts}/electron" ]]; then
 	# Pixel diffs need Pillow, which the host has and the guest does not.
 	set +e
-	python3 "${repository_root}/electron/parity/compare.py" "${run_artifacts}/electron"
+	python3 "${repository_root}/app/parity/compare.py" "${run_artifacts}/electron"
 	compare_status=$?
 	set -e
 	if (( test_status == 0 && compare_status != 0 )); then
 		test_status=$compare_status
 	fi
-	printf 'Electron comparison: %s\n' "${run_artifacts}/electron/comparison/report.html"
-fi
-if (( atom_references == 1 && test_status == 0 )); then
-	references="${repository_root}/scripts/atom-snapshots/macos"
-	find "$references" -maxdepth 1 -name '*.png' -delete
-	cp "${run_artifacts}/atom-references/"*.png "${run_artifacts}/atom-references/environment.json" "$references/"
-	printf 'Updated the macOS atom references in %s\n' "$references"
+	printf 'Snapshot comparison: %s\n' "${run_artifacts}/electron/comparison/report.html"
 fi
 printf 'Tart UI run artifacts: %s\n' "$run_artifacts"
 exit "$test_status"

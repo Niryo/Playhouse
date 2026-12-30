@@ -12,7 +12,7 @@ output="$1"
 cache="${PLAYHOUSE_ELECTRON_BUNDLE_CACHE:-$HOME/Library/Caches/Playhouse/electron-linux}"
 mkdir -p "$cache" "$output"
 output="$(cd "$output" && pwd)"
-cd "$(dirname "$0")/../../electron"
+cd "$(dirname "$0")/../../app"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COPYFILE_DISABLE=1
 pnpm=(corepack pnpm)
 "${pnpm[@]}" install --frozen-lockfile --prefer-offline >&2
@@ -54,7 +54,7 @@ cp -R out "$output/app/out"
 rm -rf "$output/app/out/renderer/snapshot.html" "$output/app/out/renderer/assets"/snapshot-* "$output/app/out/wire"
 node -e '
 const source = require("./package.json")
-process.stdout.write(JSON.stringify({ name: source.name, productName: "Playhouse Electron", version: source.version,
+process.stdout.write(JSON.stringify({ name: source.name, productName: "Playhouse", version: source.version,
   main: source.main, dependencies: { "node-pty": source.dependencies["node-pty"] } }, null, 2) + "\n")
 ' > "$output/app/package.json"
 

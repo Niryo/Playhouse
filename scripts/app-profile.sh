@@ -196,6 +196,23 @@ playhouse_clear_inherited_bridge_overrides() {
 playhouse_profile_processes() {
   local app_bundle="${PLAYHOUSE_PROFILE_APP_PATH}"
   local process_name process_id process_command process_prefix
+  # Resolve pnpm symlinks before matching the main process in this checkout.
+  local runtime="$PLAYHOUSE_PROFILE_ROOT/app/node_modules/electron/dist"
+  if [[ "$PLAYHOUSE_PROFILE_PLATFORM" == linux ]]; then
+    runtime="$runtime/electron"
+  else
+    runtime="$runtime/Electron.app/Contents/MacOS/Electron"
+  fi
+  if [[ -x "$runtime" ]]; then
+    local resolved
+    resolved="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$runtime")"
+    while IFS= read -r process_id; do
+      process_command="$(ps -ww -p "$process_id" -o command= 2>/dev/null || true)"
+      if [[ "$process_command" == "$resolved ." || "$process_command" == "$runtime ." ]]; then
+        printf '%s\n' "$process_id"
+      fi
+    done < <(pgrep -ix electron || true)
+  fi
   if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
     # The binaries run from SwiftPM's folder inside the profile's build folder, whatever links to it.
     process_prefix="$(cd "${PLAYHOUSE_PROFILE_DERIVED_DATA}" 2>/dev/null && pwd -P)/" || return 0

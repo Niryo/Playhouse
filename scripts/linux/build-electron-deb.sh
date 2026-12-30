@@ -30,7 +30,7 @@ done
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
 command -v dpkg-shlibdeps >/dev/null || { printf 'Install dpkg-dev in the package build environment.\n' >&2; exit 2; }
 
-options=(--configuration release --scratch-path "$scratch" --force-resolved-versions --static-swift-stdlib)
+options=(--configuration release --scratch-path "$scratch" --static-swift-stdlib)
 for product in playhouse-cli playhouse-daemon playhouse-package-installer; do
   swift build "${options[@]}" --product "$product"
 done
@@ -110,7 +110,7 @@ depends="$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info \
   -e"$bin/playhouse-cli" -e"$bin/playhouse-daemon" -e"$bin/playhouse-package-installer")"
 depends="${depends#shlibs:Depends=}"
 if [[ -z "$depends" || "$depends" == *$'\n'* ]]; then
-  printf 'Could not determine the Electron package shared-library dependencies.\n' >&2
+  printf 'Could not determine the package shared-library dependencies.\n' >&2
   exit 1
 fi
 install_size="$(du -sk "$root/usr" | cut -f1)"
@@ -124,9 +124,8 @@ Maintainer: Playhouse <Niryo@users.noreply.github.com>
 Homepage: https://github.com/Niryo/Playhouse
 Installed-Size: $install_size
 Depends: git, pkexec, $depends
-Description: Desktop workspace for coding agents (Electron)
+Description: Desktop workspace for coding agents
  Playhouse manages tasks, repositories, and coding-agent conversations.
- This is the Electron app; it installs beside the native playhouse package.
 CONTROL
 install -d "$output"
 deb="$output/playhouse-electron_${version}_${architecture}.deb"

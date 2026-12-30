@@ -15,18 +15,7 @@ fi
 if [[ -z "${PLAYHOUSE_APP_PATH:-}" && -z "$(playhouse_profile_processes)" && "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
   bash "${repository_root}/scripts/linux/build-app.sh" >&2
 elif [[ -z "${PLAYHOUSE_APP_PATH:-}" && -z "$(playhouse_profile_processes)" ]]; then
-  architecture="$(uname -m)"
-  xcodebuild build -quiet \
-    -project "${repository_root}/Playhouse.xcodeproj" \
-    -scheme Playhouse \
-    -configuration Debug \
-    -destination "platform=macOS,arch=${architecture}" \
-    -derivedDataPath "${PLAYHOUSE_PROFILE_DERIVED_DATA}" \
-    CODE_SIGNING_ALLOWED=YES \
-    CODE_SIGN_IDENTITY=- \
-    ARCHS="${architecture}" \
-    ONLY_ACTIVE_ARCH=YES \
-    PLAYHOUSE_APP_BUNDLE_IDENTIFIER="${PLAYHOUSE_PROFILE_BUNDLE_ID}"
+  bash "$repository_root/scripts/build-bridge.sh" >&2
 elif [[ -z "${PLAYHOUSE_APP_PATH:-}" ]]; then
   printf 'Using this worktree’s running Playhouse build. Run scripts/run.sh to rebuild it.\n' >&2
 fi

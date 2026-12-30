@@ -2,14 +2,14 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases27:
-    def make_update_fixture(self, tamper=None, served_seconds=0, root="update-fixture", **release):
+    def make_update_fixture(self, tamper=None, served_seconds=0, root="update-fixture", own_app=False, **release):
         """A stable 0.1.0 copy of this test build and a signed feed offering 0.2.0, served over
         HTTP on 127.0.0.1 (see scripts/make-update-fixture.py), plus the environment pointing the
         bridge at them. The archive takes served_seconds to send; release options (architecture,
         minimum_system) describe what the release runs on."""
         fixture_root = self.data_directory / root
         command = ["python3", str(Path(__file__).resolve().parent / "make-update-fixture.py"),
-                   "--source-app", str(self.cli.parent.parent.parent),
+                   "--source-app", os.environ["PLAYHOUSE_TEST_PACKAGE"] if own_app else str(self.cli.parent.parent.parent),
                    "--root", str(fixture_root),
                    "--base-url", self.serve_update_feed(fixture_root / "feed", served_seconds)]
         if tamper:
@@ -447,7 +447,7 @@ class BridgeTestCases27:
 
     # case-contract: test_update_installs_over_its_own_app_and_daemon | The installed app's own command-line tool accepts its bundle with verify-bundle and refuses a copy changed after signing. Updating the app a request comes from, with no test target, stops that app's own bridge daemon on its private service and installs over it, so the app, its command-line tool and the next daemon on that service report the new version; a daemon another service started from the old bundle reports that it was replaced on disk and is retired by the next request, which starts one from the new bundle (the visible suite's sandboxed runner can't start a daemon itself, so only the headless suite starts one on another service). With the app's window running, the installer asks it to quit, the app quits by itself rather than being stopped, and the installer reopens the new version in the same data folder and bridge service, where it says it was updated and its What's new shows the release's notes, although its launch check found nothing newer and cleared the offer before the installer recorded the result; the headless suite runs no window, so nothing is reopened, and it makes that launch check from the command line before reading the notice.
     def test_update_installs_over_its_own_app_and_daemon(self):
-        fixture, environment = self.make_update_fixture()
+        fixture, environment = self.make_update_fixture(own_app=True)
         installed = Path(fixture["installedApp"])
         own_cli = installed / "Contents" / "MacOS" / "playhouse-cli"
         # No test target: the update replaces the bundle the request comes from.
@@ -550,7 +550,7 @@ class BridgeTestCases27:
     def assert_restart_now_keeps_turn_running(self, provider):
         """Installs over the running app's own daemon while a provider turn is running on it."""
         executable = self.install_provider_fixture(provider, f"{provider}-fixture-reattach-restart")
-        fixture, environment = self.make_update_fixture()
+        fixture, environment = self.make_update_fixture(own_app=True)
         installed = Path(fixture["installedApp"])
         own_cli = installed / "Contents" / "MacOS" / "playhouse-cli"
         del environment["PLAYHOUSE_E2E_UPDATE_TARGET_APP"]

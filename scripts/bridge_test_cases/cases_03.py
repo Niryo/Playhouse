@@ -163,35 +163,18 @@ class BridgeTestCases03:
         self.assertTrue(self.process_is_running(process_id))
         repository_root = Path(__file__).resolve().parent.parent
         source_logo = repository_root / "Playhouse/Assets.xcassets/PlayhouseLogo.imageset/PlayhouseLogo.svg"
-        if sys.platform.startswith("linux"):
-            assets = self.cli.parent / "Assets"
-            app_icon = assets / "AppIcon.png"
-            header_logo = assets / "PlayhouseLogo.svg"
-            self.assertTrue(app_icon.is_file(), "The Linux desktop build includes its application icon.")
-            self.assertTrue(header_logo.is_file(), "The Linux desktop build includes the transparent header logo.")
-            self.assertEqual(header_logo.read_bytes(), source_logo.read_bytes(), "The Linux build stages the catalog's vector logo.")
-            self.assertFalse((assets / "PlayhouseLogo.png").exists(), "No bitmap logo is staged beside the vector one.")
-        else:
-            app_bundle = self.cli.parent.parent.parent
-            assets_catalog = app_bundle / "Contents" / "Resources" / "Assets.car"
-            catalog = subprocess.run(
-                ["/usr/bin/assetutil", "--info", str(assets_catalog)],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(catalog.returncode, 0, f"Could not inspect the app asset catalog: {catalog.stderr}")
-            assets = json.loads(catalog.stdout)
-            bundled_assets = {asset.get("Name") for asset in assets}
-            self.assertTrue(
-                {"PlayhouseLogo", "AppIcon"}.issubset(bundled_assets),
-                f"The app bundle should contain PlayhouseLogo and AppIcon assets; found {bundled_assets}.",
-            )
-            # The header logo keeps its vector rendition, which the app draws at the header's size.
-            logo_renditions = {asset.get("AssetType") for asset in assets if asset.get("Name") == "PlayhouseLogo"}
-            self.assertIn("Vector", logo_renditions, f"The bundled PlayhouseLogo should keep its vector data; found {logo_renditions}.")
-            app_icon = repository_root / "Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
-            header_logo = source_logo
+        app_icon = repository_root / "Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+        header_logo = source_logo
+        if sys.platform == "darwin":
+            contents = Path(os.environ["PLAYHOUSE_TEST_PACKAGE"]) / "Contents"
+            info = plistlib.loads((contents / "Info.plist").read_bytes())
+            resources = contents / "Resources"
+            icon = (resources / info["CFBundleIconFile"]).with_suffix(".icns")
+            self.assertEqual(icon.read_bytes()[:4], b"icns")
+            # The renderer imports SVGs as URLs. The archive must retain the vector bytes.
+            self.assertNotIn(b"<image", source_logo.read_bytes())
+            self.assertTrue(source_logo.read_bytes() in (resources / "app.asar").read_bytes(),
+                            "The package must include the original vector header logo.")
         def bitmap(path, output):
             if sys.platform.startswith("linux") and path.suffix == ".svg":
                 # The loader the GTK app draws the staged logo with.
@@ -398,16 +381,9 @@ class BridgeTestCases03:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected, f"Inherited {service!r} / {socket!r}")
             self.assertEqual("inherited from another Playhouse app" in result.stderr, ignored, result.stderr)
-        # On Linux run.sh hands over to scripts/linux/run.sh, which builds with SwiftPM and
-        # starts the GTK app in its own session, with the same order of steps.
-        if linux:
-            self.assertIn('exec bash "${repository_root}/scripts/linux/run.sh"', (Path(script).parent / "run.sh").read_text(encoding="utf-8"))
-            run_script = (Path(script).parent / "linux/run.sh").read_text(encoding="utf-8")
-            build_command, open_command = 'bash "${repository_root}/scripts/linux/build-app.sh"', "setsid -f env"
-        else:
-            run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
-            build_command, open_command = "xcodebuild build", 'if [[ "$mode" != --electron ]]; then\n  open -n'
-            self.assertIn("exec node_modules/.bin/electron .", run_script)
+        run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
+        build_command, open_command = "pnpm build", "exec node_modules/.bin/electron ."
+        self.assertNotIn("--native", run_script)
         self.assertIn(f"playhouse_clear_inherited_bridge_overrides\n{open_command}", run_script,
                       "run.sh must clear inherited bridge overrides right before it opens the app.")
         self.assertIn(f'terminate_running_playhouse "now that the new build is ready"\nplayhouse_clear_inherited_bridge_overrides\n{open_command}', run_script,

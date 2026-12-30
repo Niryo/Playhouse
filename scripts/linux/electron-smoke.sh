@@ -33,6 +33,6 @@ if [[ "${PLAYHOUSE_ELECTRON_ATOMS:-0}" == 1 ]]; then
     node capture-atoms.mjs "$PLAYHOUSE_ELECTRON_ARTIFACTS/atom_snapshots" || status=$?
 fi
 compare=0
-python3 /src/electron/parity/compare.py "$PLAYHOUSE_ELECTRON_ARTIFACTS" || compare=$?
+python3 /src/app/parity/compare.py "$PLAYHOUSE_ELECTRON_ARTIFACTS" || compare=$?
 (( status )) || status=$compare
 exit "$status"

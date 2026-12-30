@@ -30,7 +30,7 @@ cd "$(dirname "$0")/../.."
 root="$PWD"
 export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 COPYFILE_DISABLE=1
 pnpm=(corepack pnpm)
-cd electron
+cd app
 
 # Bump when the archive layout changes.
 format=4
