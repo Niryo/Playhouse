@@ -67,21 +67,20 @@ export class ChatPages {
   readonly activePageID: string | undefined = $derived.by(() => {
     // The conversation's newest turn, which an earlier page's window doesn't hold.
     const turnID = this.store.latestTurnID
-    return turnID ? this.turnPages[turnID] : undefined
+    return turnID ? this.turnPages[turnID] ?? this.newestPageID : undefined
   })
 
   /** A separator above the first message of each page (transcriptPageSeparators). */
   readonly separators: Map<string, Separator> = $derived.by(() => {
     const out = new Map<string, Separator>()
     let previous: string | undefined
-    const responding = this.store.watching || this.store.turnActive
     for (const message of this.store.messages) {
       if (!message.turnID) continue
       const pageID = this.turnPages[message.turnID]
       if (!pageID || pageID === previous) { previous = pageID ?? previous; continue }
       previous = pageID
       const page = this.known[pageID]
-      if (page) out.set(message.id, { page, canRecall: !responding && pageID !== this.activePageID })
+      if (page) out.set(message.id, { page, canRecall: pageID !== this.activePageID })
     }
     return out
   })
