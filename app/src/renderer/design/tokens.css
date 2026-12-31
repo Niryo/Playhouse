@@ -188,3 +188,15 @@
 /* Commented and side-chatted conversation text (NativeText): systemOrange and systemPurple. */
 ::highlight(ph-side-chat) { color: light-dark(#af52de, #bf5af2); }
 ::highlight(ph-comment) { color: var(--ph-color-orange); }
+
+/* Component resets (including all: unset) must leave the entire button hit target
+   with the same cursor, even over icons and labels with their own cursor styles. */
+:is(button, [role='button']) {
+  cursor: pointer !important;
+}
+:is(button, [role='button']):is(:disabled, [aria-disabled='true'], [data-disabled]) {
+  cursor: default !important;
+}
+:where(button, [role='button']) * {
+  cursor: inherit !important;
+}
