@@ -114,7 +114,7 @@ export function selector(worktree: Worktree) {
     : { repositoryPath: worktree.repositoryPath, worktreePath: worktree.worktreePath }
 }
 
-/** How many chips the header shows before the rest move behind the +N button. */
+/** How many chips the header shows before switching to a menu. */
 export const maxVisibleChips = 3
 
 /** The chip's remove badge's help. */
@@ -152,7 +152,7 @@ export type ChipsActions = {
 }
 
 /**
- * RepositoryChipsView: the chips (three, then the +N button listing the rest), and the Add
+ * RepositoryChipsView: the chips (inline or grouped in a menu), and the Add
  * repository button with its picker; `settings` is the open chip's settings, presented from that
  * chip (or from +N for a chip it lists), `picker` the picker presented from the + button.
  */
@@ -160,13 +160,19 @@ export function chipsTree(task: Task, state: {
   readOnly: boolean; overflowOpen: boolean; editingPath?: string; pickerOpen: boolean
   settings?: (b: TreeBuilder) => PluginNode; picker?: (b: TreeBuilder) => PluginNode; addShortcut?: string
   /** How many chips show before the +N button (maxVisibleChips unless set, as the catalog's sample sets 2). */
+  includeLinked?: boolean
   maxVisible?: number
 }, actions: ChipsActions): { tree: PluginNode; builder: TreeBuilder } {
   const b = new TreeBuilder()
-  const all = chips(task)
+  const attached = chips(task)
+  const linked = state.includeLinked ? linkedChips(unplacedPullRequests(task)) : []
+  type Entry = Chip | typeof linked[number]
+  const all: Entry[] = [...linked, ...attached]
   const limit = state.maxVisible ?? maxVisibleChips
-  const visible = all.slice(0, limit)
-  const hidden = all.slice(limit)
+  // The catalog demonstrates an explicit inline count and +N overflow.
+  const compact = state.maxVisible === undefined && all.length > limit
+  const visible = compact ? [] : all.slice(0, limit)
+  const hidden = compact ? all : all.slice(limit)
   const settingsFor = (paths: string[], anchor: PluginNode) => state.editingPath !== undefined && paths.includes(state.editingPath) && state.settings
     // Keyed popovers stay mounted (and keep focus) while their content changes size.
     ? b.keyed(`conversation-repository-settings-popover-${paths.join('|')}`, 'Popover', { isPresented: true, arrowEdge: 'bottom', inset: 0, collisionPadding: 14 }, [anchor, state.settings(b)],
@@ -187,20 +193,38 @@ export function chipsTree(task: Task, state: {
     ], event => { if (event === 'onPress') actions.remove(chip.path) }, ['onPress'])])
   ])
 
-  const row: PluginNode[] = visible.map(item => settingsFor([item.path], chip(item)))
+  const render = (item: Entry) => {
+    if ('path' in item) return chip(item)
+    const help = [...new Set(item.pullRequests.map(link => link.repository))].join(', ')
+    return capsule(b, `task-header-pr-chip-${item.name}`, [
+      chipName(b, item.name, { help, padding: 7, paddingX: 5.5 }, `task-header-pr-repository-${item.name}`),
+      ...item.pullRequests.map(link => pullRequestLink(b, link, chipPadding))
+    ])
+  }
+  const row = visible.map(item => 'path' in item ? settingsFor([item.path], render(item)) : render(item))
   if (hidden.length) {
     const names = hidden.map(item => item.name).join(', ')
-    const label = `${hidden.length} more ${hidden.length === 1 ? 'repository' : 'repositories'}`
+    const pending: Entry[] = [], merged: Entry[] = []
+    for (const item of hidden) {
+      const complete = item.pullRequests.length > 0 && item.pullRequests.every(link => link.state === 'merged')
+      if (complete) merged.push(item)
+      else pending.push(item)
+    }
+    const section = (title: string, items: Entry[]) => items.length ? [
+      b.node('Text', { text: `${title} (${items.length})`, size: 12, weight: 'semibold', color: 'secondary' }),
+      ...items.map(render)
+    ] : []
+    const label = compact ? `${hidden.length} repositories` : `${hidden.length} more ${hidden.length === 1 ? 'repository' : 'repositories'}`
     const overflow = b.keyed('conversation-repository-overflow-popover', 'Popover', { isPresented: state.overflowOpen, arrowEdge: 'bottom', inset: 12, testID: 'conversation-repository-overflow-popover' }, [
-      b.node('Button', { testID: 'conversation-repository-overflow-button', label, value: names, help: `Show the other repositories: ${names}` }, [
+      b.node('Button', { testID: 'conversation-repository-overflow-button', label, value: names, help: compact ? `Show repositories: ${names}` : `Show the other repositories: ${names}` }, [
         b.node('Panel', { fill: 'primary', fillOpacity: 0.08, capsule: true, stroke: 'primary', strokeOpacity: 0.14, height: 28, padding: 0 }, [
-          b.node('Text', { text: `+${hidden.length}`, size: 13, weight: 'semibold', color: 'primary', paddingX: 10 })
+          b.node('Text', { text: compact ? `${hidden.length} repos ▾` : `+${hidden.length}`, size: 13, weight: 'semibold', color: 'primary', paddingX: 10 })
         ])
       ], event => { if (event === 'onPress') actions.toggleOverflow() }, ['onPress']),
       // The top and trailing inset leave room for each chip's remove badge.
-      b.node('Stack', { axis: 'v', spacing: 12, align: 'leading', testID: 'conversation-repository-overflow-list', paddingTop: 6, paddingTrailing: 6 }, hidden.map(chip))
+      b.node('Scroll', { maxHeight: 380, axis: 'both', inset: 7, spacing: 12, testID: 'conversation-repository-overflow-list' }, compact ? [...section('Pending', pending), ...section('Merged', merged)] : hidden.map(render))
     ], event => { if (event === 'onDismiss') actions.dismissOverflow() }, ['onDismiss'])
-    row.push(settingsFor(hidden.map(item => item.path), overflow))
+    row.push(settingsFor(hidden.flatMap(item => 'path' in item ? [item.path] : []), overflow))
   }
   const add = b.node('Button', {
     disabled: state.readOnly, shortcut: state.addShortcut, testID: 'add-conversation-repository-button', label: 'Add repository', help: 'Add a repository'
@@ -222,25 +246,14 @@ export function chipsTree(task: Task, state: {
 }
 
 /** TaskHeaderPullRequestLinks: one chip per repository name holding its pull requests, the name opening nothing. */
-export function headerPullRequestLinksTree(links: PullRequestLink[]): { tree: PluginNode; builder: TreeBuilder } {
-  const b = new TreeBuilder()
-  const groups: { name: string; links: PullRequestLink[] }[] = []
+function linkedChips(links: PullRequestLink[]) {
+  const groups = new Map<string, PullRequestLink[]>()
   for (const link of links) {
     const name = link.name ?? link.repository
-    const group = groups.find(candidate => candidate.name === name)
-    if (group) group.links.push(link)
-    else groups.push({ name, links: [link] })
+    if (!groups.has(name)) groups.set(name, [])
+    groups.get(name)!.push(link)
   }
-  return {
-    tree: b.node('Stack', { axis: 'h', spacing: 10 }, groups.map(group => {
-      const help = [...new Set(group.links.map(link => link.repository))].join(', ')
-      return capsule(b, `task-header-pr-chip-${group.name}`, [
-        chipName(b, group.name, { help, padding: 7, paddingX: 5.5 }, `task-header-pr-repository-${group.name}`),
-        ...group.links.map(link => pullRequestLink(b, link, chipPadding))
-      ])
-    })),
-    builder: b
-  }
+  return Array.from(groups, ([name, pullRequests]) => ({ name, pullRequests }))
 }
 
 /** What the picker shows (RepositoryPickerModel), already derived from the folder, the lists and the search. */

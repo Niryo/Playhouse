@@ -16,7 +16,7 @@ import { settleFixturePrompt } from './support/transcript'
 /**
  * The task header's repositories, worktrees and their settings (PlayhouseUITests+Cases07, 08 and
  * 30): a chip per repository, its settings popover (branch, branch-from, merge target, the
- * worktree menu, Remove worktree and Add worktree), the +N overflow and the remove badge, through
+ * worktree menu, Remove worktree and Add worktree), the repository menu overflow and the remove badge, through
  * the daemon's `task repository` operations, with the CLI changes the native cases make between.
  * Turns are sent from the composer and the fixture's questions answered in the conversation
  * (completeTaskWithFixtureAnswers), as the native cases do. Repository settings are shared
@@ -228,7 +228,7 @@ class GitConfigReadBarrier {
 }
 
 const SEVERAL = 'test_task_repository_add_worktree_keeps_several_worktrees_per_repository'
-// case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like the Remove worktree button in the repository chip's settings, removes just that worktree and its folder, while `--repo <path> --all-worktrees` (taken with --repo alone), like the chip's remove badge, removes every worktree of the repository, pending or started, and their folders as one change that a worktree with uncommitted changes refuses whole, removing nothing. The task header shows one chip per repository, naming no branch however many worktrees it has: the chip opens the settings of the repository's active worktree (the newest whose pull request is neither merged nor closed, else the newest), and while the repository has several worktrees a branch menu in those settings lists each and shows the chosen one's settings, editable only while it is pending. Past three repositories the header shows a +N button whose popover lists the other chips, each opening its settings from the button or removed by its badge. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree, chosen from its chip's branch menu, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
+// case-contract: test_task_repository_add_worktree_keeps_several_worktrees_per_repository | `task repository add-worktree` gives a task another worktree of a repository it already has, created at once on its own new branch (the given name, or a fresh one from the task title), and adding an already attached repository again does the same, so one repository can hold several worktrees, each listed with its own path and branch and persisted across fresh reads. A second worktree on a branch the task already uses is rejected and leaves the task unchanged. While a repository has several worktrees, `--repo` alone no longer picks one: remove, renew, edit and pr link fail with an error naming each worktree path and asking for `--worktree`, and `--worktree <path>`, like the Remove worktree button in the repository chip's settings, removes just that worktree and its folder, while `--repo <path> --all-worktrees` (taken with --repo alone), like the chip's remove badge, removes every worktree of the repository, pending or started, and their folders as one change that a worktree with uncommitted changes refuses whole, removing nothing. The task header shows one chip per repository, naming no branch however many worktrees it has: the chip opens the settings of the repository's active worktree (the newest whose pull request is neither merged nor closed, else the newest), and while the repository has several worktrees a branch menu in those settings lists each and shows the chosen one's settings, editable only while it is pending. Past three repositories one count button opens a menu of all chips, each opening its settings from the button or removed by its badge. The next agent turn lists every worktree mapping and is told to open pull requests with task pr create or register them with task pr link, never to switch a worktree's branch, and to use add-worktree for another branch. `task create` can list a repository more than once: each entry is its own pending worktree, chosen from its chip's branch menu, the further automatic ones waiting as auto 2, auto 3 and so on, so each can be edited or removed on its own (with `--worktree-branch` naming it on the CLI), and starting the task gives each its own branch; giving two of them the same branch is rejected as invalid_argument and creates no task.
 test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository', async ({ playhouse }) => {
   test.setTimeout(420_000)
   const codex = playhouse.codexFixture('ui')
@@ -351,25 +351,28 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   await page.keyboard.press('Escape')
   await expect(branchField).toHaveCount(0, { timeout: 5_000 })
 
-  // Past three repositories the header shows a +N button listing the rest.
+  // Past three repositories the header shows one menu for all repositories.
   for (const repository of [secondary, changes, alternate]) playhouse.cli('task', 'repository', 'add', taskID, '--repo', repository)
   const overflow = el('conversation-repository-overflow-button')
   await expect(overflow).toBeVisible({ timeout: 10_000 })
-  await expect(overflow).toHaveAttribute('aria-label', '1 more repository')
+  await expect(overflow).toHaveAttribute('aria-label', '4 repositories')
   const overflowFrame = (await overflow.boundingBox())!
-  expect(Math.abs(overflowFrame.height - 28), `The +1 capsule is as tall as a chip: ${JSON.stringify(overflowFrame)}`).toBeLessThanOrEqual(1)
-  expect(overflowFrame.width, `The +1 capsule hugs its count: ${JSON.stringify(overflowFrame)}`).toBeLessThan(60)
-  await expect(el('conversation-repository-badge-changes')).toBeVisible()
+  expect(Math.abs(overflowFrame.height - 28), `The count capsule is as tall as a chip: ${JSON.stringify(overflowFrame)}`).toBeLessThanOrEqual(1)
+  expect(overflowFrame.width, `The button stays compact: ${JSON.stringify(overflowFrame)}`).toBeLessThan(130)
+  await expect(el('conversation-repository-badge-changes')).toHaveCount(0)
   const alternateBadge = el('conversation-repository-badge-alternate')
-  await expect(alternateBadge, 'The fourth repository waits behind +1.').toHaveCount(0)
+  await expect(alternateBadge, 'The fourth repository waits behind the count.').toHaveCount(0)
   expect((await el('task-view-title').boundingBox())!.width, 'The title keeps room beside the chips.').toBeGreaterThan(100)
-  await attachScreenshot(page, SEVERAL, 'four-repositories-three-chips-and-a-plus-one-button')
-  await attachElementScreenshot(el('conversation-repository-chips'), SEVERAL, 'the-header-chip-row-three-chips-and-plus-one')
+  await attachScreenshot(page, SEVERAL, 'four-repositories')
+  await attachElementScreenshot(el('conversation-repository-chips'), SEVERAL, 'repository-count')
   await overflow.click()
+  for (const name of ['primary', 'secondary', 'changes', 'alternate']) {
+    await expect(el('conversation-repository-badge-' + name)).toBeVisible()
+  }
   await expect(alternateBadge).toBeVisible({ timeout: 5_000 })
   await expect(el('remove-conversation-repository-alternate')).toBeVisible()
-  await attachScreenshot(page, SEVERAL, 'the-plus-one-button-lists-the-other-repository-chip')
-  await attachElementScreenshot(el('conversation-repository-overflow-list'), SEVERAL, 'the-plus-one-button-list-of-chips')
+  await attachScreenshot(page, SEVERAL, 'all-repositories')
+  await attachElementScreenshot(el('conversation-repository-overflow-list'), SEVERAL, 'repository-menu')
   await alternateBadge.click()
   const settingsTitle = el('conversation-repository-settings-title')
   await expect(settingsTitle, 'A listed chip opens its settings.').toHaveText('alternate', { timeout: 5_000 })
@@ -377,9 +380,9 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   const popoverFrame = (await settingsPopover(page).boundingBox())!
   const anchorFrame = (await overflow.boundingBox())!
   expect(Math.abs((popoverFrame.x + popoverFrame.width / 2) - (anchorFrame.x + anchorFrame.width / 2)),
-    'The listed chip\'s settings point at the +1 button.').toBeLessThan(popoverFrame.width / 2)
+    'The listed chip\'s settings point at the repository button.').toBeLessThan(popoverFrame.width / 2)
   // The drawn arrow follows floating-ui's placement, so its tip, read from the outline as drawn,
-  // stands above the body and points at the +1 button even when the popover is pushed in from the
+  // stands above the body and points at the repository button even when the popover is pushed in from the
   // window's edge.
   const anchorCenter = anchorFrame.x + anchorFrame.width / 2
   await expect.poll(async () => {
@@ -395,7 +398,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
       return top
     })
     return tip.y < body.y - 8 && Math.abs(tip.x - anchorCenter) < anchorFrame.width / 2
-  }, { timeout: 5_000, message: 'The listed chip\'s settings draw their arrow above the body, pointing at the +1 button.' }).toBe(true)
+  }, { timeout: 5_000, message: 'The listed chip\'s settings draw their arrow above the body, pointing at the repository button.' }).toBe(true)
   await attachScreenshot(page, SEVERAL, 'a-listed-chip-settings-open-from-the-plus-one-button')
   await attachElementScreenshot(settingsPopover(page), SEVERAL, 'the-listed-alternate-chip-settings')
   await attachPopoverScreenshot(page, settingsPopover(page), SEVERAL, 'the-listed-chip-settings-arrow-points-at-the-plus-one-button')
@@ -405,7 +408,7 @@ test('test_task_repository_add_worktree_keeps_several_worktrees_per_repository',
   const removeAlternate = el('remove-conversation-repository-alternate')
   await expect(removeAlternate).toBeVisible({ timeout: 5_000 })
   await removeAlternate.click()
-  await expect(overflow, 'With three repositories left the +N button goes away.').toHaveCount(0, { timeout: 10_000 })
+  await expect(overflow, 'With three repositories left the repository menu button goes away.').toHaveCount(0, { timeout: 10_000 })
   for (const repository of [secondary, changes]) playhouse.cli('task', 'repository', 'remove', taskID, '--repo', repository)
   await expect.poll(() => worktreePaths(playhouse, taskID), { timeout: 10_000 }).toEqual([firstPath, secondPath])
 
