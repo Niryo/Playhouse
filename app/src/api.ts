@@ -10,6 +10,7 @@ export type TaskProgress = { label: string; detail?: string; type?: string }
  * A board task: the fields the board's cards, the Done archive and the conversation shell read
  * (BoardTaskRecord, narrowed). Dates are ISO 8601 strings.
  */
+export type BoardUpdate = { revision: string; tasks: Task[]; removed?: string[]; order?: string[] }
 export type Task = {
   id: string; title: string; status: string; savedPrompt?: string; provider?: string
   /** savedPrompt is the composer's unsent draft rather than the last sent prompt. */
@@ -525,6 +526,7 @@ export interface Bridge {
   setLayoutPreferences(preferences: Partial<LayoutPreferences>): Promise<void>
   /** The board's tasks: every column but Done, newest first. */
   tasks(): Promise<Task[]>
+  boardUpdate(cursor?: string): Promise<BoardUpdate>
   /** A page of Done tasks, newest first, for the Done archive. */
   doneTasks(offset: number, limit: number): Promise<Task[]>
   /** Searches the Done archive by title or by conversation content. */
