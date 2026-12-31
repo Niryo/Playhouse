@@ -32,7 +32,7 @@
   import AtomNode from '../atoms/AtomNode.svelte'
   import { setDispatch, setLinkOpener } from '../atoms/common'
   import RepositoryChips from './repositories/RepositoryChips.svelte'
-  import { folderName, headerPullRequestLinksTree, standardPath, unplacedPullRequests } from './repositories/model'
+  import { folderName, standardPath } from './repositories/model'
   import type { ChangeEntry } from '../../api'
   import ChangesSection from './changes/ChangesSection.svelte'
   import { entryKey } from './changes/model'
@@ -107,13 +107,8 @@
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
   // The todo list's room beside the transcript: the rows move right only as far as they must.
   let historyWidth = $state(0)
-
-  const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
-  const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
-  // The view's atom trees: the header's pull request links, and the terminal's resize handle under its own keyed ID.
   setDispatch((node, event, value) => {
     if (node.id === resizeHandle.tree.id) resizeHandle.builder.dispatch(node, event, value)
-    else headerLinks?.builder.dispatch(node, event, value)
   })
   setLinkOpener(url => void window.playhouse.openExternal(url))
 
@@ -396,7 +391,6 @@
         {/if}
       </div>
       {#if failure}<span class="failure" role="alert">{failure}</span>{/if}
-      {#if task && hasHeaderLinks && headerLinks}<div class="header-links"><AtomNode node={headerLinks.tree} /></div>{/if}
       {#if task}
         <RepositoryChips {task} {isNew} readOnly={task.status === 'Done'} {pickerRequest}
           fail={message => { workspaceError = message }} changed={refresh} restoring={paths => { restoringPaths = paths }} />
@@ -592,7 +586,6 @@
   }
   .add-repository:hover { background: color-mix(in srgb, var(--ph-color-accent) 24%, transparent); border-color: color-mix(in srgb, var(--ph-color-accent) 40%, transparent); }
   .add-caption { font-size: 13px; font-weight: 500; color: var(--ph-color-secondary); text-align: center; }
-  .header-links { display: flex; flex-shrink: 0; }
   .workspace-error { display: flex; align-items: center; gap: 6px; padding: 6px 26px 0; font-size: 11px; font-weight: 500; color: var(--ph-color-red); }
   h1 { margin: 0; font: 600 14px var(--ph-font-system); color: var(--ph-color-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .status-row { display: flex; align-items: center; gap: 14px; }

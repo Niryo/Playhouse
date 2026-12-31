@@ -315,7 +315,7 @@
   })
 
   const built = $derived(chipsTree(task, {
-    readOnly, overflowOpen, pickerOpen, editingPath: (current ?? editing)?.repositoryPath, addShortcut: 'cmd+shift+r',
+    readOnly, overflowOpen, pickerOpen, includeLinked: !deferPicker, editingPath: (current ?? editing)?.repositoryPath, addShortcut: 'cmd+shift+r',
     picker: b => pickerTree(b, picker, pickerActions),
     settings: b => {
       const shown = current ?? editing!

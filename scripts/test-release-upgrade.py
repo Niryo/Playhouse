@@ -151,6 +151,10 @@ def main():
             "--bundle", args.candidate, "--version", info["CFBundleShortVersionString"]],
             env={k: v for k, v in os.environ.items() if not k.startswith("PLAYHOUSE_")}, timeout=120)
         require(json.loads(verified)["result"]["certificateSHA256"], "previous updater rejected candidate")
+        if not (previous / "Contents/Resources/runtime/cli/identity.json").exists():
+            probe = subprocess.check_output([args.candidate / "Contents/MacOS/playhouse-daemon", "--version"], timeout=20)
+            require(json.loads(probe)["result"]["version"] == info["CFBundleShortVersionString"],
+                    "Swift installer health check failed")
         profiles = Path.home() / "Library/Application Support/Playhouse/Worktrees"
         profiles.mkdir(parents=True, exist_ok=True)
         profile = profiles / ("w" + secrets.token_hex(8))

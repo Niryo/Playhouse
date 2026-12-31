@@ -84,7 +84,6 @@
     box-shadow: inset 0 0 0 1px light-dark(#0002, #fff3), 0 0 0 1px #0008, 0 16px 48px rgb(0 0 0 / 0.3);
     animation: ph-modal-in var(--ph-duration-base) var(--ph-ease-out);
   }
-  :global(.ph-modal button:focus) { outline: 3px solid var(--ph-focus-ring-color); }
   :global(.ph-modal-column) { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; }
   :global(.ph-modal-content) { display: flex; flex-direction: column; align-items: flex-start; align-self: stretch; }
   @keyframes -global-ph-modal-fade { from { opacity: 0; } }

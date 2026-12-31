@@ -14,6 +14,10 @@ int main(int argc, char **argv) {
     if (setenv("PLAYHOUSE_CLI_EXECUTABLE", resolved, 1) || setenv("ELECTRON_RUN_AS_NODE", "1", 1)) return 69;
     char *leaf = strrchr(resolved, '/');
     if (!leaf) return 69;
+    if (!strcmp(leaf + 1, "playhouse-daemon")) {
+        if (argc != 2 || strcmp(argv[1], "--version")) return 64;
+        argv[1] = "version";
+    }
     *leaf = '\0';
     if (snprintf(binary, sizeof(binary), "%s/Playhouse", resolved) >= PATH_MAX ||
         snprintf(script, sizeof(script), "%s/../Resources/runtime/cli/index.cjs", resolved) >= PATH_MAX) return 69;

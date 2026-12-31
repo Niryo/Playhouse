@@ -72,10 +72,11 @@
   }
 
   const statusColor = (status: string) => accents[status as Status] ?? accents.Backlog
-  function title(b: TreeBuilder, text: string, status: string): PluginNode {
+  function title(b: TreeBuilder, text: string, status: string, selected = false): PluginNode {
     const color = statusColor(status)
-    return b.node('Stack', { axis: 'h', spacing: 5, align: 'center' }, [
-      b.node('Stack', { fill: color, capsule: true, width: 6, height: 6, decorative: true }),
+    return b.node('Stack', { axis: 'h', spacing: selected ? 5 : 8, align: 'center' }, [
+      selected ? b.node('Icon', { name: 'checkmark', size: 11, color, width: 9 })
+        : b.node('Stack', { fill: color, capsule: true, width: 6, height: 6, decorative: true }),
       b.node('Text', { text, size: 11, weight: 'semibold', color, lineLimit: 1 })
     ])
   }
@@ -104,14 +105,13 @@
     if (choices) {
       content.push(choices.length === 0
         ? b.node('Text', { text: search.trim() ? 'No matching tasks' : 'No tasks available', size: 12, color: 'secondary', testID: 'task-dependencies-no-choices' })
-        : b.node('Scroll', { spacing: 6, maxHeight: 300, fillWidth: true }, choices.map(choice => {
+        : b.node('Scroll', { spacing: 2, maxHeight: 300, fillWidth: true }, choices.map(choice => {
           const selected = selection.includes(choice.id)
           return b.node('Button', { style: 'plain', disabled: saving, testID: `task-dependencies-choice-${choice.id}`, label: choice.title, value: selected ? 'Selected' : choice.status, fillWidth: true }, [
-            b.node('Stack', { axis: 'h', spacing: 8, fill: 'accent', fillOpacity: selected ? 0.14 : 0, cornerRadius: 6, fillWidth: true, paddingX: 8, paddingY: 6 }, [
-              title(b, choice.title, choice.status),
+            b.node('Stack', { axis: 'h', spacing: 8, fill: 'accent', fillOpacity: selected ? 0.14 : 0, cornerRadius: 6, fillWidth: true, paddingX: 10, paddingY: 9, align: 'center' }, [
+              title(b, choice.title, choice.status, selected),
               b.node('Spacer'),
-              b.node('Text', { text: choice.status, size: 11, color: 'secondary' }),
-              ...(selected ? [b.node('Icon', { name: 'checkmark', size: 11 })] : [])
+              b.node('Text', { text: choice.status, size: 11, color: 'secondary', fixedSize: true, lineLimit: 1 })
             ])
           ], press(() => { selection = selected ? selection.filter(id => id !== choice.id) : [...selection, choice.id] }), ['onPress'])
         })))
@@ -126,10 +126,10 @@
         [b.node('Text', { text: selection.length ? `Add dependencies (${selection.length})` : 'Add dependencies' })], press(() => void submit()), ['onPress'])
     ]))
     const picker = b.node('Modal', {
-      isPresented: showsPicker, inset: 16, spacing: 12, title: 'Add dependencies', subtitle: task.title, icon: 'plus',
-      testID: 'task-dependencies-picker', dismissible: !saving, width: 460
+      isPresented: showsPicker, title: 'Add dependencies', subtitle: task.title,
+      testID: 'task-dependencies-picker', dismissible: !saving, width: 520
     }, // Keyed, as the choices above it in the count change while the reader types in its search field.
-      [popover, b.keyed('dependencies-content', 'Stack', { spacing: 12, align: 'leading', width: 428 }, content)], event => { if (event === 'onDismiss') closePicker() }, ['onDismiss'])
+      [popover, b.keyed('dependencies-content', 'Stack', { spacing: 16, align: 'leading', fillWidth: true }, content)], event => { if (event === 'onDismiss') closePicker() }, ['onDismiss'])
     return { tree: picker, builder: b }
   })
   setParentAxis('h')

@@ -26,6 +26,8 @@ static napi_value restricted(napi_env env, napi_callback_info info) {
 }
 #else
 #include <sys/syslimits.h>
+#include <libproc.h>
+#include <string.h>
 #include <unistd.h>
 #include "../../Playhouse/Bridge/SandboxCheck.h"
 
@@ -46,6 +48,14 @@ static napi_value restricted(napi_env env, napi_callback_info info) {
         getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) || pid <= 0) {
         napi_throw_error(env, NULL, "Unable to verify local socket peer");
         return NULL;
+    }
+    if (!strcmp(directory, "legacy-daemon")) {
+        char path[PROC_PIDPATHINFO_MAXSIZE];
+        const char suffix[] = "/Contents/MacOS/playhouse-daemon";
+        int n = proc_pidpath(pid, path, sizeof(path));
+        int legacy = n >= (int)sizeof(suffix) && !strcmp(path + n - (sizeof(suffix) - 1), suffix);
+        napi_get_boolean(env, legacy, &result);
+        return result;
     }
     int sandbox = playhouse_is_sandboxed(pid);
     int denied = sandbox < 0 || (sandbox && playhouse_sandbox_denies_file_create(pid, directory) != 0);

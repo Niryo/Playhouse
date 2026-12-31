@@ -242,7 +242,7 @@ export function cardTree(task: Task, state: {
   if (tags) rows.push(tags)
   rows.push(b.node('Stack', { axis: 'h', spacing: 6, testID: `task-title-${id}`, passThrough: true }, [
     ...(task.title === 'Generating title…' ? [b.node('Spinner')] : []),
-    b.node('Text', { text: task.title, size: 13, weight: 'semibold', color: 'text', tracking: 0.35, lineSpacing: 2, wrap: true })
+    b.node('Text', { text: task.title, size: 13, weight: 'regular', color: 'text', tracking: 0.35, lineSpacing: 2, wrap: true })
   ]))
 
   const progress = task.progress
