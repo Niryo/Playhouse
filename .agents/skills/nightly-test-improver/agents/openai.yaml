@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nightly Test Improver"
+  short_description: "Run and improve the full Playhouse UI test suite"
+  default_prompt: "Use $nightly-test-improver to run the full Playhouse UI suite, fix failures and flakes, and reduce measured runtime."
