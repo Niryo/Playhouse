@@ -355,6 +355,10 @@ if (primary && !bridgeTest && !cliFixture) app.whenReady().then(() => {
     spawnShell
   )
   app.on('will-quit', () => terminals.closeAll())
+  ipcMain.handle('board-update', (event, cursor) => {
+    authorize(event)
+    return core.boardUpdate(typeof cursor === 'string' ? cursor : undefined)
+  })
   ipcMain.handle('tasks', event => {
     authorize(event)
     return core.tasks()

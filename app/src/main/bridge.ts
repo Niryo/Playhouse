@@ -1047,6 +1047,11 @@ export function bridge(_bin: string, { request: fields, env, socket }: ReturnTyp
       }
     },
     /** The board's columns: every task but the Done ones, which the archive pages. */
+    async boardUpdate(cursor?: string) {
+      await startup
+      const update = await request('task.list', undefined, { active: true, boardFeed: true, cursor }) as import('../api').BoardUpdate
+      return { ...update, tasks: update.tasks.map(task) }
+    },
     tasks: () => list({ active: true }),
     async doneTasks(offset: number, limit: number): Promise<Task[]> {
       if (!Number.isInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > archivePage) throw Error('Invalid page')

@@ -509,7 +509,10 @@ class Runtime {
         await Promise.all(watches)
         return {}
       }
-      case 'board.list': case 'task.list': return taskList(store, args)
+      case 'board.list': case 'task.list':
+        return args.__guiRuntime && args.boardFeed
+          ? require('./board-feed.cjs').boardFeed(store, args.cursor)
+          : taskList(store, args)
       case 'task.import-conversation': return require('./import.cjs').importSession(this, args.path)
       case 'task.create': case 'task.new': {
         if (command === 'task.create' && !args.prompt?.trim()) invalid('Missing required argument: prompt.')

@@ -8,6 +8,7 @@
   import type { Outcome, Task } from '../api'
   import { applyTheme, currentPlatform } from './design/theme'
   import { agentUsage } from './shell/agents/usage.svelte'
+  import { boardReader } from './boardReader'
   import Board from './shell/Board.svelte'
   import { Navigation } from './shell/navigation.svelte'
   import SettingsPage from './shell/SettingsPage.svelte'
@@ -24,9 +25,11 @@
 
   const client = new QueryClient()
   const queryKey = ['tasks']
+  const readBoard = boardReader()
   const board = createQuery(() => ({
     queryKey,
-    queryFn: () => window.playhouse.tasks(),
+    queryFn: readBoard,
+    structuralSharing: false,
     refetchInterval: 15000,
     retry: 1
   }), () => client)

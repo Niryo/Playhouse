@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   },
   layoutPreferences: () => ipcRenderer.invoke('layout-preferences'),
   setLayoutPreferences: preferences => ipcRenderer.invoke('set-layout-preferences', preferences),
+  boardUpdate: cursor => ipcRenderer.invoke('board-update', cursor),
   tasks: () => ipcRenderer.invoke('tasks'),
   doneTasks: (offset, limit) => ipcRenderer.invoke('done-tasks', offset, limit),
   searchArchive: (query, scope) => ipcRenderer.invoke('search-archive', query, scope),
