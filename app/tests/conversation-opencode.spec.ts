@@ -297,7 +297,6 @@ test('test_opencode_missing_session_and_unavailable_provider', async ({ playhous
   delete sessions[lost]
   writeFileSync(executable + '.sessions.json', JSON.stringify(sessions))
   // The native case quits the app and kills the daemon, then relaunches.
-  await app.close()
   await killDaemon(playhouse)
   app = await playhouse.launch()
   page = await app.firstWindow()

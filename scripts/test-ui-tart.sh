@@ -580,9 +580,7 @@ else
 		}
 		source "${source_snapshot_root}/scripts/app-profile.sh"
 		playhouse_load_app_profile "${source_snapshot_root}"
-		build_info="$(python3 "${source_snapshot_root}/scripts/prepare-e2e-build.py" --root "${source_snapshot_root}" \
-			--profile-bundle-id "${PLAYHOUSE_PROFILE_BUNDLE_ID}" --architecture "$(uname -m)")"
-		derived_data="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["derivedData"])' "$build_info")"
+		derived_data="${guest_tmp}/electron-profile"
 		cd "${source_snapshot_root}/app"
 		pnpm install --frozen-lockfile
 		# Fetch Electron's binary once, before parallel Playwright workers would each start the
@@ -599,6 +597,7 @@ else
 		# --atoms alone captures only the atom snapshots; with --case (or neither) the cases run.
 		# A failed case doesn't stop the atom captures: the run fails with every capture it could make.
 		PLAYHOUSE_TEST_BUILD=1 pnpm build
+		PLAYHOUSE_RUNTIME_BUILT=1 bash ../scripts/build-bridge.sh "${derived_data}/Build/Products/Debug" "${PLAYHOUSE_PROFILE_BUNDLE_ID}.e2e.ui"
 		cases_status=0
 		if (( electron_atoms == 0 || ${#electron_cases[@]} > 0 )); then
 			# The selected names also reach the tests, so a case that runs only when selected by

@@ -4,10 +4,10 @@ import { task as taskRecord } from './bridge'
 
 /**
  * Installed plugins in the Electron window (the native PluginRegistry, PluginSurfaceView and
- * PluginHost): the registry the daemon's `plugin.list` and `plugin.sessions` report, Add Plugin
+ * PluginHost): the registry the core's `plugin.list` and `plugin.sessions` report, Add Plugin
  * mode and the plugins revision (`plugin.mode`), every management command the Plugins menu and the
  * CLI share (`plugin enable|disable|delete|refresh|author|edit|save|discard|restore|versions`), and
- * the live surfaces: each mounted plugin runs in the daemon's Swift plugin runtime
+ * the live surfaces: each mounted plugin runs in a JavaScript worker
  * (`plugin.surface.subscribe`), which streams its node tree after every commit and each
  * `Playhouse.ui` call for the window to answer. What the renderer sends is checked here.
  */
@@ -198,9 +198,9 @@ export function pluginOperations(request: Request, stream: Stream, ready: () => 
       })
     },
     /**
-     * Mounts a plugin surface in the daemon. `frame` gets each tree and host call; the returned
+     * Mounts a plugin surface in the core. `frame` gets each tree and host call; the returned
      * `stop` ends the subscription, which stops the plugin's runtime. Once the subscription ends
-     * (the daemon went away), `ended` is called.
+     * (the core went away), `ended` is called.
      */
     openSurface(spec: PluginSurfaceSpec, frame: (frame: PluginSurfaceFrame) => void, ended: (error?: string) => void) {
       const value = (spec ?? {}) as Record<string, unknown>

@@ -8,7 +8,7 @@ import { bridgeSocket, profile } from './profile.mjs'
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'ph-profile-')))
 const appData = join(root, 'Application Support')
 
-test('stable macOS inherits the native board and daemon', { skip: process.platform !== 'darwin' }, t => {
+test('stable macOS reuses the board directory and bridge socket', { skip: process.platform !== 'darwin' }, t => {
   const packagePath = process.env.PLAYHOUSE_CANDIDATE_ASAR
   if (!packagePath) return t.skip("Requires a signed candidate")
   const { request, env, socket } = profile(root, true, appData, {

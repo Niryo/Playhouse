@@ -167,7 +167,7 @@ async function check(task: Task, current: () => Task | undefined, alert: Alerter
 /** A reviewed task's diverged branch and pull request are synced once per pairing (task pr sync). */
 async function syncIfNeeded(task: Task, states: PullRequestState[], current: () => Task | undefined, alert: Alerter) {
   const state = probeOf(task.id)
-  const needsSync = states.some(item => !item.merged && !item.hasConflicts && item.headRefOid && item.headRefOid !== item.localHeadOid)
+  const needsSync = states.some(item => !item.merged && !item.hasConflicts && item.localHeadOid && item.headRefOid && item.headRefOid !== item.localHeadOid)
   if (!needsSync || state.syncing) return
   const signature = states.map(item => `${item.number}:${item.headRefOid ?? '-'}:${item.localHeadOid ?? '-'}`).sort().join('|')
   if (state.attemptedSync === signature) return

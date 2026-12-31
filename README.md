@@ -2,13 +2,13 @@
 
 Run `scripts/run.sh` with Node 22.15+, pnpm 10.28.2, Swift 6 and Python 3. On macOS install Xcode and select its command line tools. Each worktree has an isolated profile. Use `scripts/playhouse.sh help` for automation.
 
-The [app package](app/) contains the main process, preload API, Svelte renderer and Playwright tests. Playhouse/Core provides the persistent board and shared operations for the CLI and daemon. Playhouse/Resources contains the plugin runtime, fonts and icons.
+The [app package](app/) contains the main process, preload API, Svelte renderer and Playwright tests. The [Electron worker](app/src/main/core/) owns SQLite stores and shared operations for the app and [CLI](app/src/main/cli/). See [the bridge guide](docs/bridge.md) for lifecycle and update details. Playhouse/Resources contains the plugin runtime, fonts and icons.
 
 ## Verification
 
 - `pnpm --dir app install --frozen-lockfile` then `pnpm --dir app check` and `pnpm --dir app test:wire`
 - `scripts/check-test-parity.py` checks the contract against both suites.
-- `swift test --package-path Playhouse --filter ModelStoreTests` checks the schema and migrations on every push and pull request. When adding a persisted property, bump `ModelStoreSchema.version` and update the recorded columns in `ModelStoreTests`.
+- `pnpm --dir app test:core` checks the worker, renderer policies and SQLite migrations. For persisted fields, update `app/src/main/core/schema.json`, increment the version in `store.cjs`, and test the upgrade in `policy.test.cjs`. CI also checks the historical Swift schema for compatibility.
 - `scripts/test-e2e.sh [--case ID]` runs headless checks.
 - `scripts/test-ui-tart.sh [--case ID]` runs Playwright in the shared macOS VM. Use `--atoms` for snapshots.
 - `scripts/test-full-e2e.sh` runs both suites.
@@ -25,7 +25,7 @@ Use the primary checkout on clean, synchronized master with the tools listed abo
 
 Native v0.9.0 and stable Electron use the same update button, feed filename, bundle ID (`com.playhouse.app`), bridge service and board under `~/Library/Application Support/Playhouse`. Restarting into the update replaces Playhouse.app in place. No data copy or separate installation is needed. Unpublished Electron preview profiles remain separate.
 
-Every release with a predecessor verifies the previous signed archive, checks the packaged profile and asks the previous CLI to accept the signed candidate. In a disposable profile the previous release creates a task. The candidate must preserve its draft, save an edit and read it after a daemon restart. These gates also run with `--skip-tests`. They do not exercise the published GitHub feed or a live GUI swap before publication.
+Every release with a predecessor verifies the previous signed archive, checks the packaged profile and asks the previous CLI to accept the signed candidate. In a disposable profile the previous release creates a task. The candidate must preserve its draft, save an edit and read it after an app restart. These gates also run with `--skip-tests`. They do not exercise the published GitHub feed or a live GUI swap before publication.
 
 ### Linux
 

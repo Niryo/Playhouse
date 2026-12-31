@@ -717,6 +717,14 @@ class BridgeTestCases09:
         finally:
             metadata_pause.unlink(missing_ok=True)
             Path(claude_executable + ".metadata-release").touch()
+        capabilities = self.assert_success(self.call_cli(
+            "conversation", "provider", task["id"], "capabilities", extra_environment=switch_environment
+        )[0])
+        by_provider = {entry["provider"]: entry for entry in capabilities}
+        for provider in ("codex", "claude"):
+            self.assertTrue(by_provider[provider]["isAvailable"], capabilities)
+            self.assertIsInstance(by_provider[provider]["skills"], list)
+            self.assertIsInstance(by_provider[provider]["mcpServers"], list)
         events = self.diagnostic_events()
         started = max(
             index for index, event in enumerate(events)

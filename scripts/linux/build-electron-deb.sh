@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the arm64 playhouse-electron package: the Electron app (electron/README.md, "Packaging and
-# updates") around the same Swift CLI, daemon and package installer as the native package, in
+# updates") with the Electron runtime, CLI and the privileged package installer, in
 # /usr/lib/playhouse-electron beside the native /usr/lib/playhouse, which it never replaces.
 # Run from the Playhouse Swift package folder in an arm64 Ubuntu build container.
 # Usage: build-electron-deb.sh VERSION SCRATCH OUTPUT CHANNEL BUILD COMMIT INPUTS
@@ -31,9 +31,7 @@ repo="$(cd "$(dirname "$0")/../.." && pwd)"
 command -v dpkg-shlibdeps >/dev/null || { printf 'Install dpkg-dev in the package build environment.\n' >&2; exit 2; }
 
 options=(--configuration release --scratch-path "$scratch" --static-swift-stdlib)
-for product in playhouse-cli playhouse-daemon playhouse-package-installer; do
-  swift build "${options[@]}" --product "$product"
-done
+swift build "${options[@]}" --product playhouse-package-installer
 binaries="$(swift build "${options[@]}" --show-bin-path)"
 
 work="$(mktemp -d /tmp/playhouse-electron-deb.XXXXXX)"
@@ -72,10 +70,18 @@ clang++ -shared -fPIC -O2 -D_FORTIFY_SOURCE=2 -fexceptions -DNAPI_CPP_EXCEPTIONS
   -I"$inputs/headers/include/node" -I"$inputs/node-pty/node-addon-api" \
   "$inputs/node-pty/src/unix/pty.cc" -lutil -o "$pty/build/Release/pty.node"
 
-for product in playhouse-cli playhouse-daemon playhouse-package-installer; do
-  install -m 755 "$binaries/$product" "$bin/$product"
-done
-cp -R Resources/PluginRuntime "$bin/PluginRuntime"
+install -m 755 "$binaries/playhouse-package-installer" "$bin/playhouse-package-installer"
+runtime="$target/resources/runtime"
+mv "$app/out/runtime" "$runtime"
+rm -f "$runtime/core/"*.node
+clang -Wall -Werror -shared -fPIC -I"$inputs/headers/include/node" "$inputs/app/peer.c" -o "$runtime/core/peer.node"
+cat > "$bin/playhouse-cli" <<'LAUNCHER'
+#!/bin/sh
+export PLAYHOUSE_CLI_EXECUTABLE=/usr/lib/playhouse-electron/resources/bin/playhouse-cli
+export ELECTRON_RUN_AS_NODE=1
+exec /usr/lib/playhouse-electron/playhouse-electron /usr/lib/playhouse-electron/resources/runtime/cli/index.cjs "$@"
+LAUNCHER
+chmod 755 "$bin/playhouse-cli"
 python3 - "$target/release.json" "$version" "$build" "$commit" "$channel" <<'MAPPING'
 import json
 import sys
@@ -83,6 +89,9 @@ from pathlib import Path
 
 destination, version, build, commit, channel = sys.argv[1:]
 Path(destination).write_text(json.dumps({"version": version, "build": build, "commit": commit, "channel": channel}) + "\n")
+identity = Path(destination).parent / "resources/runtime/cli/identity.json"
+identity.write_text(json.dumps(dict(bundleIdentifier="com.playhouse.app.worktree.we1ec700000000001",
+    version=version, build=build, commit=commit, channel=channel)) + "\n")
 metadata = Path(destination).parent / "resources/app/package.json"
 metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "version": version}) + "\n")
 MAPPING
@@ -107,7 +116,7 @@ Description: Desktop workspace for coding agents
 CONTROL
 depends="$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info \
   -l"$target" -e"$target/playhouse-electron" -e"$pty/build/Release/pty.node" \
-  -e"$bin/playhouse-cli" -e"$bin/playhouse-daemon" -e"$bin/playhouse-package-installer")"
+  -e"$runtime/core/peer.node" -e"$bin/playhouse-package-installer")"
 depends="${depends#shlibs:Depends=}"
 if [[ -z "$depends" || "$depends" == *$'\n'* ]]; then
   printf 'Could not determine the package shared-library dependencies.\n' >&2

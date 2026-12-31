@@ -83,13 +83,18 @@ def stamp(app, version, build, identifier=None):
         # for an app with another identity carries that identity.
         info["CFBundleIdentifier"] = identifier
         info["PlayhouseApplicationBundleIdentifier"] = identifier
+    identity = app / "Contents/Resources/runtime/cli/identity.json"
+    if identity.exists():
+        identity.write_text(json.dumps({**json.loads(identity.read_text()), "version": version,
+                                        "build": build, "channel": "stable",
+                                        "bundleIdentifier": info["CFBundleIdentifier"]}))
     with info_path.open("wb") as handle:
         plistlib.dump(info, handle)
 
 
 def sign(app):
     macos = app / "Contents" / "MacOS"
-    for helper in ("playhouse-cli", "playhouse-daemon"):
+    for helper in ("playhouse-cli",):
         run("codesign", "--force", "--sign", "-", macos / helper)
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", "--deep", app)
@@ -113,7 +118,7 @@ def copy_app(source, destination, version, build, identifier=None):
 def build_release(source, built, release, tamper, identifier=None):
     copy_app(source, built, release, "200", identifier)
     if tamper in ("broken", "installer"):
-        name = "playhouse-daemon" if tamper == "broken" else "playhouse-cli"
+        name = "../Resources/runtime/core/worker.cjs" if tamper == "broken" else "playhouse-cli"
         executable = built / "Contents" / "MacOS" / name
         executable.unlink()
         shutil.copyfile("/usr/bin/false", executable)

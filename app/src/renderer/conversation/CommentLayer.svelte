@@ -58,7 +58,10 @@
       const frame = container.getBoundingClientRect()
       const anchor = frame.left + midX
       const x = Math.max(8, Math.min(anchor - panelWidth / 2, window.innerWidth - panelWidth - 8))
-      const y = Math.max(8, Math.min(frame.top + top, window.innerHeight - floatingHeight - 8))
+      // The side chat floats over the window, including the transcript header.
+      const aboveSelection = frame.top + bounds.top - 10 - floatingHeight
+      const preferred = aboveSelection >= 8 ? aboveSelection : frame.top + bounds.bottom + 10
+      const y = Math.max(8, Math.min(preferred, window.innerHeight - floatingHeight - 8))
       return { left: x, top: y, arrow: Math.max(20, Math.min(anchor - x, panelWidth - 20)), below: y >= frame.top + bounds.bottom }
     }
     return { left, top }

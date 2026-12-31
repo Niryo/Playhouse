@@ -510,7 +510,8 @@ def read_thread(runtime, _session_state, message):
 def list_turns(runtime, _session_state, message):
     if message.get("params", {}).get("threadId") == runtime.THREAD_ID and runtime.TURN_ID:
         # A client that reconnects mid-turn learns the turn is still running.
-        held = runtime.Path(str(runtime.sys.argv[0]) + ".interrupt-ready").exists()
+        held = (getattr(_session_state, "held_turn_id", None) == runtime.TURN_ID
+                or runtime.Path(str(runtime.sys.argv[0]) + ".interrupt-ready").exists())
         runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {
             "data": [{"id": runtime.TURN_ID, "status": "inProgress" if held else "completed"}],
             "nextCursor": None,

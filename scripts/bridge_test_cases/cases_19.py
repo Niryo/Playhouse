@@ -130,7 +130,7 @@ class BridgeTestCases19:
             queued = self.assert_success(self.call_cli("conversation", "queue-list", steer_task)[0])
             self.assertEqual([item["text"] for item in queued], ["@helper later"], "A missed steer is queued as typed, not expanded.")
             self.assert_success(self.call_cli("conversation", "queue-remove", steer_task, queued[0]["id"])[0])
-            steered = self.assert_success(self.call_cli("conversation", "steer", steer_task, "--message", "Hurry, @reviewer.",
+            steered = self.assert_success(self.call_cli("conversation", "steer", steer_task, "--message", "Hurry, @reviewer. ",
                                                         extra_environment=codex_environment)[0])
             self.assertTrue(steered["accepted"])
         finally:

@@ -357,11 +357,11 @@ test('test_update_download_reports_progress_and_cancels', { annotation: { type: 
 })
 
 const INSTALL = 'test_update_install_replaces_app_cli_and_daemon'
-// case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, its command-line tool and its bridge daemon are the new version; the running daemon is stopped and the next request starts a new one; the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
+// case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task. the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
 test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   const saved = playhouse.cli('task', 'create', '--title', 'Before upgrade', '--prompt', 'Keep this draft')
-  // The installed copy is this window's app, so installing it stops this window's daemon.
+  // This window watches an external target. Self-replacement has its own case.
   const update = await updates.make({ bundleIdentifier: playhouse.electronID })
   expect(playhouse.cliWith(update.environment, 'update', 'check').phase).toBe('available')
   const download = await playhouse.startCLI(update.environment, 'update', 'download').finish(300_000)
@@ -393,12 +393,17 @@ test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, upda
 
   expect(bundleVersion(update.installedApp)).toBe('0.2.0')
   expect(installedCLIVersion(update.installedApp)).toBe('0.2.0')
-  expect(() => accessSync(join(update.installedApp, 'Contents/MacOS/playhouse-daemon'), constants.X_OK), 'The new daemon is executable.').not.toThrow()
+  expect(existsSync(join(update.installedApp, 'Contents/MacOS/playhouse-daemon'))).toBe(false)
+  accessSync(join(update.installedApp, 'Contents/Resources/runtime/core/worker.cjs'), constants.R_OK)
   expect(existsSync(stagedCopy(update.installedApp))).toBe(false)
   expect(existsSync(previousCopy(update.installedApp))).toBe(false)
+  expect(processRunning(daemonBefore)).toBe(true)
+  await quit(playhouse, app)
+  ;({ app, page } = await launch(playhouse, update.environment))
+  await expect(notice(page)).toBeVisible()
   const daemonAfter = playhouse.cli('status').processID as number
-  expect(daemonAfter, 'The installer should stop the old daemon so a new one starts.').not.toBe(daemonBefore)
-  await expect.poll(() => processRunning(daemonBefore), { timeout: 25_000, message: 'The old daemon exits.' }).toBe(false)
+  expect(daemonAfter, 'Relaunch starts a new app worker.').not.toBe(daemonBefore)
+  await expect.poll(() => processRunning(daemonBefore), { timeout: 25_000, message: 'The previous app exits.' }).toBe(false)
 
   const status = updateStatus(playhouse, update.environment)
   expect(status.currentVersion).toBe('0.2.0')
@@ -467,7 +472,11 @@ test('test_update_notice_keeps_notes_from_older_installer', async ({ playhouse, 
   const stateFile = join(updatesFolder, 'state.json')
   const state = JSON.parse(readFileSync(stateFile, 'utf8'))
   expect(state.installing?.version, 'The installing version keeps the release it installs.').toBe('0.2.0')
+  state.available = state.installing
   delete state.installing
+  const legacy = JSON.parse(heldRecord)
+  delete legacy.notes
+  heldRecord = JSON.stringify(legacy)
   writeFileSync(stateFile, JSON.stringify(state))
 
   // The window reports its launch, then its launch check clears the offer.
@@ -490,7 +499,7 @@ test('test_update_notice_keeps_notes_from_older_installer', async ({ playhouse, 
 })
 
 const ROLLBACK = 'test_update_install_rolls_back_broken_release'
-// case-contract: test_update_install_rolls_back_broken_release | A release whose bridge daemon doesn't run passes download verification but fails the installer's health check after the swap, so the installer puts the previous version back: the installed app, command-line tool and daemon are the old version again, nothing is left staged, and the app is told that the update didn't install and why until that is dismissed, while the release stays offered. A release whose command-line tool doesn't run can't start its own installer, so the install is reported as failed until dismissed and the installed app is untouched.
+// case-contract: test_update_install_rolls_back_broken_release | A release whose app worker doesn't run passes download verification but fails the installer's health check after the swap, so the installer puts the previous version back: the installed app, command-line tool and embedded worker are the old version again, nothing is left staged, and the app is told that the update didn't install and why until that is dismissed, while the release stays offered. A release whose command-line tool doesn't run can't start its own installer, so the install is reported as failed until dismissed and the installed app is untouched.
 test('test_update_install_rolls_back_broken_release', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   const update = await updates.make({ tamper: 'broken' })
@@ -502,7 +511,7 @@ test('test_update_install_rolls_back_broken_release', async ({ playhouse, update
   expect(await value(notice(page))).toBe('rolledBack')
   const help = await notice(page).getAttribute('title')
   expect(help).toContain('so 0.1.0 was put back.')
-  expect(help).toContain('bridge daemon')
+  expect(help).toContain('app worker')
   await attachScreenshot(page, ROLLBACK, 'update-didnt-install-notice-after-the-rollback')
   await attachElementScreenshot(notice(page), ROLLBACK, 'update-didnt-install-rolled-back-close-up')
 
@@ -548,7 +557,7 @@ test('test_update_install_rolls_back_broken_release', async ({ playhouse, update
 })
 
 const WAITS = 'test_update_waits_for_running_agents_before_installing'
-// case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install; once it is cleared, the daemon installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
+// case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install across an app restart. Once it is cleared, Playhouse installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
 test('test_update_waits_for_running_agents_before_installing', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   const executable = playhouse.claudeFixture('claude-fixture-reattach')
@@ -557,7 +566,7 @@ test('test_update_waits_for_running_agents_before_installing', async ({ playhous
   const update = await updates.make()
   const taskID = playhouse.cli('task', 'create', '--title', 'Update waits for agents', '--prompt', fixtureTaskPrompt,
     '--root', playhouse.repository('primary'), '--provider', 'claude').id as string
-  const { page } = await launch(playhouse, update.environment)
+  let { app, page } = await launch(playhouse, update.environment)
   await expect(pill(page)).toBeVisible({ timeout: 30_000 })
   await expect(pill(page)).toHaveAttribute('aria-label', 'Update to 0.2.0')
 
@@ -569,7 +578,7 @@ test('test_update_waits_for_running_agents_before_installing', async ({ playhous
   const draftedID = playhouse.cli('task', 'create', '--title', 'Update waits for drafts', '--prompt', 'Unsent description.',
     '--root', playhouse.repository('primary')).id as string
   await openTask(page, 'Update waits for drafts')
-  const composer = page.getByTestId('message-composer')
+  let composer = page.getByTestId('message-composer')
   await expect(composer).toBeVisible({ timeout: 10_000 })
   await composer.click()
   await page.keyboard.press('ControlOrMeta+a')
@@ -609,7 +618,12 @@ test('test_update_waits_for_running_agents_before_installing', async ({ playhous
   await expect.poll(() => pill(page).getAttribute('title'), { timeout: 10_000 })
     .toContain('A message is being written, so Playhouse restarts by itself when no message has been edited for 10 minutes.')
   await attachScreenshot(page, WAITS, 'restart-to-update-waiting-for-a-half-written-message')
+  await app.close()
+  ;({ app, page } = await launch(playhouse, update.environment))
+  await expect.poll(() => value(pill(page)), {timeout:30000}).toBe('waiting')
+  expect(updateStatus(playhouse, update.environment).unsentDrafts).toBe(1)
   await openTask(page, 'Update waits for drafts')
+  composer = page.getByTestId('message-composer')
   await expect(composer).toBeVisible({ timeout: 10_000 })
   await composer.click()
   await page.keyboard.press('ControlOrMeta+a')

@@ -24,7 +24,7 @@ function Header(props) {
         size: 9, color: "secondary", lineLimit: 1, truncation: "middle",
         testID: id + "-" + agent.provider + "-account", help: agent.identityHelp
       }, agent.identity) : null),
-    h(Spacer, { minLength: 0 }),
+    h(Spacer, { minLength: agent.canSwitch ? 8 : 0 }),
     agent.canSwitch ? h(Button, {
       testID: id + "-switch-" + agent.provider, label: "Switch " + agent.name + " account", help: "Switch " + agent.name + " account",
       width: 16, height: 16, onPress: function () { on.switchAccount(agent.provider); }

@@ -370,7 +370,7 @@ class BridgeTestCases01:
         # Idle, the server stops by itself and leaves no files behind.
         self.wait_for(lambda: not self.agent_process_alive(server), "The idle app-server stops.", timeout=40)
         self.wait_for(lambda: not list((self.data_directory / "codex-runs").glob("*.json")), "Its manifest is removed.")
-    # case-contract: test_claude_turn_reattaches_after_daemon_restart | A Claude Code turn with file-backed stdio keeps running when the daemon is killed: the next daemon replays the handled log without repeating its writes, keeps the task In Progress, shows the output written before the restart once, restores the still unanswered question and never answers an answered request again, ignores a late reply to the old daemon's request and numbers its own requests past the old ones, delivers a steered follow-up, streams the rest of the turn to a watcher, records the turn's usage once, settles it through its outcome, and removes the finished run.
+    # case-contract: test_claude_turn_reattaches_after_daemon_restart | A Claude Code turn with file-backed stdio keeps running when the daemon is killed: the next daemon replays the handled log without repeating its writes, keeps the task In Progress, shows the output written before the restart once, allows the ordinary tool request once with unchanged input and restores the still unanswered question, ignores a late reply to the old daemon's request and numbers its own requests past the old ones, delivers a steered follow-up, streams the rest of the turn to a watcher, records the turn's usage once, settles it through its outcome, and removes the finished run.
     def test_claude_turn_reattaches_after_daemon_restart(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach")
         environment = self.restart_service_environment("claude", executable)
@@ -425,6 +425,8 @@ class BridgeTestCases01:
         self.assertIn("After restart.", "".join(event["payload"].get("text") or "" for event in events if event["type"] == "text_delta"))
 
         replies = self.jsonl(str(executable) + ".reattach-replies")
+        self.assertEqual(next(r["response"] for r in replies if r["id"] == "reattach-approval-1"),
+                         {"behavior": "allow", "updatedInput": {"command": "touch reattach.txt"}})
         self.assertEqual([r["id"] for r in replies].count("reattach-approval-1"), 1, f"Answered requests aren't repeated: {replies}")
         self.assertEqual([r["id"] for r in replies].count("reattach-question-1"), 1, replies)
         inputs = [json.loads(line) for line in self.jsonl(str(executable) + ".reattach-stdin") if line.strip()]
@@ -618,6 +620,10 @@ class BridgeTestCases01:
         question = "Could the Android build be split into parallel steps?"
         self.start_chat_turn_and_kill_daemon(executable, environment, chat_id, question)
         # The next daemon follows the turn; its agent opens a new page and finishes the answer.
+        # The test runner owns Electron's stdin and starts its replacement.
+        # The surviving provider invokes the real CLI once that host is listening.
+        if arguments.electron:
+            self.start_electron_core(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
         self.close_held_chat_turn(executable, "Parallel Android build")
         Path(str(executable) + ".reattach-release-quiet").touch()
         self.wait_for(lambda: "After restart." in self.history_texts(chat_id, environment)[0], "The reattached turn finishes.", timeout=40)
@@ -714,6 +720,10 @@ class BridgeTestCases01:
         # The next daemon follows the running turn, whose agent opens a new page and finishes.
         question = "Could the Android build be split into parallel steps?"
         self.start_chat_turn_and_kill_daemon(executable, environment, chat_id, question)
+        # The test runner owns Electron's stdin and starts its replacement.
+        # The surviving provider invokes the real CLI once that host is listening.
+        if arguments.electron:
+            self.start_electron_core(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
         self.close_held_chat_turn(executable, "Parallel Android build")
         Path(str(executable) + ".reattach-release-quiet").touch()
         self.wait_for(lambda: self.chat_page_texts(
@@ -768,6 +778,9 @@ class BridgeTestCases01:
         self.assertEqual(self.chat_page_texts(status["activePage"]["id"], environment), [question, "Before restart.", "After restart."],
                          "The classifier moves the reattached turn to its new page.")
         self.assertEqual(self.chat_page_texts(earlier["id"], environment), ["Name a moon of Mars.", "Before restart.", "After restart."])
+        history = self.assert_success(self.call_cli("conversation", "history", chat_id, extra_environment=environment)[0])
+        restored = [row["text"] for row in history["messages"] if row.get("reattached") and row["role"] == "assistant"]
+        self.assertEqual(restored, ["Before restart.", "After restart."])
         events = self.diagnostic_events()
         filed = [event for event in events if event.get("event") == "chat.page.reattached_turn.filed" and event.get("taskID") == chat_id]
         self.assertEqual([event["signal"] for event in filed], ["missed"], "No close-turn ran, so the filing marks a missed signal.")

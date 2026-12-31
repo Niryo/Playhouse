@@ -44,7 +44,14 @@ class BridgeTestCases18:
                 time.sleep(0.3)
             self.assertTrue(all(reading["cpuPercent"] is not None for reading in readings.values()), f"Both running Codex tasks should be sampled: {readings}")
             time.sleep(1)
-            busy_reading = self.assert_success(self.call_cli("task", "cpu-usage", busy_id)[0])
+            # Wait for the busy child's first hot interval as with the Claude
+            # tree. A first numeric reading can precede cwd attribution.
+            deadline = time.monotonic() + 5
+            while True:
+                busy_reading = self.assert_success(self.call_cli("task", "cpu-usage", busy_id)[0])
+                if (busy_reading["cpuPercent"] or 0) > 20 or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.3)
             idle_reading = self.assert_success(self.call_cli("task", "cpu-usage", idle_id)[0])
             self.assertIsNone(busy_reading["reason"])
             self.assertIsNone(idle_reading["reason"], "A running Codex task with an idle command still reports a value, not not-running.")

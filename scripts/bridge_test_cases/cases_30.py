@@ -312,6 +312,7 @@ class BridgeTestCases30:
         self.assertNotIn("/goal", title_turns[-1]["userText"], "The title request leaves out the command.")
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["title"], "Generated Claude title")
         messages = self.assert_success(self.call_cli("conversation", "history", task_id)[0])["messages"]
+        self.assertEqual(len(messages), len({message["id"] for message in messages}), "Each saved goal message appears once.")
         self.assertIn(f"/goal {objective}", [message["text"] for message in messages if message["role"] == "user"])
         self.assertIn(f"The goal is met: {objective}", [message["text"] for message in messages if message["role"] == "assistant"])
         self.assertEqual(goal(task_id, "get"), met, "The met goal reads as complete across fresh reads.")

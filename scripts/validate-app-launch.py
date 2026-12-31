@@ -11,7 +11,7 @@ import tempfile
 def build_identity(bundle):
     """The identity keys of a macOS bundle's Info.plist or a Linux build's playhouse-identity.json."""
     if sys.platform.startswith('linux'):
-        # A Linux build is the folder holding the app, CLI and daemon; scripts/app-profile.sh
+        # A Linux build is the folder holding the Electron launcher and CLI; scripts/app-profile.sh
         # writes the identity they read at startup beside them.
         identity = json.loads((bundle / 'playhouse-identity.json').read_text(encoding='utf-8'))
         if not isinstance(identity, dict):

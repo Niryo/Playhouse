@@ -1,4 +1,4 @@
-# case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install; once it is cleared, the daemon installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
+# case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install across an app restart. Once it is cleared, Playhouse installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
 #
 # The Electron package's counterpart of installed-cases/: the update bar shows the wait, whose text
 # gives the reasons, beside Restart Now. The installer the daemon starts by itself is the package
@@ -50,6 +50,9 @@ if installer_is_authorizing; then printf 'Authorization started while a message 
 poll 15 expect_waiting_reason 'Waiting for unsent drafts'
 capture_state waiting-for-draft update-waiting
 
+relaunch_desktop PLAYHOUSE_E2E_CLAUDE_EXECUTABLE="$reattach"
+poll 15 expect_waiting_reason 'Waiting for unsent drafts'
+assert_status 's["phase"]=="waiting" and s["unsentDrafts"]==1'
 printf 'Wait 4/4: clearing the message lets the daemon install by itself\n'
 before_app="$first_app"
 type_in_composer "$drafted_card" ''

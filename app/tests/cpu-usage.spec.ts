@@ -94,7 +94,12 @@ test('test_task_cpu_usage_attributes_codex_load_by_worktree', async ({ playhouse
     await expect.poll(() => [busyID, idleID].every(taskID => typeof playhouse.cli('task', 'cpu-usage', taskID).cpuPercent === 'number'),
       { timeout: 10_000, message: 'Both running Codex tasks should be sampled.' }).toBe(true)
     await page.waitForTimeout(1_000)
-    const busyReading = playhouse.cli('task', 'cpu-usage', busyID), idleReading = playhouse.cli('task', 'cpu-usage', idleID)
+    let busyReading = playhouse.cli('task', 'cpu-usage', busyID)
+    await expect.poll(() => {
+      busyReading = playhouse.cli('task', 'cpu-usage', busyID)
+      return busyReading.cpuPercent
+    }, { timeout: 5_000, message: 'The busy child should produce a hot CPU interval.' }).toBeGreaterThan(20)
+    const idleReading = playhouse.cli('task', 'cpu-usage', idleID)
     expect(typeof busyReading.cpuPercent, JSON.stringify(busyReading)).toBe('number')
     expect(typeof idleReading.cpuPercent, `A running Codex task with an idle command still reports a value: ${JSON.stringify(idleReading)}`).toBe('number')
     expect(busyReading.cpuPercent, "The busy-looping command's CPU should be attributed to its own task.").toBeGreaterThan(20)

@@ -851,6 +851,9 @@ class BridgeTestCases17:
         self.wait_for(lambda: self.task_for(lost_id, restart_environment)["status"] == "Waiting Response",
                       "The next daemon settles the turn whose agent is gone.")
         assert_compaction_stopped(lost_id)
+        history = self.assert_success(self.call_cli("conversation", "history", lost_id, extra_environment=restart_environment)[0])
+        stopped = next(row for row in history["activities"] if row.get("isContextCompaction"))
+        self.assertIn(stopped.get("afterMessageID"), {message["id"] for message in history["messages"]})
     # case-contract: test_settings_token_usage_color_max_round_trip | The token usage color maximum defaults to twenty million, round-trips through the CLI/XPC settings commands, and rejects a non-positive value as invalid_argument without changing the stored setting. The settings window shows the stored maximum and saves an edited one, and a task card's token counter re-colors when the maximum changes so the same usage reads hotter against a smaller ceiling.
     def test_settings_token_usage_color_max_round_trip(self):
         settings = self.assert_success(self.call_cli("settings", "get")[0])

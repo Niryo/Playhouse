@@ -10,7 +10,7 @@ import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playh
 import {
   clickStop, conversationRows, isVisibleIn, openTask, ordinaryMessages, returnToBoard, revealWholeTranscript, wheel
 } from './support/transcript'
-import { revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
+import { conversationState, revealInConversation, scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, renderedFrame, transcriptMessage, visibleText } from './support/transcript-live'
 import { agentIsAlive, agentManifest, killDaemon, relaunch, waitForStatus } from './support/transcript-resume'
 import { waitForFile } from './support/transcript-tools'
@@ -213,10 +213,7 @@ async function exerciseDeleteDuringLiveTurns(playhouse: Playhouse, caseID: strin
       }
       expect(events).not.toContain('task.delete.failed')
       if (scenario.name === 'running') {
-        const queueFile = join(playhouse.dataDirectory, 'queued-conversation-messages.json')
-        let queued: Record<string, unknown> = {}
-        try { queued = JSON.parse(readFileSync(queueFile, 'utf8')) } catch {}
-        expect(queued[taskID.toUpperCase()], 'Deleting the task removes its queued follow-ups.').toBeUndefined()
+        expect(conversationState(playhouse, taskID)?.queuedMessages, 'Deleting the task removes its queued follow-ups.').toBeUndefined()
         expect(playhouse.diagnostics().filter(event => event.event === 'conversation.send.accepted' && sameID(event.taskID, taskID)).length,
           'The queued follow-up never runs as a turn of its own.').toBe(1)
       }
@@ -247,7 +244,7 @@ test('test_codex_delete_stops_live_turn_immediately', async ({ playhouse }) => {
 const CLAUDE_IMAGE = 'test_claude_agent_image_published_during_active_turn'
 
 // case-contract: test_claude_agent_image_published_during_active_turn | While a Claude Code turn is active in the app process, the agent's CLI/XPC image publication joins that active Claude transcript turn; after the provider finishes, history places the image before the later assistant answer, and reopening the conversation renders the exact published image. Codex records the same active-turn attribution in the shared store, covered by test_codex_agent_image_published_during_active_turn.
-test('test_claude_agent_image_published_during_active_turn', async ({ playhouse }) => {
+test('test_claude_agent_image_published_during_active_turn', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(180_000)
   const executable = playhouse.claudeFixture('claude-fixture-active-image')
   const ready = executable + '.image-turn-ready', release = executable + '.image-turn-release'
@@ -365,6 +362,7 @@ test('test_codex_agent_image_published_during_active_turn', async ({ playhouse }
     await returnToBoard(page)
     await openTask(page, 'Codex active image')
     await revealWholeTranscript(page)
+    await page.getByTestId(`deferred-chat-image-${imageID}`).or(page.getByTestId(`chat-image-${imageID}-0`)).first().scrollIntoViewIfNeeded()
     await expect(page.getByTestId(`chat-image-${imageID}-0`), 'Reopening the Codex conversation should render the exact published image.')
       .toBeAttached({ timeout: 10_000 })
   } finally {
@@ -386,7 +384,7 @@ test('test_untracked_agent_process_is_stopped_on_startup', async ({ playhouse })
   const sleepers: ChildProcess[] = []
   const sleeper = (output: string) => {
     const descriptor = openSync(output, 'w')
-    const child = spawn('/bin/sleep', ['60'], { stdio: ['ignore', descriptor, 'ignore'] })
+    const child = spawn('/bin/sleep', ['60'], { detached: true, stdio: ['ignore', descriptor, 'ignore'] })
     closeSync(descriptor)
     sleepers.push(child)
     return child
@@ -437,8 +435,8 @@ test('test_stop_kills_reattached_agent', async ({ playhouse }) => {
     const title = `${provider} reattached stop`
     const taskID: string = playhouse.cli('task', 'create', '--title', title, '--prompt', fixtureTaskPrompt,
       '--root', playhouse.repository('primary'), '--provider', provider).id
-    const app = await playhouse.launch()
-    const page = await app.firstWindow()
+    let app = await playhouse.launch()
+    let page = await app.firstWindow()
     page.on('pageerror', error => console.error(error))
     await openTask(page, title)
     // Sent from the composer, as the native case does: when the daemon dies, the window's send
@@ -451,6 +449,9 @@ test('test_stop_kills_reattached_agent', async ({ playhouse }) => {
     const agent = run!.manifest.process
     expect(agent).toBeTruthy()
     await killDaemon(playhouse)
+    app = await playhouse.launch()
+    page = await app.firstWindow()
+    await openTask(page, title)
     const stop = stopButton(page)
     await expect(stop, `The window offers Stop for the reattached ${provider} turn.`).toBeEnabled({ timeout: 30_000 })
     expect(taskRecord(playhouse, taskID).status).toBe('In Progress')

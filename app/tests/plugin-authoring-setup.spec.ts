@@ -7,7 +7,7 @@ import { pluginContextSource, pluginsFolder, pluginText, refreshPlugins, writeIn
 import { clickPluginAction, draftsFolder, expectPluginRow, pluginMode, pluginSessions } from './support/pluginMenus'
 import { openTask } from './support/transcript'
 import { visibleText, noTurnIsRunning } from './support/transcript-live'
-import { killDaemon } from './support/transcript-resume'
+import { relaunch } from './support/transcript-resume'
 
 /**
  * Starting a plugin (PlayhouseUITests+Cases31): Add Plugin mode's setup (a name, then how the
@@ -272,7 +272,7 @@ const CODEX = 'test_plugin_authoring_codex_instructions_resume'
 // case-contract: test_plugin_authoring_codex_instructions_resume | A Codex plugin editor sends the user’s description with the chosen name, presentation, placement, generated plugin identity and permission to change any of those choices in thread instructions, points it at the CLI's plugin-editor help for its commands, automatically supplies the bundled plugin skill, and restores the same setup when the thread resumes on a fresh app-server. The composer starts empty and no turn starts until the user sends.
 test('test_plugin_authoring_codex_instructions_resume', async ({ playhouse }) => {
   test.setTimeout(240_000)
-  const executable = playhouse.codexFixture('empty')
+  const executable = playhouse.codexFixture('plugin-editor-unique-turns-success')
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = executable
   const history = (): Record<string, any> => { try { return JSON.parse(readFileSync(executable + '.history', 'utf8')) } catch { return {} } }
   const app = await playhouse.launch()
@@ -304,14 +304,18 @@ test('test_plugin_authoring_codex_instructions_resume', async ({ playhouse }) =>
   expect((first.skillInputs as any[]).some(skill => skill.name === 'playhouse-plugin')).toBe(true)
   await expect.poll(() => {
     try { return playhouse.cli('plugin', 'edit', '--id', pluginID).task?.status } catch { return undefined }
-  }, { timeout: 30_000, message: 'The first turn settles before resuming.' }).not.toBe('In Progress')
+  }, { timeout: 30_000, message: 'The first turn settles before resuming.' }).toBe('Waiting Response')
   await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
   await attachScreenshot(page, CODEX, 'Codex plugin editor after its first turn')
-  await killDaemon(playhouse)
-  await composer.click()
-  await page.keyboard.type('Make it blue.')
-  await expect(el('send-message-button')).toBeEnabled({ timeout: 20_000 })
-  await el('send-message-button').click()
+  const next = await relaunch(playhouse, app)
+  await clickPluginAction(next.app, 'Codex timer — Main sidebar (Unsaved)', 'Edit…')
+  await expect(next.page.getByTestId('plugin-creation-preview')).toBeVisible()
+  await expect.poll(() => composerText(next.page)).toBe('')
+  await next.page.getByTestId('message-composer').click()
+  await next.page.keyboard.type('Make it blue.')
+  const send = next.page.getByTestId('send-message-button')
+  await expect(send).toBeEnabled({ timeout: 20_000 })
+  await send.click()
   await expect.poll(() => history().userMessage, { timeout: 30_000 }).toBe('Make it blue.')
   const resumed: string | undefined = (history().threadResumeDeveloperInstructions as string[] | undefined)?.at(-1)
   expect(resumed).toBeTruthy()

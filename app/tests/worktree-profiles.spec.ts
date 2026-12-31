@@ -13,7 +13,7 @@ import { chooseRepositorySuggestion, openNewTaskConversation, repositoryFixture,
 // them, and the launcher ignoring another profile's inherited environment.
 async function isolatedProfile(playhouse: Playhouse, name: string) {
   let app = await playhouse.launch()
-  const first = await app.firstWindow()
+  let first = await app.firstWindow()
   first.on('pageerror', error => console.error(name, error))
   await first.getByRole('status').filter({ hasText: /^$/ }).waitFor({ state: 'attached', timeout: 10_000 })
   expect(await first.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
@@ -32,7 +32,7 @@ async function isolatedProfile(playhouse: Playhouse, name: string) {
   expect(existsSync(playhouse.socket)).toBe(true)
   const next = app.waitForEvent('window')
   await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('new-window')!.click())
-  const second = await next
+  let second = await next
   const create = (title: string) => playhouse.cli('task', 'create', '--title', title, '--prompt', title)
   const card = (page: typeof first) => page.getByRole('button', { name, exact: true })
   // New Task opens the new pending task; Back saves its composer draft as the task's unsent prompt.
@@ -52,8 +52,17 @@ async function isolatedProfile(playhouse: Playhouse, name: string) {
   await expect(first.getByTestId('conversation-title')).toHaveText(name)
   expect(existsSync(join(playhouse.dataDirectory, 'Playhouse-v3.sqlite'))).toBe(true)
   await first.getByTestId('back-to-board-button').click()
+  expect(pid).toBe(app.process().pid)
+  const exited = app.waitForEvent('close')
   process.kill(pid, 'SIGKILL')
-  // No CLI call here: only Electron may have relaunched the daemon.
+  await exited
+  app = await playhouse.launch()
+  first = await app.firstWindow()
+  await card(first).waitFor({ timeout: 12000 })
+  const other = app.waitForEvent('window')
+  await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('new-window')!.click())
+  second = await other
+  await card(second).waitFor({ timeout: 12000 })
   await first.waitForFunction(async () => {
     try { return (await window.playhouse.tasks()).length === 2 }
     catch { return false }
@@ -167,10 +176,11 @@ function runScriptLaunchRules(playhouse: Playhouse, primary: Record<string, stri
   }
   const runScript = readFileSync(join(repositoryRoot, 'scripts/run.sh'), 'utf8')
   const relaunchStop = 'terminate_running_playhouse "now that the new build is ready"'
-  expect(runScript).toContain('exec node_modules/.bin/electron .')
-  expect(runScript, 'run.sh must clear inherited bridge overrides right before it opens the app.').toContain('playhouse_clear_inherited_bridge_overrides\nexec node_modules/.bin/electron .')
-  expect(runScript, 'run.sh must stop a daemon started from the previous build right before it opens the app.')
-    .toContain(`${relaunchStop}\nplayhouse_clear_inherited_bridge_overrides\nexec node_modules/.bin/electron .`)
+  expect(runScript).toContain('runtime=node_modules/.bin/electron')
+  expect(runScript).toContain('bash ../scripts/dev-runtime-mac.sh')
+  expect(runScript, 'run.sh must clear inherited bridge overrides right before it opens the app.').toContain('playhouse_clear_inherited_bridge_overrides\nexec "$runtime" .')
+  expect(runScript, 'run.sh must stop the previous Electron app right before it opens the app.')
+    .toContain(`${relaunchStop}\nplayhouse_clear_inherited_bridge_overrides\nexec "$runtime" .`)
   const buildIndex = runScript.indexOf('pnpm build')
   expect(buildIndex).toBeGreaterThanOrEqual(0)
   expect(buildIndex, "run.sh must stop the previous build's processes after the build finishes.").toBeLessThan(runScript.indexOf(relaunchStop))

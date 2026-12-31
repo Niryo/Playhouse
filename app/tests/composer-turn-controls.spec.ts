@@ -569,7 +569,8 @@ test('test_conversation_steers_and_queues_active_turn', async ({ playhouse }) =>
     writeFileSync(release, 'Release the active turn.\n')
     await expect.poll(() => queue().length, { timeout: 20_000, message: 'The queued message should dispatch once after the matching completed notification.' }).toBe(0)
     await expect(afterTurnRowText, 'The accepted after-turn follow-up should disappear from the visible queue.').toHaveCount(0, { timeout: 10_000 })
-    await expect(transcriptMessage(page, queuedText), 'The accepted after-turn follow-up should appear in the conversation transcript.').toBeAttached({ timeout: 10_000 })
+    expect(await scrollTranscriptUntilExists(page, transcriptMessage(page, queuedText), 10_000),
+      'The accepted after-turn follow-up should appear in the conversation transcript.').toBe(true)
     await expect(page.getByTestId('composer-queue-message-button'), 'Queue should disappear when the turn settles.').toHaveCount(0, { timeout: 10_000 })
 
     // With no active turn, a row steer starts a targeted turn of its own, claimed as dispatching.

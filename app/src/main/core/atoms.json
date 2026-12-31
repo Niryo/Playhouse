@@ -1,0 +1,462 @@
+{
+  "common": {
+    "props": {
+      "testID": "String?",
+      "label": "String?",
+      "value": "String?",
+      "hint": "String?",
+      "help": "String?",
+      "width": "Double?",
+      "height": "Double?",
+      "minWidth": "Double?",
+      "minHeight": "Double?",
+      "fillWidth": "Bool?",
+      "fixedSize": "Bool?",
+      "scale": "Double?",
+      "fixedHeight": "Bool?",
+      "padding": "Double?",
+      "paddingX": "Double?",
+      "paddingY": "Double?",
+      "opacity": "Double?",
+      "passThrough": "Bool?",
+      "paddingTop": "Double?",
+      "paddingBottom": "Double?",
+      "paddingLeading": "Double?",
+      "paddingTrailing": "Double?",
+      "maxWidth": "Double?",
+      "maxHeight": "Double?",
+      "fillHeight": "Bool?",
+      "frameAlign": "String?",
+      "decorative": "Bool?",
+      "layoutPriority": "Double?"
+    }
+  },
+  "Stack": {
+    "props": {
+      "axis": "String?",
+      "spacing": "Double?",
+      "align": "String?",
+      "group": "Bool?",
+      "combine": "Bool?",
+      "fill": "String?",
+      "fillOpacity": "Double?",
+      "cornerRadius": "Double?",
+      "capsule": "Bool?",
+      "stroke": "String?",
+      "strokeOpacity": "Double?",
+      "strokeWidth": "Double?",
+      "dash": "[Double]?",
+      "summary": "Bool?",
+      "scrollID": "String?",
+      "hitSurface": "Bool?",
+      "textSize": "Double?",
+      "textColor": "String?",
+      "sectionTitle": "String?",
+      "topCorners": "Bool?",
+      "lazy": "Bool?",
+      "layout": "String?",
+      "collapsed": "Bool?",
+      "material": "String?",
+      "clip": "Bool?",
+      "shadow": "Double?",
+      "shadowOpacity": "Double?",
+      "shadowX": "Double?",
+      "shadowY": "Double?"
+    },
+    "events": [
+      "onHover"
+    ]
+  },
+  "Text": {
+    "props": {
+      "text": "String?",
+      "size": "Double?",
+      "weight": "String?",
+      "design": "String?",
+      "color": "String?",
+      "lineLimit": "Int?",
+      "tracking": "Double?",
+      "lineSpacing": "Double?",
+      "wrap": "Bool?",
+      "numeric": "Bool?",
+      "truncation": "String?",
+      "monospacedDigits": "Bool?",
+      "align": "String?",
+      "selectable": "Bool?",
+      "strikethrough": "Bool?",
+      "textStyle": "String?"
+    }
+  },
+  "Markdown": {
+    "props": {
+      "text": "String?",
+      "size": "Double?",
+      "color": "String?",
+      "selectable": "Bool?",
+      "frontmatter": "String?"
+    }
+  },
+  "Icon": {
+    "props": {
+      "name": "String?",
+      "asset": "String?",
+      "size": "Double?",
+      "weight": "String?",
+      "color": "String?",
+      "original": "Bool?",
+      "textStyle": "String?",
+      "secondaryColor": "String?",
+      "secondaryOpacity": "Double?"
+    }
+  },
+  "Image": {
+    "props": {
+      "url": "String",
+      "size": "Double?",
+      "contentMode": "String?",
+      "cornerRadius": "Double?",
+      "circle": "Bool?",
+      "placeholder": "String?",
+      "source": "URL?"
+    }
+  },
+  "Label": {
+    "props": {
+      "text": "String",
+      "icon": "String",
+      "size": "Double?",
+      "weight": "String?",
+      "color": "String?",
+      "lineLimit": "Int?"
+    }
+  },
+  "Button": {
+    "props": {
+      "style": "String?",
+      "emphasis": "Double?",
+      "overhang": "Bool?",
+      "disabled": "Bool?",
+      "controlSize": "String?",
+      "shortcut": "String?",
+      "destructive": "Bool?",
+      "selected": "Bool?",
+      "title": "String?"
+    },
+    "events": [
+      "onPress"
+    ]
+  },
+  "Link": {
+    "props": {
+      "url": "String",
+      "emphasis": "Double?"
+    }
+  },
+  "Spinner": {
+    "props": {
+      "size": "String?"
+    }
+  },
+  "Spacer": {
+    "props": {
+      "minLength": "Double?"
+    }
+  },
+  "PillPicker": {
+    "nested": {
+      "value": "String",
+      "label": "String",
+      "help": "String?",
+      "testID": "String?"
+    },
+    "props": {
+      "options": "[Option]",
+      "selected": "String"
+    },
+    "events": [
+      "onChange"
+    ]
+  },
+  "Card": {
+    "nested": {
+      "id": "String",
+      "title": "String",
+      "icon": "String?",
+      "destructive": "Bool?",
+      "testID": "String?"
+    },
+    "props": {
+      "dragText": "String?",
+      "menu": "[MenuItem]?",
+      "meter": "Double?",
+      "meterLabel": "String?",
+      "meterTestID": "String?"
+    },
+    "events": [
+      "onPress",
+      "onMenu",
+      "onHover"
+    ]
+  },
+  "Disclosure": {
+    "props": {
+      "title": "String",
+      "collapsed": "Bool",
+      "spacing": "Double?",
+      "toggleTestID": "String?"
+    },
+    "events": [
+      "onToggle"
+    ]
+  },
+  "Panel": {
+    "props": {
+      "spacing": "Double?",
+      "fill": "String?",
+      "fillOpacity": "Double?",
+      "cornerRadius": "Double?",
+      "capsule": "Bool?",
+      "stroke": "String?",
+      "strokeOpacity": "Double?",
+      "strokeWidth": "Double?",
+      "dash": "[Double]?",
+      "align": "String?",
+      "combine": "Bool?"
+    }
+  },
+  "Meter": {
+    "props": {
+      "fraction": "Double",
+      "color": "String?",
+      "thickness": "Double?",
+      "trackOpacity": "Double?",
+      "minFill": "Double?"
+    }
+  },
+  "Scroll": {
+    "props": {
+      "spacing": "Double?",
+      "maxHeight": "Double?",
+      "inset": "Double?",
+      "lazy": "Bool?",
+      "scrollTo": "String?",
+      "scrollRequest": "Int?",
+      "axis": "String?",
+      "directContent": "Bool?"
+    },
+    "events": [
+      "onEndReached"
+    ]
+  },
+  "Divider": {},
+  "ChoiceBar": {
+    "nested": {
+      "value": "String",
+      "label": "String",
+      "testID": "String?"
+    },
+    "props": {
+      "options": "[Option]",
+      "selected": "String"
+    },
+    "events": [
+      "onChange"
+    ]
+  },
+  "Toggle": {
+    "props": {
+      "isOn": "Bool",
+      "size": "String?",
+      "disabled": "Bool?",
+      "showsLabel": "Bool?",
+      "style": "String?"
+    },
+    "events": [
+      "onToggle"
+    ]
+  },
+  "TextField": {
+    "props": {
+      "text": "String",
+      "placeholder": "String?",
+      "autoFocus": "Bool?",
+      "style": "String?",
+      "secure": "Bool?",
+      "multiline": "Bool?",
+      "size": "Double?",
+      "design": "String?",
+      "focusRequest": "Int?",
+      "horizontalArrows": "Bool?",
+      "controlSize": "String?",
+      "lineLimit": "Int?",
+      "minimumLines": "Int?"
+    },
+    "events": [
+      "onChange",
+      "onSubmit",
+      "onArrow",
+      "onEscape"
+    ]
+  },
+  "Segmented": {
+    "nested": {
+      "value": "String",
+      "label": "String"
+    },
+    "props": {
+      "options": "[Option]",
+      "selected": "String",
+      "disabled": "Bool?",
+      "style": "String?",
+      "showsLabel": "Bool?",
+      "fitContent": "Bool?"
+    },
+    "events": [
+      "onChange"
+    ]
+  },
+  "Menu": {
+    "nested": {
+      "id": "String",
+      "title": "String",
+      "destructive": "Bool?",
+      "help": "String?",
+      "testID": "String?",
+      "checked": "Bool?",
+      "icon": "String?",
+      "disabled": "Bool?",
+      "informational": "Bool?"
+    },
+    "props": {
+      "icon": "String?",
+      "size": "Double?",
+      "weight": "String?",
+      "color": "String?",
+      "text": "String?",
+      "textSize": "Double?",
+      "textWeight": "String?",
+      "badgeIcon": "String?",
+      "indicator": "Bool?",
+      "disabled": "Bool?",
+      "items": "[[Item]]",
+      "style": "String?"
+    },
+    "events": [
+      "onMenu"
+    ]
+  },
+  "PressArea": {
+    "props": {
+      "spacing": "Double?",
+      "pointer": "Bool?"
+    },
+    "events": [
+      "onPress",
+      "onLongPress"
+    ]
+  },
+  "Overlay": {
+    "props": {
+      "align": "String?",
+      "offsetX": "Double?",
+      "offsetY": "Double?",
+      "revealOnHover": "Bool?",
+      "behind": "Bool?",
+      "group": "Bool?"
+    }
+  },
+  "Editor": {
+    "props": {
+      "text": "String",
+      "placeholder": "String?",
+      "placeholderTestID": "String?",
+      "enabled": "Bool?",
+      "autofocus": "Bool?",
+      "focused": "Bool?",
+      "focusRequest": "Int?",
+      "inputTestID": "String?",
+      "inputLabel": "String?"
+    },
+    "events": [
+      "onChange",
+      "onSubmit",
+      "onSteerSubmit",
+      "onFocusChange"
+    ]
+  },
+  "Popover": {
+    "props": {
+      "isPresented": "Bool",
+      "arrowEdge": "String?",
+      "width": "Double?",
+      "inset": "Double?",
+      "spacing": "Double?",
+      "hover": "Bool?",
+      "delay": "Double?"
+    },
+    "events": [
+      "onDismiss"
+    ]
+  },
+  "StepSlider": {
+    "nested": {
+      "value": "String",
+      "label": "String"
+    },
+    "props": {
+      "options": "[Option]",
+      "selected": "String"
+    },
+    "events": [
+      "onChange"
+    ]
+  },
+  "Modal": {
+    "props": {
+      "isPresented": "Bool",
+      "width": "Double?",
+      "height": "Double?",
+      "title": "String?",
+      "subtitle": "String?",
+      "icon": "String?",
+      "inset": "Double?",
+      "spacing": "Double?",
+      "dismissible": "Bool?"
+    },
+    "events": [
+      "onDismiss"
+    ]
+  },
+  "Page": {
+    "props": {
+      "isPresented": "Bool",
+      "replace": "Bool?"
+    }
+  },
+  "SidePanel": {
+    "props": {
+      "isPresented": "Bool",
+      "edge": "String?",
+      "width": "Double?"
+    }
+  },
+  "ResizeHandle": {
+    "props": {
+      "axis": "String?"
+    },
+    "events": [
+      "onDrag",
+      "onDragEnd"
+    ]
+  },
+  "DatePicker": {
+    "props": {
+      "date": "Double",
+      "components": "String?",
+      "min": "Double?"
+    },
+    "events": [
+      "onChange"
+    ]
+  }
+}

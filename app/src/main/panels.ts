@@ -1,7 +1,7 @@
 /**
  * The conversation panels' bridge operations (Electron 10): artifacts, comments, side chats, the
  * standalone chat's pages and its parallel bubbles. Each validates what the renderer sends and runs
- * the daemon command the CLI runs, so the window and the CLI share one manager.
+ * the core command the CLI runs, so the window and the CLI share one manager.
  */
 import { createReadStream, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import type { Annotation, Artifact, ArtifactFormat, ChatBubble, ChatPage, Commen
 import { outcome } from './outcome'
 
 export type Call = (command: string, args?: Record<string, unknown>, timeout?: number) => Promise<unknown>
-/** A request whose events stream while it runs; resolves its result, or throws the daemon's refusal. */
+/** A request whose events stream while it runs; resolves its result, or throws the core's refusal. */
 export type Stream = (command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void) => Promise<unknown>
 
 const isID = (value: unknown) => typeof value === 'string' && /^[0-9A-Fa-f-]{36}$/.test(value)
@@ -54,7 +54,7 @@ export function commentSource(value: unknown): CommentSource {
   }
 }
 
-/** One comment (ConversationAnnotation), narrowed: every key the daemon decodes, nothing else. */
+/** One comment (ConversationAnnotation), narrowed: every key the core decodes, nothing else. */
 export function annotation(value: unknown): Annotation {
   const record = (value ?? {}) as Record<string, unknown>
   if (!isID(record.id) || !shortText(record.text, 100_000) || !shortText(record.comment, 100_000) || typeof record.pending !== 'boolean') {
@@ -114,7 +114,7 @@ export function panels(call: Call, stream: Stream) {
     if (!Array.isArray(result)) throw Error('Invalid artifacts')
     return result.map(artifact)
   }
-  /** The published preview of a declared artifact, as the daemon lists it: never a path the renderer names. */
+  /** The published preview of a declared artifact, as the core lists it: never a path the renderer names. */
   async function preview(taskID: string, artifactID: string) {
     requireID(taskID)
     requireID(artifactID, 'artifact')

@@ -1,7 +1,7 @@
 import type { MonitorNotification, MonitorOperation, MonitorRecord } from '../api'
 
 /**
- * The Monitors popover's operations (MonitorsSidebar and MonitorEditor): each is the daemon's
+ * The Monitors popover's operations (MonitorsSidebar and MonitorEditor): each is the core's
  * `monitor` bridge command the native sidebar and the CLI run, so the shared MonitorManager
  * validates and performs every change. This checks what the renderer sent and names the command.
  */
@@ -11,7 +11,7 @@ export function monitorRequest(operation: MonitorOperation): [string, Record<str
     if (typeof value.monitorID !== 'string' || !/^[0-9A-Fa-f-]{36}$/.test(value.monitorID)) throw Error('Invalid monitor')
     return value.monitorID
   }
-  // The daemon decodes and validates the configuration (MonitorConfiguration); this bounds its size.
+  // The core decodes and validates the configuration (MonitorConfiguration); this bounds its size.
   const configuration = () => {
     const config = value.configuration
     if (!config || typeof config !== 'object' || Array.isArray(config) || JSON.stringify(config).length > 200_000) throw Error('Invalid configuration')

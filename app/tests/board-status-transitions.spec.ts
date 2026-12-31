@@ -45,10 +45,18 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
   // The ring around the button: a pulse would swell out into it.
   const ring = { x: addBox.x - 10, y: addBox.y - 10, width: addBox.width + 20, height: addBox.height + 20 }
   const frames: number[][] = []
-  for (let index = 0; index < 5; index++) {
-    frames.push(await luminance(page, ring))
+  // Another worker can take focus. macOS changes the accent color when that happens.
+  const inactive = () => page.evaluate(() => document.documentElement.hasAttribute('data-inactive'))
+  let previous = await inactive()
+  for (let attempt = 0; frames.length < 5 && attempt < 30; attempt++) {
+    const frame = await luminance(page, ring)
+    const current = await inactive()
+    if (current === previous) frames.push(frame)
+    else frames.length = 0
+    previous = current
     await page.waitForTimeout(230)
   }
+  expect(frames, 'Compare five consecutive frames with the same window focus.').toHaveLength(5)
   const emptyChange = Math.max(...frames.slice(1).map((frame, index) => largestLuminanceChange(frames[index], frame)))
   await attachScreenshot(page, CASE, 'empty-board-new-task-in-backlog-empty-state')
   await attachElementScreenshot(emptyBacklog, CASE, 'empty-backlog-without-pulsing-ring')

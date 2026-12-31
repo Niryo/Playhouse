@@ -93,8 +93,8 @@ fi
 tag="v${version}"
 git -C "${repository_root}" rev-parse -q --verify "refs/tags/${tag}" >/dev/null && die "tag ${tag} already exists."
 
-public_key="$(sed -n 's/.*static let publicKey = "\([^"]*\)".*/\1/p' "${repository_root}/Playhouse/Core/Bridge/ReleaseSigningKey.swift")"
-[[ -n "${public_key}" ]] || die "Playhouse/Core/Bridge/ReleaseSigningKey.swift has no key; run scripts/release-setup.sh and commit it."
+public_key="$(sed -n 's/.*const publicKey = "\([^"]*\)".*/\1/p' "${repository_root}/app/src/main/core/release.cjs")"
+[[ -n "${public_key}" ]] || die "app/src/main/core/release.cjs has no key; run scripts/release-setup.sh and commit it."
 security find-identity -v -p codesigning | grep -q "\"${certificate_name}\"" \
   || die "no \"${certificate_name}\" certificate; run scripts/release-setup.sh."
 printf 'Reading the manifest signing key from the keychain (macOS may ask to allow it)...\n'
@@ -102,7 +102,7 @@ release_key="$(security find-generic-password -s "${manifest_key_service}" -a "$
   || die "no \"${manifest_key_service}\" keychain item; run scripts/release-setup.sh."
 unset PLAYHOUSE_RELEASE_PRIVATE_KEY
 [[ "$(PLAYHOUSE_RELEASE_PRIVATE_KEY="$release_key" "${repository_root}/scripts/release-tool.sh" public-key)" == "${public_key}" ]] \
-  || die "the keychain's manifest key doesn't match ReleaseSigningKey.swift."
+  || die "the keychain's manifest key doesn't match release.cjs."
 
 draft_notes() {
   if [[ -n "${latest}" ]] && git -C "${repository_root}" rev-parse -q --verify "refs/tags/v${latest}" >/dev/null; then
@@ -141,7 +141,7 @@ fi
 
 # A rollback restores the app, not its data, so the store must stay readable by
 # the previous release.
-model_files=(Playhouse/Core/Storage/BoardTask.swift Playhouse/Core/Storage/ConversationSubject.swift)
+model_files=(app/src/main/core/{schema.json,store.cjs,transcript.sql,transcript.cjs})
 if [[ -n "${latest}" ]] && git -C "${repository_root}" rev-parse -q --verify "refs/tags/v${latest}" >/dev/null \
   && ! git -C "${repository_root}" diff --quiet "v${latest}" HEAD -- "${model_files[@]}"; then
   printf 'warning: the task store models changed since %s (%s).\n' "v${latest}" "${model_files[*]}" >&2
@@ -162,11 +162,9 @@ rm -rf "${output}"
 mkdir -p "${output}"
 
 step "Building Release (arm64), build ${build_number}"
-CONFIGURATION=Release bash "$repository_root/scripts/build-bridge.sh" "$derived_data"
-app="$derived_data/Playhouse.app"
   electron_root="${repository_root}/app"
   (cd "${electron_root}" && corepack pnpm install --frozen-lockfile && node node_modules/electron/install.js && PLAYHOUSE_TEST_BUILD=0 corepack pnpm build)
-  (cd "${electron_root}" && PLAYHOUSE_BIN="${app}/Contents/MacOS" PLAYHOUSE_VERSION="${version}" \
+  (cd "${electron_root}" && PLAYHOUSE_VERSION="${version}" \
     PLAYHOUSE_BUILD_NUMBER="${build_number}" PLAYHOUSE_GIT_COMMIT="${commit}" PLAYHOUSE_RELEASE_CHANNEL=stable \
     PLAYHOUSE_ELECTRON_SIGNING_IDENTITY="${certificate_name}" \
     corepack pnpm exec electron-builder --config electron-builder.cjs --mac --arm64 --dir \

@@ -110,7 +110,11 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
     // Confirming stops the turn and kills its child, which runs in its own process group.
     await clickStop(stop)
     await expect(confirmation, 'Stopping again should ask again.').toBeVisible({ timeout: 5_000 })
+    // Acknowledge the control request without sending a terminal result.
+    writeFileSync(`${executable}.stop-ack-only`, 'ack only')
     await stopAll.click()
+    await waitForFile(`${executable}.interrupt-received`, 5_000, 'Claude should receive the confirmed interrupt.')
+    writeFileSync(release, 'acknowledge interrupt\n')
 
     // switchProviderAfterStop(taskID:provider: "codex")
     const menu = page.getByTestId('conversation-provider-menu')
@@ -130,6 +134,7 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
     expect(taskRecord(playhouse, taskID).status, 'A fresh task read should keep Waiting Response.').toBe('Waiting Response')
     await attachScreenshot(page, CASE, 'Settled after Stop All')
   } finally {
+    rmSync(`${executable}.stop-ack-only`, { force: true })
     if (exists(ready)) writeFileSync(release, 'acknowledge interrupt\n')
     if (pid > 0 && processIsAlive(pid)) { try { process.kill(pid, 'SIGKILL') } catch {} }
   }

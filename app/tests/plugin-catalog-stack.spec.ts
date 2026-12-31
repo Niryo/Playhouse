@@ -266,6 +266,7 @@ test('test_plugin_composite_props_and_new_atoms', { annotation: { type: 'app-foc
   const singleLineSpacing = (await box(focusNote)).y - (await box(note)).y
   const wrappedNote = 'A long note that wraps across several lines in the narrow field.'
   await focusNote.click()
+  await expect(noteInput, 'The first plugin focus request moves the keyboard to the multiline field.').toBeFocused({ timeout: 5_000 })
   await catalog.keyboard.type(wrappedNote)
   await expect.poll(() => noteInput.inputValue(), { timeout: 5_000, message: 'The focus request reaches the multiline field.' }).toBe(wrappedNote)
   await expect.poll(async () => (await box(note)).height, { message: 'The control expands to hold the wrapped lines.' }).toBeGreaterThan(singleLineHeight)

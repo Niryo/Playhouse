@@ -525,11 +525,17 @@ test('test_monitor_subscribes_to_app_events', async ({ playhouse }) => {
   await statusContains(page, unrelated, 'Done')
   await statusContains(page, multi, 'Never run')
   await closeMonitors(page)
-  playhouse.createTaskFixture('Multi-event task')
-  const multiTask = playhouse.taskID('Multi-event task')
+  // createTaskFixture clears its prompt in a second write, which itself emits task.updated.
+  // The first update observed by this subscription must be the explicit rename below.
+  const multiTask = playhouse.cli<{ id: string }>('task', 'create', '--title', 'Multi-event task', '--prompt', 'Watch the rename.').id
   const unread = async (count: number) => {
     await openMonitors(page)
-    await expect(el(page, `monitor-unread-${multi}`)).toHaveText(String(count), { timeout: 20_000 })
+    try {
+      await expect(el(page, `monitor-unread-${multi}`)).toHaveText(String(count), { timeout: 20_000 })
+    } catch (error) {
+      const events = (monitor(playhouse, 'history', multi) as { message: string }[]).map(item => item.message)
+      throw new Error(`${error}\nEvent history: ${JSON.stringify(events)}`)
+    }
     await expect.poll(() => monitorGet(playhouse, multi).running, { timeout: 20_000 }).toBe(false)
     await closeMonitors(page)
   }

@@ -8,7 +8,7 @@ import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playh
 import { clickStop, openTask } from './support/transcript'
 import { transcriptMessage, noTurnIsRunning } from './support/transcript-live'
 import {
-  agentIsAlive, agentManifest, agentManifests, assistantRows, daemonLogPIDs, daemonPID, expectSettledTurnShowsOnce, historyTexts, jsonLines,
+  agentIsAlive, agentManifest, agentManifests, assistantRows, daemonPID, expectSettledTurnShowsOnce, historyTexts, jsonLines,
   killDaemon, occurrences, processRunning, streamedEvents, streamedText, touch, TurnLockWaiter, waitForStatus
 } from './support/transcript-resume'
 
@@ -26,6 +26,14 @@ import {
  */
 
 const cmd = process.platform === 'darwin' ? 'Meta' : 'Control'
+async function reopenTask(playhouse: Playhouse, title: string): Promise<Page> {
+  const app = await playhouse.launch()
+  const page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await openTask(page, title)
+  return page
+}
+
 const composer = (page: Page) => page.getByTestId('message-composer')
 /** The composer's Stop control (pause-response-button), shown while the window follows a running turn. */
 const stopControl = (page: Page) => page.getByTestId('pause-response-button')
@@ -87,7 +95,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   playhouse.env.PLAYHOUSE_E2E_CODEX_SERVER_IDLE_SECONDS = '3'
   const taskID = primaryTask(playhouse, 'Codex reattach', 'codex')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Codex reattach')
   await sendFromComposer(page, 'Keep working across a restart.')
@@ -101,6 +109,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   expect(agentIsAlive(server), 'The app-server outlives the daemon that started it.').toBe(true)
   touch(executable + '.reattach-raise')
   await waitForFile(executable + '.reattach-raised', 10_000, 'The fixture should raise its requests.')
+  page = await reopenTask(playhouse, 'Codex reattach')
   // The window reconnects; the fresh daemon reattaches the turn and re-receives the question.
   await expect(questionForm(page), 'The question raised during the restart appears.').toBeVisible({ timeout: 30_000 })
   await expectNoChatError(page, 'A reattached turn is not a failed turn.')
@@ -146,10 +155,13 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   // Its answer also echoes the outcome command, which the backfill records without.
   touch(executable + '.reattach-leak-outcome')
   touch(executable + '.reattach-release')
+  // The provider's outcome CLI starts Electron. Let it finish restoring the
+  // turn before launch() closes that bootstrap instance and opens the window.
   await expect.poll(() => {
     try { return occurrences(historyTexts(playhouse, taskID).join('\n'), 'After restart.') } catch { return -1 }
   }, { timeout: 40_000, message: 'The result written during the restart appears.' }).toBe(2)
   await waitForStatus(playhouse, taskID, 'Waiting Response', 40_000)
+  page = await reopenTask(playhouse, 'Codex reattach')
   // The output it missed is recorded exactly once, also once the turn has settled.
   const settledTexts = historyTexts(playhouse, taskID)
   expect(occurrences(settledTexts.join('\n'), 'After restart.'), 'The backfilled reply is recorded exactly once.').toBe(2)
@@ -163,7 +175,7 @@ test('test_codex_turn_reattaches_after_daemon_restart', async ({ playhouse }) =>
   await expectNoChatError(page, 'A backfilled turn is not a failed turn.')
 })
 
-// case-contract: test_claude_turn_reattaches_after_daemon_restart | A Claude Code turn with file-backed stdio keeps running when the daemon is killed: the next daemon replays the handled log without repeating its writes, keeps the task In Progress, shows the output written before the restart once, restores the still unanswered question and never answers an answered request again, ignores a late reply to the old daemon's request and numbers its own requests past the old ones, delivers a steered follow-up, streams the rest of the turn to a watcher, records the turn's usage once, settles it through its outcome, and removes the finished run.
+// case-contract: test_claude_turn_reattaches_after_daemon_restart | A Claude Code turn with file-backed stdio keeps running when the daemon is killed: the next daemon replays the handled log without repeating its writes, keeps the task In Progress, shows the output written before the restart once, allows the ordinary tool request once with unchanged input and restores the still unanswered question, ignores a late reply to the old daemon's request and numbers its own requests past the old ones, delivers a steered follow-up, streams the rest of the turn to a watcher, records the turn's usage once, settles it through its outcome, and removes the finished run.
 test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) => {
   const CASE = 'test_claude_turn_reattaches_after_daemon_restart'
   test.setTimeout(300_000)
@@ -171,7 +183,7 @@ test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) =
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
   const taskID = primaryTask(playhouse, 'Claude reattach', 'claude')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Claude reattach')
   await sendFromComposer(page, 'Keep working across a restart.')
@@ -186,6 +198,7 @@ test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) =
   await killDaemon(playhouse)
   expect(agentIsAlive(agent), 'Claude Code outlives the daemon that started it.').toBe(true)
   touch(executable + '.reattach-late-reply')
+  page = await reopenTask(playhouse, 'Claude reattach')
   // The window reconnects; the fresh daemon replays the run and restores the question once.
   await waitForStatus(playhouse, taskID, 'Waiting Response')
   await expectNoChatError(page, 'A reattached turn is not a failed turn.')
@@ -207,6 +220,8 @@ test('test_claude_turn_reattaches_after_daemon_restart', async ({ playhouse }) =
   for (const text of ['Before restart.', 'Answer received: blue.', 'After restart.']) {
     expect(texts.filter(candidate => candidate === text), `${text} appears exactly once: ${JSON.stringify(texts)}`).toHaveLength(1)
   }
+  expect(jsonLines(executable + '.reattach-replies').find(reply => reply?.id === 'reattach-approval-1')?.response)
+    .toEqual({ behavior: 'allow', updatedInput: { command: 'touch reattach.txt' } })
   const replies = jsonLines(executable + '.reattach-replies').map(reply => reply?.id)
   expect(replies.filter(id => id === 'reattach-approval-1'), "An answered request isn't answered again.").toHaveLength(1)
   expect(replies.filter(id => id === 'reattach-question-1')).toHaveLength(1)
@@ -232,7 +247,7 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
   const title = 'Claude turn held elsewhere'
   const taskID = primaryTask(playhouse, title, 'claude')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
   await sendFromComposer(page, 'Keep working while another process holds the turn.')
@@ -247,7 +262,8 @@ test('test_claude_turn_held_elsewhere_at_restart_is_followed_later', async ({ pl
   const holder = await TurnLockWaiter.start(conversationTurnLock(playhouse.dataDirectory, taskID))
   try {
     await killDaemon(playhouse)
-    expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the daemon is gone.").toBe(true)
+    expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the app is gone.").toBe(true)
+    page = await reopenTask(playhouse, title)
     // This request waits for the next daemon's startup scan.
     await waitForStatus(playhouse, taskID, 'In Progress')
     expect(agentIsAlive(agent), 'The scan leaves the agent of a turn another process holds.').toBe(true)
@@ -291,7 +307,7 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
   const title = 'Codex turn held elsewhere'
   const taskID = primaryTask(playhouse, title, 'codex')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, title)
   await sendFromComposer(page, 'Keep working while another process holds the turn.')
@@ -303,7 +319,8 @@ test('test_codex_turn_held_elsewhere_at_restart_is_followed_later', async ({ pla
   const holder = await TurnLockWaiter.start(conversationTurnLock(playhouse.dataDirectory, taskID))
   try {
     await killDaemon(playhouse)
-    expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the daemon is gone.").toBe(true)
+    expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the app is gone.").toBe(true)
+    page = await reopenTask(playhouse, title)
     await waitForStatus(playhouse, taskID, 'In Progress')
     expect(agentIsAlive(server), 'The app-server keeps running the held turn.').toBe(true)
     playhouse.cli('schedule', 'tick')
@@ -354,7 +371,7 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
   clearMarkers()
   const taskID = primaryTask(playhouse, 'Daemon death', 'codex')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Daemon death')
   await sendFromComposer(page, 'Hold until the daemon dies.')
@@ -368,13 +385,10 @@ test('test_bridge_daemon_death_fails_the_turn_and_recovers_on_next_request', asy
 
   process.kill(firstPID!, 'SIGKILL')
   writeFileSync(join(checkout, 'after-restart.txt'), 'Changed after daemon exit')
-  // The window starts the fresh daemon itself while it reconnects, and follows the turn. Its
-  // start is read from the socket's log, which starts no daemon (no CLI call until then).
-  let secondPID: number | undefined
-  await expect.poll(() => {
-    secondPID = daemonLogPIDs(playhouse).find(pid => pid !== firstPID && processRunning(pid))
-    return secondPID !== undefined
-  }, { timeout: 20_000, message: 'The window should start a fresh daemon while it reconnects.' }).toBe(true)
+  page = await reopenTask(playhouse, 'Daemon death')
+  const secondPID = daemonPID(playhouse)
+  expect(secondPID).toBeTruthy()
+  expect(secondPID).not.toBe(firstPID)
   expect(processRunning(secondPID)).toBe(true)
   expect(agentIsAlive(server), 'The provider outlives the daemon.').toBe(true)
   const stop = stopControl(page)

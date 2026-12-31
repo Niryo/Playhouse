@@ -842,6 +842,19 @@ class BridgeTestCases07:
         self.assertTrue(self.plugin_node(horizontal["tree"], "text-field-horizontal")["props"]["horizontalArrows"])
         self.assertEqual(self.plugin_text(self.plugin_node(horizontal["tree"], "text-field-key")), "Key: right")
 
+        # The picker selects the checkout before the first turn creates a worktree.
+        pending_id = self.create_task("Pending picker changes", [])["id"]
+        selected = self.assert_success(self.call_cli("task", "repository", "select", pending_id, "--repo", self.secondary)[0])
+        self.assertTrue(selected["repositoryWorktrees"][0]["isPending"])
+        marker = Path(self.secondary) / "picker-pending.txt"
+        with marker.open("x", encoding="utf-8") as file:
+            file.write("Changed before the first turn")
+        try:
+            inventory = self.assert_success(self.call_cli("task", "changes", "list", pending_id)[0])
+            self.assertIn(marker.name, [entry["path"] for entry in inventory["unviewed"]])
+        finally:
+            marker.unlink()
+
         task = self.create_task("Picker add and replace", [self.primary])
         task_id = task["id"]
         response, _ = self.call_cli("task", "repository", "add", task_id, "--repo", self.primary)

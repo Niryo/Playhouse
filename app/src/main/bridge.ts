@@ -1,10 +1,9 @@
+import { exchange } from './transport.cjs'
 import { randomUUID } from 'node:crypto'
 import { createConnection } from 'node:net'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { join } from 'node:path'
 import { existsSync, statSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { resolveProvider, executable } from './core/executables.cjs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { monitorRequest, monitorResult } from './monitors'
 import type {
@@ -35,7 +34,7 @@ export const actionOf = (value: unknown): string | undefined =>
   typeof value === 'string' && /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$/.test(value) ? value.toUpperCase() : undefined
 
 /**
- * A window event the daemon records for it (diagnostics record): the composer's Send or Stop
+ * A window event the core records for it (diagnostics record): the composer's Send or Stop
  * press (ui.interaction.started, as PlayhouseDiagnostics.interaction records natively) or its
  * draft write requests (composer.draft), each a flat set of short string fields.
  */
@@ -50,7 +49,7 @@ export function windowDiagnostic(value: unknown): { event: string; fields: Recor
 }
 const text = (value: unknown) => typeof value === 'string' && value ? value : undefined
 
-/** A daemon refusal: its message, code and, for a move to Done it asks to confirm, its reason. */
+/** A core refusal: its message, code and, for a move to Done it asks to confirm, its reason. */
 export { BridgeError } from './outcome'
 
 /** The pull requests a record links: its linked ones, then its worktrees' (current and past). */
@@ -587,7 +586,7 @@ export function slashMenu(value: unknown): SlashMenu {
   }
 }
 
-/** A change's repository and relative path, checked before they reach the daemon. */
+/** A change's repository and relative path, checked before they reach the core. */
 function changeArguments(value: unknown): { repository: string; path: string } {
   const record = (value ?? {}) as Record<string, unknown>
   const repository = requirePath(record.repository, 'repository')
@@ -676,7 +675,7 @@ export function task(value: unknown): Task {
     repositories: (Array.isArray(record.repositoryWorktrees) ? record.repositoryWorktrees as any[] : [])
       .map(worktree => typeof worktree?.repositoryPath === 'string' ? worktree.repositoryPath.split('/').filter(Boolean).pop() : undefined)
       .filter((name): name is string => typeof name === 'string'),
-    // BoardTask.isExistingConversation, computed by the daemon.
+    // BoardTask.isExistingConversation, computed by the core.
     existingConversation: record.existingConversation === true,
     worktrees: worktrees(record.repositoryWorktrees),
     pastWorktrees: worktrees(record.pastRepositoryWorktrees),
@@ -745,7 +744,7 @@ export function conversationMessage(value: unknown): ConversationMessage {
       automaticSender: string((record.display as any)?.automaticSender)
     },
     imageDataURLs: images(record.imageDataURLs), imagesDeferred: record.imagesDeferred === true,
-    phase: string(record.phase), turnID: string(record.turnID), timelineOrder: number(record.timelineOrder),
+    phase: string(record.phase), turnID: string(record.turnID), reattached: record.reattached === true, timelineOrder: number(record.timelineOrder),
     provider: string(record.provider), modelID: string(record.modelID), submittedMode: string(record.submittedMode),
     turnTokenUsage: tokenUsage(record.turnTokenUsage), callTokenUsage: callUsage(record.callTokenUsage),
     asyncQuestions: asyncQuestions(record.asyncQuestions)
@@ -818,23 +817,9 @@ export function conversationEvent(type: string, value: unknown): ConversationEve
  * when it is not installed.
  */
 export function executableVersion(provider: string, fixture: Record<string, string>, path: string): string | undefined {
-  const home = homedir()
-  const executable = (candidate: string) => { try { return statSync(candidate).isFile() && (statSync(candidate).mode & 0o111) !== 0 } catch { return false } }
-  const onPath = (name: string) => path.split(':').filter(Boolean).map(entry => join(entry, name))
-  let found: string | undefined
-  if (provider === 'codex') {
-    const override = fixture.__codexExecutable
-    // ConversationProviderFixture.notInstalledOverride
-    if (override === 'none') return undefined
-    found = override && executable(override) ? override
-      : [...onPath('codex'), '/opt/homebrew/bin/codex', '/usr/local/bin/codex', '/opt/local/bin/codex', `${home}/.local/bin/codex`, `${home}/.npm-global/bin/codex`].find(executable)
-  } else if (provider === 'claude') {
-    found = fixture.__claudeExecutable ?? [...onPath('claude'), `${home}/.local/bin/claude`, `${home}/.claude/local/claude`, '/opt/homebrew/bin/claude',
-      '/usr/local/bin/claude', `${home}/.npm-global/bin/claude`].find(executable)
-  } else if (provider === 'opencode') {
-    found = fixture.__opencodeExecutable ?? [...onPath('opencode'), `${home}/.opencode/bin/opencode`, `${home}/.local/bin/opencode`, '/opt/homebrew/bin/opencode',
-      '/usr/local/bin/opencode', `${home}/.npm-global/bin/opencode`, `${home}/.bun/bin/opencode`].find(executable)
-  }
+  const override = fixture['__'+provider+'Executable']
+  if (override === 'none') return undefined
+  const found = override ?? resolveProvider(provider, path)
   if (!found || !executable(found)) return undefined
   try {
     const resolved = realpathSync(found)
@@ -856,24 +841,12 @@ export const archivePage = 40
  */
 const operationTimeout = 120_000
 
-export function bridge(bin: string, { request: fields, env, socket }: ReturnType<typeof profile>) {
-  let startup: Promise<unknown> | undefined
+export function bridge(_bin: string, { request: fields, env, socket }: ReturnType<typeof profile>, startup: Promise<void> = Promise.resolve()) {
   /** The standalone chat, once a window opened it: task() reads its record with chat.open. */
   let chatID: string | undefined
-  /**
-   * The launcher's first `status`, which replaces a daemon an older binary left running before
-   * anything reaches it (BridgeDaemonLauncher greets each socket once); unlike `startup`, a
-   * reconnect never resets it.
-   */
-  let launch: Promise<unknown> | undefined
-  // DaemonClient.warmModelCatalogs: each provider's model list is refreshed once the daemon first
-  // runs, so a composer opened afterwards names its model from the cache.
-  /**
-   * Follows the task's turn on a fresh daemon after the one running the send went away (the
-   * native send's `watch(taskID:awaitingHeldTurn:)`), retrying while the daemon restarts. Reports
-   * whether a turn was followed.
-   */
-  async function followAfterDaemonLoss(taskID: string, event: (update: ConversationEvent) => void, stopped: () => boolean): Promise<boolean> {
+  // If the send socket closes, follow the existing turn over a new connection.
+  // Resending a delivered request could start a second turn.
+  async function followAfterDisconnect(taskID: string, event: (update: ConversationEvent) => void, stopped: () => boolean): Promise<boolean> {
     const deadline = Date.now() + 20_000
     while (!stopped() && Date.now() < deadline) {
       await delay(300)
@@ -883,10 +856,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         if (type !== 'watching' && type !== 'awaiting_turn') event(conversationEvent(type, payload))
       }, error => { refused = error.code === 'invalid_argument' })
       const result = await watch.done as { watched?: unknown } | null
-      // The daemon won't watch this conversation (the standalone chat, which is followed through its
-      // history), so there is nothing to wait for. Any other error may pass while it restarts.
+      // Standalone chat follows its own history instead.
       if (refused) return false
-      // No answer means the daemon is still restarting.
       if (result !== null) return result?.watched === true
     }
     return false
@@ -923,14 +894,15 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       ['PLAYHOUSE_E2E_CLAUDE_EXECUTABLE', '__claudeExecutable'], ['PLAYHOUSE_E2E_OPENCODE_EXECUTABLE', '__opencodeExecutable']]) {
       if (variables[name]) fixture[argument] = variables[name]!
     }
+    if (variables.PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS) fixture.__historyDelay = variables.PLAYHOUSE_E2E_HISTORY_READ_DELAY_SECONDS
     if (variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR) fixture.__claudeConfigDirectory = variables.PLAYHOUSE_E2E_CLAUDE_CONFIG_DIR
     // BridgeContract.updateOverrideArguments: a test's local release feed, listing, key and install
-    // location, which only a test build's daemon honors.
+    // location, which only a test build's core honors.
     if (process.env.PLAYHOUSE_TEST_BUILD === '1') for (const [name, argument] of [['PLAYHOUSE_E2E_UPDATE_FEED_URL', '__updateFeedURL'], ['PLAYHOUSE_E2E_UPDATE_API_URL', '__updateReleaseAPIURL'],
       ['PLAYHOUSE_E2E_UPDATE_PUBLIC_KEY', '__updatePublicKey'], ['PLAYHOUSE_E2E_UPDATE_TARGET_APP', '__updateTargetApp']]) {
       if (variables[name]) fixture[argument] = variables[name]!
     }
-    // A test's installer fixture, which the daemon runs instead of the network installer only in a test bundle.
+    // A test's installer fixture, which the core runs instead of the network installer only in a test bundle.
     if (variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER) fixture.__providerInstaller = variables.PLAYHOUSE_E2E_PROVIDER_INSTALLER
   }
   // The caller's provider homes, as DaemonClient sends them, so a window and the CLI read the
@@ -940,70 +912,39 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     if (variables[name]) fixture[argument] ??= variables[name]!
   }
   // BridgeContract.environmentNamesToForward: the session's names and, from a development
-  // profile, its PLAYHOUSE_E2E_* overrides, which the daemon applies to work a request starts
+  // profile, its PLAYHOUSE_E2E_* overrides, which the core applies to work a request starts
   // (a pull request mode's follow-up polls, for one) after checking its own identity.
   const sessionNames = ['HOME', 'LANG', 'LOGNAME', 'PATH', 'SHELL', 'SSH_AUTH_SOCK', 'TMPDIR', 'USER', '__CF_USER_TEXT_ENCODING',
     ...(process.platform === 'linux' ? ['XDG_DATA_HOME', 'XDG_RUNTIME_DIR'] : [])]
   const environment = Object.fromEntries(Object.entries(variables).filter((entry): entry is [string, string] =>
     typeof entry[1] === 'string' && (sessionNames.includes(entry[0]) || ('defaultsSuite' in fields && entry[0].startsWith('PLAYHOUSE_E2E_')))))
-  function request(command: string, changed?: () => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<unknown> {
-    return new Promise((resolve, reject) => {
-      const id = randomUUID()
-      // The window is a GUI runtime, as DaemonClient's requests say: the daemon then follows the
-      // Goal turns and Codex threads the window reads and sets (observesGoalTurns, observe).
-      const payload = Buffer.from(JSON.stringify({ version: 1, id, command, ...(actionID ? { actionID } : {}), arguments: { ...args, ...fixture, __guiRuntime: true }, environment, ...fields }))
-      const header = Buffer.alloc(4)
-      header.writeUInt32BE(payload.length)
-      const client = createConnection(socket)
-      let buffer = Buffer.alloc(0)
-      client.on('error', reject)
-      client.on('close', () => reject(new Error('Bridge closed')))
-      client.setTimeout(timeout, () => client.destroy(new Error('Bridge timeout')))
-      client.on('connect', () => {
-        client.write(Buffer.concat([header, payload]))
-        if (changed) {
-          client.setTimeout(0)
-          changed()
+  function request(command: string, changed?: (appearance?: 'light' | 'dark') => void, args: Record<string, unknown> = {}, timeout = 15000, actionID?: string, ask?: (id: string, question: unknown) => Promise<boolean>): Promise<unknown> {
+    return exchange(socket, {
+      version: 1, id: randomUUID(), command, ...(actionID ? { actionID } : {}),
+      arguments: { ...args, ...fixture, __guiRuntime: true }, environment, ...fields
+    }, {
+      timeout, connected: changed,
+      event(value) {
+        if (ask && value.type === 'slash_confirm' && typeof value.payload?.questionID === 'string') {
+          const { questionID, question } = value.payload
+          const confirmation = ask(questionID, question).then(answer => request('plugin.surface.confirm', undefined, { questionID, answer })).then(() => {})
+          changed?.()
+          return confirmation
         }
-      })
-      client.on('data', chunk => {
-        try {
-          buffer = Buffer.concat([buffer, chunk])
-          while (buffer.length >= 4) {
-            const size = buffer.readUInt32BE()
-            if (size > 64 * 1024 * 1024) throw Error('Oversized bridge frame')
-            if (buffer.length < size + 4) return
-            const { kind, value } = JSON.parse(buffer.toString('utf8', 4, size + 4))
-            buffer = buffer.subarray(size + 4)
-            if (value.version !== 1) throw Error('Unsupported bridge version')
-            if (kind === 'event' && value.requestID === id && typeof value.type === 'string') {
-              if (ask && value.type === 'slash_confirm' && typeof value.payload?.questionID === 'string') {
-                const { questionID, question } = value.payload
-                void ask(questionID, question).then(answer => request('plugin.surface.confirm', undefined, { questionID, answer }))
-                  .catch(error => client.destroy(error))
-              }
-              changed?.()
-              continue
-            }
-            if (kind !== 'response' || value.id !== id) throw Error('Invalid bridge response')
-            if (value.ok !== true) {
-              throw new BridgeError(value.error?.message ?? 'Bridge request failed', text(value.error?.code), text(value.error?.reason))
-            }
-            resolve(value.result)
-            client.destroy()
-            return
-          }
-        } catch (error) {
-          reject(error)
-          client.destroy()
-        }
-      })
+        const appearance = value.type === 'store_changed' && value.payload?.appearance
+        changed?.(appearance === 'light' || appearance === 'dark' ? appearance : undefined)
+      }
+    }).then(value => {
+      if (value.ok !== true) {
+        throw new BridgeError(value.error?.message ?? 'Bridge request failed', text(value.error?.code), text(value.error?.reason))
+      }
+      return value.result
     })
   }
 
   /**
    * A long-running request whose events go to `event` (conversation watch). `stop()` closes its
-   * connection, which ends the daemon's subscription; `done` resolves with its result, or null.
+   * connection, which ends the core's subscription; `done` resolves with its result, or null.
    */
   function stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void,
     failed?: (error: BridgeError) => void, actionID?: string) {
@@ -1046,7 +987,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
       })
     })
-    /** `connected()`: the request reached the daemon (a refused connection never did). */
+    /** `connected()`: the request reached the core (a refused connection never did). */
     return { done, stop: () => { stopped = true; client?.destroy() }, connected: () => connected }
   }
 
@@ -1084,7 +1025,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       const watch = stream(command, args, event, failure => { error = failure })
       const result = await watch.done
       if (error) throw error
-      if (result === null) throw Error('The daemon stopped answering.')
+      if (result === null) throw Error('Playhouse stopped responding.')
       return result
     }),
     ...usage,
@@ -1101,7 +1042,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         let error: BridgeError | undefined
         const result = await stream(command, args, event, failure => { error = failure }).done
         if (error) throw error
-        if (result === null) throw Error('The daemon stopped answering.')
+        if (result === null) throw Error('Playhouse stopped responding.')
         return result
       }
     },
@@ -1159,7 +1100,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         return result?.deleted === true
       })
     },
-    /** A Backlog card's Send arrow: the daemon starts the task with its saved description. */
+    /** A Backlog card's Send arrow: the core starts the task with its saved description. */
     startTask(taskID: string): Promise<Outcome<Task>> {
       requireID(taskID)
       return outcome(async () => {
@@ -1179,7 +1120,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       if (!Array.isArray(result)) throw Error('Invalid label list')
       return result.map(label)
     },
-    /** A Monitors popover operation (monitor list, create, edit, …) through the daemon's MonitorManager. */
+    /** A Monitors popover operation (monitor list, create, edit, …) through the core's MonitorManager. */
     monitor(operation: MonitorOperation): Promise<Outcome<unknown>> {
       return outcome(async () => {
         // A refused operation is an outcome the popover shows, not a rejected call.
@@ -1198,7 +1139,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     },
     /**
      * Calls `changed` after each burst of monitor changes, as the native Monitors sidebar observes
-     * MonitorChanges, and once on each new daemon connection (a restart can have changed them).
+     * MonitorChanges, and once on each new core connection (a restart can have changed them).
      * Reconnects with backoff, like the store watch.
      */
     async watchMonitors(changed: () => void) {
@@ -1404,52 +1345,31 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       // The card mounts each built-in plugin only while it is enabled, as PluginSlot does.
       return { modes, modeEnabled: mode?.enabled !== false, linksEnabled: links?.enabled !== false }
     },
-    /**
-     * An update command (UpdateController's), with update.download's progress. A daemon that is
-     * stopping (an installer stopped it, or `daemon shutdown`) refuses it as exiting without running
-     * it, so it is sent again, as BridgeDaemonLauncher.shouldRetry sends the CLI's, to the daemon
-     * that follows, which the Swift launcher starts.
-     */
+    /** Downloads stream progress. The main process handles the final installation. */
     async update(command: string, args: Record<string, unknown> = {}, progress?: (fraction: number) => void): Promise<unknown> {
       if (!updateCommands.includes(command)) throw Error('Invalid update command')
-      const deadline = Date.now() + 20_000
-      for (let attempt = 0; ; attempt++) {
-        try {
-          // The first attempt goes to the daemon now rather than after a reconnect the window's
-          // watch has started, as the native window's request does: a daemon that is exiting
-          // refuses it, and it is sent again to the daemon that follows. It still waits for the
-          // launch's greeting, so an older binary's daemon never answers it. A download waits for
-          // the reconnect too: a stream that never connected ends without a refusal to retry on.
-          await (attempt > 0 || command === 'update.download' ? startup : launch)
-          if (command !== 'update.download') return await request(command, undefined, args, 60_000)
-          let failure: { message: string; code?: string } | undefined
-          const download = stream(command, args, (type, payload) => {
-            const fraction = (payload as { progress?: unknown } | undefined)?.progress
-            if (type === 'update_progress' && typeof fraction === 'number' && Number.isFinite(fraction)) progress?.(fraction)
-          }, error => { failure = error })
-          const result = await download.done
-          if (result !== null) return result
-          throw failure ? new BridgeError(failure.message, failure.code) : Error('Bridge closed')
-        } catch (error) {
-          const refused = error instanceof BridgeError && error.code === 'daemon_exiting'
-          // A refused request never ran; one whose daemon went away before answering may have.
-          const unreachable = !(error instanceof BridgeError) && /ECONNREFUSED|ENOENT/.test(String((error as { code?: string })?.code ?? error))
-          if (!(refused || unreachable) || Date.now() > deadline) throw error
-          await delay(100)
-          startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 }).catch(() => undefined)
-        }
-      }
+      await startup
+      if (command === 'update.check' && args.kind === 'manual') args = { ...args, windowRequest: true }
+      if (command !== 'update.download') return request(command, undefined, args, 60_000)
+      let failure: BridgeError | undefined
+      const download = stream(command, args, (type, payload) => {
+        const fraction = (payload as { progress?: unknown } | undefined)?.progress
+        if (type === 'update_progress' && typeof fraction === 'number' && Number.isFinite(fraction)) progress?.(fraction)
+      }, error => { failure = error })
+      const result = await download.done
+      if (result === null) throw failure ?? Error('Bridge closed')
+      return result
     },
-    /** An app event for the daemon's plugin services: the pull request mode follows Green and Merge tasks on app.focus. */
+    /** An app event for the core's plugin services: the pull request mode follows Green and Merge tasks on app.focus. */
     async appEvent(name: 'app.focus' | 'app.launched'): Promise<void> {
       await startup
-      await request('plugin.event', undefined, { name })
+      await request('plugin.event', undefined, { name, payload: {} })
     },
-    /** A catalog page rendered headlessly by the daemon's plugin runtime, with `events` replayed. */
+    /** A catalog page rendered headlessly by the core's plugin runtime, with `events` replayed. */
     async renderCatalog(page: string, events: string[]): Promise<CatalogRender> {
       if (typeof page !== 'string' || !/^[A-Za-z][A-Za-z0-9]{0,63}$/.test(page)) throw Error('Invalid catalog page')
       // The catalog replays a page's whole interaction history on each render (its plugin state lives
-      // only in the headless runtime), bounded so a long session can't send the daemon unbounded work.
+      // only in the headless runtime), bounded so a long session can't send the core unbounded work.
       if (!Array.isArray(events) || events.length > maxCatalogEvents ||
         !events.every(event => typeof event === 'string' && event.length <= 4096)) throw Error('Invalid catalog events')
       await startup
@@ -1541,7 +1461,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     },
     /**
      * Follows the task's running turn, as a window that didn't send it does (conversation watch):
-     * a turn a previous daemon held at a restart is waited for, and an idle task's next turn is
+     * a turn a previous core held at a restart is waited for, and an idle task's next turn is
      * joined as it begins, so a turn a CLI send or a schedule starts streams from its first update.
      * Reports whether a turn was followed.
      */
@@ -1558,7 +1478,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
             // "watching" says a running turn is followed, so a window opened mid-turn shows it as
             // responding before its next update arrives (a turn held by a tool sends none), and
             // "awaiting_turn" that a turn another process holds is waited for, so the window keeps
-            // the output it streamed before its daemon died.
+            // the output it streamed before its core died.
             event(conversationEvent(type, payload))
           })
           const result = await watch.done as { watched?: unknown } | null
@@ -1584,7 +1504,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
     /**
      * Runs a turn the composer started, as the native window's send does (RemoteConversationManager):
      * its updates go to `event` (turn_starting first, then the turn's), and `done` resolves with
-     * the newest history page or the daemon's refusal. `stop()` only stops listening.
+     * the newest history page or the core's refusal. `stop()` only stops listening.
      */
     runTurn(turn: TurnRequest, event: (update: ConversationEvent) => void) {
       const [command, args] = turnRequest(turn)
@@ -1599,8 +1519,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         if (stopped) return { ok: false, message: 'Stopped' }
         let failure: { message: string; code?: string } | undefined
         let result: Record<string, unknown> | null
-        // DaemonClient starts the daemon a request needs: a send made while the daemon restarts
-        // (the store watch starts the next one) never reached it, so it waits for that daemon.
+        // Retry only when the transport never connected.
         const restartDeadline = Date.now() + 20_000
         for (;;) {
           watch = stream(command, args, (type, payload) => event(conversationEvent(type, payload)), error => { failure = error },
@@ -1612,10 +1531,8 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         }
         if (failure) return { ok: false, message: failure.message, code: failure.code }
         if (result === null) {
-          // RemoteConversationManager.send: the agent outlives its daemon, so the fresh daemon
-          // (which the store watch starts) reattaches a turn still running, or follows it once
-          // the process still holding it lets go, and this send continues by following it.
-          if (turn.op === 'send' && !stopped && await followAfterDaemonLoss(turn.taskID, event, () => stopped)) return { ok: true, value: {} }
+          // A provider can still be running after its socket closes.
+          if (turn.op === 'send' && !stopped && await followAfterDisconnect(turn.taskID, event, () => stopped)) return { ok: true, value: {} }
           return { ok: false, message: 'The connection to Playhouse closed before the turn ended.', code: 'bridge_closed' }
         }
         let page: ConversationPage | undefined
@@ -1641,7 +1558,7 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
       }
     },
     /**
-     * The daemon's turn state (conversation runtime --watch), as the native window's
+     * The core's turn state (conversation runtime --watch), as the native window's
      * ConversationRuntime follows it: which tasks have a turn running and each conversation's
      * visible revision. Reconnects with backoff, like the store watch.
      */
@@ -1659,16 +1576,11 @@ export function bridge(bin: string, { request: fields, env, socket }: ReturnType
         wait = Math.min(wait * 2, 5000)
       }
     },
-    async watch(changed: () => void) {
+    async watch(changed: (appearance?: 'light' | 'dark') => void) {
       let wait = 200
       for (;;) {
         try {
-          // Delegate startup locking and stale binary detection to the Swift launcher.
-          const own = startup = promisify(execFile)(join(bin, 'playhouse-cli'), ['status'], { env, timeout: 20000 })
-          launch ??= own.catch(() => undefined)
-          await own
-          // A request's own retry may have started a newer one meanwhile.
-          if (startup === own) startup = undefined
+          await startup
           warmModelCatalogs()
           const start = Date.now()
           try {

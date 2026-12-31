@@ -23,10 +23,10 @@ test('test_import_conversation_invalid', { annotation: { type: 'app-focus' } }, 
 
 async function checkImport(playhouse: Playhouse, kind: 'codex' | 'claude' | 'invalid') {
   const identifier = kind + '-example'
-  const file = join(playhouse.root, 'session.jsonl')
-  const records = kind === 'codex' ? [{ type: 'session_meta', payload: { id: identifier, cwd: playhouse.root } }]
+  const file = join(playhouse.dataDirectory, 'session.jsonl')
+  const records = kind === 'codex' ? [{ type: 'session_meta', payload: { id: identifier, cwd: playhouse.dataDirectory } }]
     : kind === 'claude' ? [
-        { type: 'user', sessionId: identifier, cwd: playhouse.root, message: { role: 'user', content: 'Imported question' } },
+        { type: 'user', sessionId: identifier, cwd: playhouse.dataDirectory, message: { role: 'user', content: 'Imported question' } },
         { type: 'assistant', message: { role: 'assistant', id: 'answer', content: [{ type: 'text', text: 'Imported answer' }] } }
       ] : [{}]
   writeFileSync(file, records.map(record => JSON.stringify(record)).join('\n'))

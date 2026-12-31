@@ -58,7 +58,7 @@ test('test_plugin_agent_run_finishes_and_recovers', async ({ playhouse }) => {
   writeInstalledPlugin(playhouse, 'burst-plugin', serviceAgentPluginSource, { placement: 'mainSidebar', presentation: 'popover',
     name: 'Burst Plugin', icon: 'bolt', extra: { events: ['agent.finished'] } })
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   const el = (id: string) => page.getByTestId(id)
   playhouse.cli('plugin', 'refresh')
@@ -165,8 +165,12 @@ test('test_plugin_agent_run_finishes_and_recovers', async ({ playhouse }) => {
   await expect.poll(() => pidOf('U10'), { timeout: 15_000, message: 'The U10 agent started.' }).toBeTruthy()
   const orphan = pidOf('U10')!
   const firstPID = daemonPID(playhouse)!
+  const closed = app.waitForEvent('close')
   process.kill(firstPID, 'SIGKILL')
   expect(alive(orphan), 'The agent outlives its daemon.').toBe(true)
+  await closed
+  page = await (await playhouse.launch()).firstWindow()
+  await expect(page.getByTestId('board-title')).toBeVisible()
   await expect.poll(() => daemonPID(playhouse) ?? firstPID, { timeout: 20_000, message: 'A fresh daemon takes over.' }).not.toBe(firstPID)
   // The new daemon checks the store on its first event or listing.
   agentRuns()
@@ -203,7 +207,7 @@ test('test_plugin_agent_run_codex', async ({ playhouse }) => {
   writeInstalledPlugin(playhouse, 'listener-plugin', serviceListenerPluginSource, { placement: 'composerActions', presentation: 'headless',
     extra: { events: ['agent.finished'] } })
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   const el = (id: string) => page.getByTestId(id)
   playhouse.cli('plugin', 'refresh')
@@ -283,7 +287,11 @@ test('test_plugin_agent_run_codex', async ({ playhouse }) => {
   run('U12')
   await expect.poll(() => runs().some(entry => String(entry.prompt ?? '').includes('U12')), { timeout: 15_000, message: 'The U12 turn started.' }).toBe(true)
   const firstPID = daemonPID(playhouse)!
+  const closed = app.waitForEvent('close')
   process.kill(firstPID, 'SIGKILL')
+  await closed
+  page = await (await playhouse.launch()).firstWindow()
+  await expect(page.getByTestId('board-title')).toBeVisible()
   await expect.poll(() => daemonPID(playhouse) ?? firstPID, { timeout: 20_000, message: 'A fresh daemon takes over.' }).not.toBe(firstPID)
   playhouse.cli('agent', 'runs')
   const interruptedTitle = 'Slack task failed for U12: interrupted'

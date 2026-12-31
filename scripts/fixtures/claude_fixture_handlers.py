@@ -417,6 +417,9 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
                 "multiSelect": False,
             }]
         }
+        runtime.write({"type": "control_request", "request_id": "private-tool", "request": {
+            "subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "touch private.txt"},
+        }})
         runtime.assistant("msg_private_reminder_question", [{"type": "tool_use", "id": "toolu_question", "name": "AskUserQuestion", "input": question_input}])
         runtime.write({"type": "control_request", "request_id": "question-request-1", "request": {
             "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": question_input,
@@ -438,6 +441,15 @@ def respond(runtime, user_text, instructions, preserve_no_outcome=False, previou
             if not recovery_release.exists():
                 raise TimeoutError("The test did not release the recovery turn.")
         runtime.text("msg_recovered_question_answer", f"Recovered answer: {answer}.")
+        if runtime.Path(runtime.sys.argv[0]).name.endswith("-restart-plan-question"):
+            plan = {"plan": "Use the selected color for the new control."}
+            runtime.assistant("msg_plan", [{"type": "tool_use", "id": "toolu_plan", "name": "ExitPlanMode", "input": plan}])
+            runtime.write({"type": "control_request", "request_id": "plan-exit", "request": {
+                "subtype": "can_use_tool", "tool_name": "ExitPlanMode", "input": plan,
+            }})
+            reply = runtime.json.loads(runtime.STDIN.readline(10))
+            if reply["response"]["request_id"] != "plan-exit" or reply["response"]["response"]["behavior"] != "deny":
+                raise AssertionError("The user must choose when to start implementation.")
     elif "ask a restart-safe structured question" in user_text.lower():
         question_input = {
             "questions": [{

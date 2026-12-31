@@ -29,12 +29,16 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   const earlierTexts = ['Name a moon of Mars.', ...answer]
   expect(pageTexts(playhouse, earlierID), 'The daemon that sent the first turn files it.').toEqual(earlierTexts)
 
-  // The window reconnects to the next daemon, which follows the running turn; its agent
+  // The relaunched app reconnects to the provider, which follows the running turn; its agent
   // opens a new page with close-turn and finishes.
   const question = 'Could the Android build be split into parallel steps?'
   await startRestartChatTurn(page, executable, question)
-  await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-codex-restart-1-turn-in-flight')
+  await killDaemon(playhouse)
+  app = await playhouse.launch()
+  page = await app.firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await openChatSidebar(page)
   await closeHeldChatTurn(executable, 'Parallel Android build')
   writeFileSync(executable + '.reattach-release-quiet', '')
   await expect.poll(() => separatorShows(page, 'Parallel Android build'), {
@@ -64,7 +68,6 @@ test('test_standalone_chat_codex_turns_survive_daemon_restart', async ({ playhou
   await closeHeldChatTurn(executable, 'Parallel iOS tests')
   const server = agentManifest(playhouse, 'codex')?.manifest.process
   expect(server, "The chat's turns run on a shared Codex app-server.").toBeTruthy()
-  await app.close()
   await killDaemon(playhouse)
   writeFileSync(executable + '.reattach-die', '')
   await expect.poll(() => agentIsAlive(server), { timeout: 15_000, message: 'The Codex app-server exits with the turn unfinished.' }).toBe(false)

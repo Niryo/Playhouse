@@ -201,14 +201,14 @@ export function pullRequestControls(b: TreeBuilder, task: Task, state: PullReque
     const create = repositories.length ? createButton(task) : undefined
     if (create) {
       controls.push(b.node('Stack', { axis: 'h', width: 30, height: 30 }, [b.keyed(`task-create-pr-${id}`, 'Button', {
-        style: 'borderless', emphasis: 3, disabled: state.creating, testID: `task-create-pr-${id}`, label: create.label, help: create.help
+        style: 'borderless', width: 30, height: 30, emphasis: 2, disabled: state.creating, testID: `task-create-pr-${id}`, label: create.label, help: create.help
       }, [state.creating ? b.node('Spinner', { size: 'mini' }) : b.node('Text', { text: create.title, size: 10, weight: 'semibold' })],
       event => { if (event === 'onPress') actions.create() }, ['onPress'])]))
     }
     if (allMerged(task, state.states)) {
-      // The capsule hugs the small check and the 30 pt slot centers it.
+      // The whole slot is clickable even though the checkmark is small.
       controls.push(b.keyed(`task-complete-merged-pr-slot-${id}`, 'Stack', { axis: 'h', width: 30, height: 30 }, [b.keyed(`task-complete-merged-pr-${id}`, 'Button', {
-        style: 'borderless', emphasis: 3, overhang: true, testID: `task-complete-merged-pr-${id}`,
+        style: 'borderless', width: 30, height: 30, emphasis: 2, testID: `task-complete-merged-pr-${id}`,
         label: 'Green checkmark. Complete task, all linked pull requests merged', help: 'Complete task: all linked pull requests have merged'
       }, [b.node('Icon', { name: 'checkmark', size: 11, weight: 'bold', color: 'green' })], event => { if (event === 'onPress') actions.complete() }, ['onPress'])]))
     } else {

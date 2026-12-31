@@ -38,6 +38,7 @@ os.environ.pop("PLAYHOUSE_BRIDGE_SOCKET_PATH", None)
 os.environ["PLAYHOUSE_MUTE_SOUNDS"] = "1"
 
 parser = argparse.ArgumentParser()
+parser.add_argument("--electron", type=Path, help="Electron executable for an app-owned core per case")
 parser.add_argument("--cli", required=True, type=Path)
 parser.add_argument("--fixture-root", required=True, type=Path)
 parser.add_argument("--data-root", required=True, type=Path)
@@ -157,7 +158,70 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
         # An absolute path keeps the isolated preferences file in this case's
         # data directory instead of ~/Library/Preferences.
         self.defaults_suite = str(self.data_directory / "preferences")
+        if arguments.electron:
+            self.electron_apps = {}
+            self.packaged_services = {}
+            self.start_electron_core(arguments.service_name)
         self.assert_success(self.call_cli("settings", "set-parent", self.fixture / "suggested-parent")[0])
+
+    def launch_for_environment(self, environment):
+        service = environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]
+        directory = Path(environment["PLAYHOUSE_DATA_DIRECTORY"])
+        # A separate store needs its own Electron application. Invalid paths
+        # still reach the original bridge so it can reject the request.
+        if (arguments.electron and directory != self.data_directory and directory.is_dir()
+                and directory.resolve() == directory and directory.is_relative_to(self.data_directory)
+                and not (directory / TASK_STORE_FILE).is_symlink()):
+            service += "." + hashlib.sha256(str(directory).encode()).hexdigest()[:12]
+            environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"] = service
+            environment["PLAYHOUSE_E2E_DEFAULTS_SUITE"] = str(directory / "preferences")
+            environment["PLAYHOUSE_E2E_WORKTREE_DIRECTORY"] = str(directory / "task-worktrees")
+            (directory / ".bridge-case.lock").touch()
+            self.start_electron_core(service, directory)
+        else:
+            self.start_electron_core(service, grace=environment.get("PLAYHOUSE_BRIDGE_IDLE_GRACE_SECONDS"))
+
+    def start_electron_core(self, service, directory=None, grace=None):
+        if not arguments.electron or not (service == arguments.service_name or service.startswith(arguments.service_name + ".")):
+            return
+        prior = self.electron_apps.get(service)
+        if prior and prior.poll() is None:
+            return
+        directory = directory or self.data_directory
+        root = Path(__file__).resolve().parent.parent / "app"
+        environment = {**os.environ, "PLAYHOUSE_ELECTRON_PROFILE": str(directory),
+                       "PLAYHOUSE_BRIDGE_SERVICE_NAME": service,
+                       "PLAYHOUSE_BIN": str(self.cli.parent), "PLAYHOUSE_ELECTRON_ID": service}
+        environment.pop("ELECTRON_RUN_AS_NODE", None)
+        if grace:
+            environment["PLAYHOUSE_BRIDGE_IDLE_GRACE_SECONDS"] = grace
+        log = self.data_directory / "electron.log"
+        with log.open("ab") as stderr:
+            app = subprocess.Popen([str(arguments.electron), str(root), "--bridge-test"],
+                                   env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr)
+        self.electron_apps[service] = app
+        import threading
+        threading.Thread(target=app.wait, daemon=True).start()
+        def close():
+            app.stdin.close()
+            try:
+                app.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                app.kill()
+                app.wait()
+                self.fail("Electron did not quit when its case ended.")
+            finally:
+                app.stdout.close()
+        self.addCleanup(close)
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline and app.poll() is None:
+            if select.select([app.stdout], [], [], 0.2)[0]:
+                line = app.stdout.readline()
+                if line.strip() == b"PLAYHOUSE_CORE_READY":
+                    return
+                if not line:
+                    break
+        self.fail(f"Electron startup failed: {log.read_text()[-2000:]}")
 
     def tearDown(self):
         self.stop_surviving_agents()
@@ -193,6 +257,13 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
         environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] = "none"
         environment["PLAYHOUSE_E2E_OPENCODE_EXECUTABLE"] = "none"
         environment.update(extra_environment or {})
+        if arguments.electron:
+            cli = cli or self.packaged_services.get(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
+        if arguments.electron and cli and Path(cli).name == "playhouse-cli":
+            self.packaged_services[environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]] = cli
+            environment.update(PLAYHOUSE_ELECTRON_PROFILE=str(self.data_directory), PLAYHOUSE_E2E_CLI_BOOTSTRAP="1")
+        else:
+            self.launch_for_environment(environment)
         completed = subprocess.run(
             [str(cli or self.cli), *map(str, command)],
             check=False,
@@ -213,6 +284,10 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
             response = json.loads(lines[-1])
         except json.JSONDecodeError as error:
             self.fail(f"CLI final output was not JSON for {command}: {error}; {lines[-1]!r}")
+        if arguments.electron and command[:2] == ("daemon", "shutdown") and response.get("ok"):
+            process = self.electron_apps.get(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
+            if process:
+                process.wait(timeout=20)
         self.assertEqual(response.get("version"), 1)
         self.assertIn("id", response)
         return response, [json.loads(line) for line in lines[:-1]]
@@ -230,6 +305,13 @@ class PlayhouseBridgeTests(BridgeTestCases01, BridgeTestCases02, BridgeTestCases
         environment["PLAYHOUSE_E2E_CLAUDE_EXECUTABLE"] = "none"
         environment["PLAYHOUSE_E2E_OPENCODE_EXECUTABLE"] = "none"
         environment.update(extra_environment or {})
+        if arguments.electron:
+            cli = cli or self.packaged_services.get(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
+        if arguments.electron and cli and Path(cli).name == "playhouse-cli":
+            self.packaged_services[environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"]] = cli
+            environment.update(PLAYHOUSE_ELECTRON_PROFILE=str(self.data_directory), PLAYHOUSE_E2E_CLI_BOOTSTRAP="1")
+        else:
+            self.launch_for_environment(environment)
         return subprocess.Popen(
             [str(cli or self.cli), *map(str, command)],
             stdout=subprocess.PIPE,

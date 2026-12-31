@@ -51,7 +51,7 @@ function customFolder(playhouse: Playhouse): string {
 
 /** A fresh owned bare remote inside the profile. */
 function bareRemote(playhouse: Playhouse, name: string): string {
-  const remote = join(playhouse.root, 'fixtures', name)
+  const remote = join(playhouse.dataDirectory, 'fixtures', name)
   expect(existsSync(remote), 'Each case should use a fresh owned bare remote.').toBe(false)
   mkdirSync(remote, { recursive: true })
   git(remote, 'init', '--bare')
@@ -512,10 +512,8 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
   const secondary = playhouse.repository('secondary')
   const alternate = playhouse.repository('alternate')
   const custom = customFolder(playhouse)
-  // The profile's own daemon, which the case kills below; the native case starts a separate one
-  // for the same reason, so the runner's shared daemon survives.
-  const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  // Killing the core also closes the Electron window that owns it.
+  let page = await (await playhouse.launch()).firstWindow()
   page.on('pageerror', error => console.error(error))
   const el = (id: string) => page.getByTestId(id)
   const back = async () => {
@@ -602,7 +600,9 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
     rmSync(goneWorktreePath, { recursive: true, force: true })
     await cleanReservation.release()
     await goneReservation.release()
-    // A fresh daemon on the same service recovers the cleanup the killed one scheduled.
+    page = await (await playhouse.launch()).firstWindow()
+    page.on('pageerror', error => console.error(error))
+    await expect(el('board-title')).toBeVisible({ timeout: 15_000 })
     playhouse.cli('task', 'get', cleanActiveID)
     await expect.poll(() => existsSync(cleanWorktreePath), {
       timeout: 10_000, message: 'Deferred cleanup should remove an unchanged managed worktree after the turn releases.'
@@ -619,7 +619,6 @@ test('test_task_repository_removal_preserves_state_on_dirty_worktree', async ({ 
     for (const reservation of reservations) await reservation.release()
   }
 
-  await back()
   const activeTitle = 'Started repository removal through UI'
   const activeID = createTask(playhouse, activeTitle, '--repo', secondary, '--root', custom)
   await openTask(page, activeTitle)
@@ -745,7 +744,7 @@ test('test_task_repository_branch_from_fetches_remote_branch', async ({ playhous
   await expectInlineBounds(page, branchFromField)
   await expect(branchFromField, 'A rejected value should stay open for correction.').toBeVisible()
 
-  git(primary, 'remote', 'set-url', 'origin', join(playhouse.root, 'fixtures', 'unreachable-origin.git'))
+  git(primary, 'remote', 'set-url', 'origin', join(playhouse.dataDirectory, 'fixtures', 'unreachable-origin.git'))
   await replaceText(page, 'conversation-repository-branch-from', 'unfetched/branch')
   await branchFromSave.click()
   await expect(error, 'A fetch failure should be reported as such, not as a missing branch.')
@@ -865,7 +864,7 @@ test('test_task_repository_default_branch_from_uses_fresh_origin', async ({ play
   setPullRequestMode(playhouse, offlineID, 'manual')
   // Never opened, so the first send works the default out as the task starts.
   expect(repositoryRecord(playhouse, offlineID, primary)?.branchFrom).toBe('')
-  git(primary, 'remote', 'set-url', 'origin', join(playhouse.root, 'fixtures', 'unreachable-origin.git'))
+  git(primary, 'remote', 'set-url', 'origin', join(playhouse.dataDirectory, 'fixtures', 'unreachable-origin.git'))
   await openTask(page, offlineTitle)
   await completeTaskWithFixtureAnswers(playhouse, page, offlineID)
   const offlineStarted = repositoryRecord(playhouse, offlineID, primary)!

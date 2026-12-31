@@ -460,6 +460,10 @@ class BridgeTestCases16:
             "claude", lambda state: windows(state).get("five_hour", {}).get("usedPercent") == 12,
             "A finished Claude turn should read the plan's usage again.",
         )
+        # A periodic read can already have published the updated limits while
+        # the end-of-turn request is still starting.
+        self.wait_for(lambda: read_count() > reads_before_turn, timeout=2,
+                      message="Claude should issue its asynchronous end-of-turn usage request.")
         self.assertGreater(read_count(), reads_before_turn, "The turn's end reads usage through get_usage.")
         self.assertIs(json.loads(usage_reads.read_text(encoding="utf-8").splitlines()[-1])["skipBehaviors"], True,
                       "The read skips the local transcript scan.")

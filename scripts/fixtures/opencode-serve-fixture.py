@@ -513,6 +513,10 @@ class Turn:
             self.text("Holding the OpenCode turn.")
             if "[[step]]" in prompt:
                 self.end_step()
+            if "[[partial]]" in prompt:
+                self.assistant()
+                self.message["content"].append({"type": "text", "text": "Released the"})
+                set_message(self.session_id, self.message)
             Path(f"{BASE}.hold-ready").write_text(prompt, encoding="utf-8")
             release = Path(f"{BASE}.hold-release")
             while True:
@@ -531,12 +535,15 @@ class Turn:
                     break
                 if release.exists():
                     release.unlink()
-                    self.end_step()
+                    if "[[partial]]" not in prompt:
+                        self.end_step()
                     if "[[limit-fails]]" in prompt:
                         outcome = "failed"
                         error = RATE_LIMITED
                         self.fail_step(error, seconds_ago=3600)
                     else:
+                        if "[[partial]]" in prompt:
+                            self.message["content"].pop()
                         self.text("Released the OpenCode turn.")
                     break
                 time.sleep(0.05)

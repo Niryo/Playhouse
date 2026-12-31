@@ -147,7 +147,6 @@ test('test_agent_finished_while_daemon_was_down_shows_result', async ({ playhous
   expect(run, 'The Claude turn records its run.').toBeTruthy()
   const agent = run!.manifest.process
   expect(agent, 'The Claude run records its process.').toBeTruthy()
-  await quit(playhouse, app)
   await killDaemon(playhouse)
   touch(executable + '.reattach-release-quiet')
   const log = join(dirname(run!.path), 'agent.out')
@@ -191,7 +190,6 @@ test('test_agent_died_without_result_is_marked_interrupted', async ({ playhouse 
     expect(run, `The ${provider} turn records its agent.`).toBeTruthy()
     const agent = run!.manifest.process
     expect(agent, `The ${provider} agent records its process.`).toBeTruthy()
-    await quit(playhouse, app)
     await killDaemon(playhouse)
     touch(executable + marker)
     await expect.poll(() => agentIsAlive(agent), { timeout: 15_000, message: `The ${provider} agent exits without a result.` }).toBe(false)

@@ -98,7 +98,7 @@ const NO = 'No, leave tests and verification for later'
 
 const REMINDER = 'test_claude_outcome_reminder_rejects_user_questions'
 
-// case-contract: test_claude_outcome_reminder_rejects_user_questions | A successful Claude turn with an unanswered AskUserQuestion stays In Progress without outcome nudges; after the user answers, the next successful turn receives a hidden CLI status nudge. A question raised during that nudge is rejected through Claude's control protocol with completed, waiting-response, and keep-working instructions, which fails the private turn; the rejected question and the private rejection instructions stay out of the transcript, while a prompt that applied the user's answer is stored and shown as sent. Playhouse then stops driving the work and marks the task Blocked naming that reason.
+// case-contract: test_claude_outcome_reminder_rejects_user_questions | A successful Claude turn with an unanswered AskUserQuestion stays In Progress without outcome nudges; after the user answers, the next successful turn receives a hidden CLI status nudge. The nudge cannot authorize a shell command. A question raised during that nudge is rejected through Claude's control protocol with completed, waiting-response, and keep-working instructions, which fails the private turn; the rejected question and the private rejection instructions stay out of the transcript, while a prompt that applied the user's answer is stored and shown as sent. Playhouse then stops driving the work and marks the task Blocked naming that reason.
 test('test_claude_outcome_reminder_rejects_user_questions', async ({ playhouse }) => {
   test.setTimeout(240_000)
   const executable = playhouse.claudeFixture('claude-fixture-outcome-reminder-question')
@@ -135,6 +135,7 @@ test('test_claude_outcome_reminder_rejects_user_questions', async ({ playhouse }
   const nudges = turns.filter(turn => String(turn.userText ?? '').includes('Playhouse internal outcome nudge:'))
   expect(nudges, 'Rejecting the question fails the private turn, so Playhouse stops driving the task.').toHaveLength(1)
   expect(nudges.every(turn => String(turn.userText ?? '').includes('task outcome command'))).toBe(true)
+  expect(readFileSync(executable + '.private-tool', 'utf8')).toBe('deny')
   const rejections = readFileSync(executable + '.private-reminder-question-rejection', 'utf8').split('\n').filter(Boolean)
   expect(rejections).toHaveLength(1)
   expect(rejections.every(line => line.includes('completed') && line.includes('waiting-response') && line.includes('keep working in this turn'))).toBe(true)
@@ -202,10 +203,15 @@ test('test_codex_nonblocking_question_keeps_task_in_progress', async ({ playhous
   await expect(blueOption, 'Typing an Other answer must clear listed choices.').toHaveAttribute('data-accessibility-value', 'not selected')
   await typeIntoField(page, 'ai-question-answer-token', 'fixture-secret')
   await attachElementScreenshot(questionForm(page), NONBLOCKING, 'Non-blocking question with an Other answer')
-  await el(page, 'submit-ai-answers-button').click()
-  await expect.poll(() => taskStatus(playhouse, taskID), {
-    timeout: 5_000, intervals: [50], message: 'A non-blocking recovery answer should leave the task active until the resumed turn completes.'
-  }).toBe('In Progress')
+  writeFileSync(executable + '.turn-start-pause', '30')
+  try {
+    await el(page, 'submit-ai-answers-button').click()
+    await expect.poll(() => existsSync(executable + '.turn-start-ready'), { timeout: 10_000 }).toBe(true)
+    expect(taskStatus(playhouse, taskID), 'The resumed turn stays active until Codex finishes.').toBe('In Progress')
+  } finally {
+    rmSync(executable + '.turn-start-pause', { force: true })
+    writeFileSync(executable + '.turn-start-release', '')
+  }
   // The recovered turn and the prompt that carried its answers are shown as sent, as in CLI/XPC history.
   await expect(transcriptMessage(page, 'Answers received: Custom approach / fixture-secret.')).toBeAttached({ timeout: 10_000 })
   // The answer can render before the transcript reload that follows the turn brings in its prompt.
@@ -389,13 +395,12 @@ test('test_codex_async_question_queued_answer_retries', async ({ playhouse }) =>
   expect(readFileSync(rejectedMode, 'utf8')).toBe('plan')
   await expect.poll(() => queueItem()?.state, { timeout: 10_000 }).toBe('needsAction')
 
-  const queueFile = join(playhouse.dataDirectory, 'queued-conversation-messages.json')
-  const storedQueue = readJSON(queueFile) as Record<string, Record<string, any>[]>
-  const key = taskID.toUpperCase()
-  expect(storedQueue[key]?.[0]?.id).toBe(queuedID)
-  expect(storedQueue[key]![0]!.asyncAnswerMode).toBe('plan')
-  delete storedQueue[key]![0]!.asyncAnswerMode
-  writeFileSync(queueFile, JSON.stringify(storedQueue))
+  const state = conversationState(playhouse, taskID)
+  const entry = state.queuedMessages[0]
+  expect(entry.id).toBe(queuedID)
+  expect(entry.asyncAnswerMode).toBe('plan')
+  delete entry.asyncAnswerMode
+  writeConversationState(playhouse, taskID, state)
   await expect(retry).toBeVisible({ timeout: 5_000 })
   await retry.click()
   // Playhouse names stored messages after its own turns, so find the answer by content.

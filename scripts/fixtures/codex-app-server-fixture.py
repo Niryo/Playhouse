@@ -321,6 +321,10 @@ def main():
     _session_state.value = None
     _session_state.was_released = None
     _session_state.mode = os.path.basename(sys.argv[0])
+    # The installed provider runs a task and its title on the same socket.
+    # Give each thread its own ID so their notifications remain distinct.
+    if _session_state.mode == "codex":
+        _session_state.mode = "codex-fresh-threads-installed"
     _session_state.answers = None
     _session_state.isolation_turns = {}
     # `-single-server` modes: the turn Codex runs for each thread's active Goal.

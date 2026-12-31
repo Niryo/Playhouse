@@ -339,11 +339,11 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
 
   const taskID = createTask(playhouse, 'Compaction across a restart', '--root', playhouse.repository('primary'), '--provider', 'claude')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
-  const visibleRows = page.locator(rowsSelector)
-  const spinningRows = page.locator(`${rowsSelector}[aria-label*="In progress"]`)
-  const stoppedRows = page.locator(`${rowsSelector}[aria-label*="Context compaction stopped"]`)
+  let visibleRows = page.locator(rowsSelector)
+  let spinningRows = page.locator(`${rowsSelector}[aria-label*="In progress"]`)
+  let stoppedRows = page.locator(`${rowsSelector}[aria-label*="Context compaction stopped"]`)
   const top = async (locator: ReturnType<typeof page.locator>) => (await locator.first().boundingBox())!.y
   await openTask(page, 'Repeated compaction start')
   await expect(visibleRows.first(), 'The threshold compaction is shown in the conversation.').toBeAttached({ timeout: 10_000 })
@@ -391,7 +391,7 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
   const originalRow = compactionRows(playhouse, taskID)[0]
   const start = Date.parse(originalRow.startedAt)
   expect(Number.isFinite(start), 'The compaction row records when it started.').toBe(true)
-  const elapsed = page.getByTestId(`context-compaction-elapsed-${originalRow.id}`)
+  let elapsed = page.getByTestId(`context-compaction-elapsed-${originalRow.id}`)
   const elapsedSeconds = async (): Promise<number | undefined> => {
     if (!(await elapsed.count())) return undefined
     const parts = ((await elapsed.first().innerText()).match(/\d+/g) ?? []).map(Number)
@@ -407,7 +407,15 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
   await attachElementScreenshot(spinningRows.first(), ONE_ROW, 'compaction-rows-3-compacting-row')
 
   await killDaemon(playhouse)
-  // The window reconnects; the fresh daemon follows the still compacting turn.
+  async function reopenCompaction() {
+    page = await (await playhouse.launch()).firstWindow()
+    await openTask(page, 'Compaction across a restart')
+    visibleRows = page.locator(rowsSelector)
+    spinningRows = page.locator(`${rowsSelector}[aria-label*="In progress"]`)
+    stoppedRows = page.locator(`${rowsSelector}[aria-label*="Context compaction stopped"]`)
+    elapsed = page.getByTestId(`context-compaction-elapsed-${originalRow.id}`)
+  }
+  await reopenCompaction()
   await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 30_000 }).toBe('In Progress')
   expect(compactionRows(playhouse, taskID).map(row => row.status), 'While the turn runs, its compaction is one in-progress row.').toEqual(['inProgress'])
   await returnToBoard(page)
@@ -473,7 +481,8 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
   try { process.kill(agentPID, 'SIGKILL') } catch { agentKilled = false }
   process.kill(daemon, 'SIGKILL')
   expect(agentKilled).toBe(true)
-  await expect.poll(() => pidIsRunning(daemon), { timeout: 10_000, message: 'The killed daemon should exit.' }).toBe(false)
+  await expect.poll(() => pidIsRunning(daemon), { timeout: 10_000, message: 'The killed app should exit.' }).toBe(false)
+  await reopenCompaction()
   await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 30_000 }).toBe('Waiting Response')
   await expect.poll(async () => (await spinningRows.count()) === 0 && (await stoppedRows.count()) === 2, { timeout: 20_000 }).toBe(true)
   await attachScreenshot(page, ONE_ROW, 'Compaction stopped after losing its agent')

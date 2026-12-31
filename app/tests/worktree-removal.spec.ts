@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -432,6 +433,8 @@ test('test_task_lifecycle_rollout_clears_records_and_clean_worktrees', async ({ 
   const cleanBranch = cleanRecord.branch as string, dirtyBranch = dirtyRecord.branch as string
   const retainedFile = join(dirtyPath, 'playhouse-secondary.txt')
   writeFileSync(retainedFile, 'Secondary baseline.\nKeep this worktree.\n')
+  execFileSync('/usr/bin/sqlite3', [join(playhouse.dataDirectory, 'Playhouse-v3.sqlite'),
+    "INSERT OR REPLACE INTO store_meta(key,value) VALUES ('pendingLifecycleReset',1)"])
   rmSync(join(playhouse.dataDirectory, 'task-lifecycle-v2-reset'))
 
   const { page } = await launch(playhouse, fixture.parent)

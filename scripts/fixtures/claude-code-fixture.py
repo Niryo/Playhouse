@@ -1250,6 +1250,8 @@ def main():
             write({"type": "control_response", "response": {
                 "subtype": "success", "request_id": message.get("request_id"), "response": response,
             }})
+        elif message.get("type") == "control_response" and (message.get("response") or {}).get("request_id") == "private-tool":
+            Path(str(sys.argv[0]) + ".private-tool").write_text(message["response"]["response"]["behavior"], encoding="utf-8")
         elif message.get("type") == "control_response" and (message.get("response") or {}).get("request_id") == "question-request-1":
             response = message.get("response", {}).get("response", {})
             updated_input = response.get("updatedInput", {})

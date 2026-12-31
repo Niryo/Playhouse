@@ -5,10 +5,10 @@ import { openOnDesktop } from './gtk-theme'
 import { outcome } from './outcome'
 
 /**
- * The Skills, Rules & MCP page's daemon commands: the `skills.*`, `rules.*` and `mcp.*` commands
+ * The Skills, Rules & MCP page's core commands: the `skills.*`, `rules.*` and `mcp.*` commands
  * the CLI also runs (PlayhouseBridgeRuntime.swift), so the catalog managers stay their only owner.
  * Every argument the renderer supplies is checked here against the command's own fields before
- * it reaches the daemon.
+ * it reaches the core.
  */
 
 type Field = 'task' | 'string' | 'text' | 'strings' | 'bool' | 'object' | 'provider'
@@ -43,7 +43,7 @@ const commands: Record<string, Record<string, Field>> = {
   'mcp.fix': { taskID: 'task', serverIDs: 'strings' },
   'mcp.authenticate': { taskID: 'task', provider: 'provider', name: 'string' },
   'mcp.authenticate.wait': { taskID: 'task', provider: 'provider', name: 'string' },
-  // Not a daemon command: opens claude.ai's connector settings, where a claude.ai connector is signed in to.
+  // Not a core command: opens claude.ai's connector settings, where a claude.ai connector is signed in to.
   'mcp.connectors.open': { taskID: 'task' }
 }
 
@@ -66,7 +66,7 @@ const valid: Record<Field, (value: unknown) => boolean> = {
   provider: value => value === 'claude' || value === 'codex' || value === 'opencode'
 }
 
-/** The daemon command and arguments an operation names, or an error when any argument is wrong. */
+/** The core command and arguments an operation names, or an error when any argument is wrong. */
 export function skillsRequest(operation: SkillsOperation): [string, Record<string, unknown>] {
   const fields = typeof operation?.command === 'string' && Object.hasOwn(commands, operation.command) ? commands[operation.command] : undefined
   if (!fields) throw Error('Invalid catalog command')
@@ -80,7 +80,7 @@ export function skillsRequest(operation: SkillsOperation): [string, Record<strin
   return [operation.command, args]
 }
 
-type Daemon = {
+type CoreClient = {
   call(command: string, args: Record<string, unknown>, timeout?: number): Promise<unknown>
   stream(command: string, args: Record<string, unknown>, event: (type: string, payload: unknown) => void): Promise<unknown>
 }
@@ -90,7 +90,7 @@ type Daemon = {
  * sign-in answer to the window that asked (`skills-mcp-status-update`, by its token), and
  * `skills-reveal` shows a catalog file in Finder.
  */
-export function registerSkillsHandlers(daemon: Daemon, authorize: (event: Electron.IpcMainInvokeEvent) => void) {
+export function registerSkillsHandlers(core: CoreClient, authorize: (event: Electron.IpcMainInvokeEvent) => void) {
   ipcMain.handle('skills', (event, operation: SkillsOperation) => {
     authorize(event)
     return outcome(async () => {
@@ -98,7 +98,7 @@ export function registerSkillsHandlers(daemon: Daemon, authorize: (event: Electr
       if (command === 'mcp.connectors.open') return openInBrowser('https://claude.ai/settings/connectors')
       // Creating a task for Fix with Agent starts its worktree, and a sign-in waits for the browser.
       const timeout = command.endsWith('.fix') ? 120_000 : command === 'mcp.authenticate.wait' ? 15 * 60_000 : command === 'mcp.authenticate' ? 120_000 : 30_000
-      const result = await daemon.call(command, args, timeout)
+      const result = await core.call(command, args, timeout)
       // A started sign-in's link opens in the browser, as the native page opens it.
       if (command === 'mcp.authenticate') openInBrowser((result as { authorizationUrl?: unknown } | null)?.authorizationUrl)
       return result
@@ -108,7 +108,7 @@ export function registerSkillsHandlers(daemon: Daemon, authorize: (event: Electr
     authorize(event)
     if (!valid.task(taskID) || typeof token !== 'string' || token.length > 64) throw Error('Invalid status request')
     const sender = event.sender
-    return outcome(() => daemon.stream('mcp.status', { taskID, progress: true }, (type, payload) => {
+    return outcome(() => core.stream('mcp.status', { taskID, progress: true }, (type, payload) => {
       if (type === 'mcp_status_provider' && !sender.isDestroyed()) sender.send('skills-mcp-status-update', token, payload)
     }))
   })

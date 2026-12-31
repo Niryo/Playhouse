@@ -9,7 +9,7 @@ class BridgeTestCases27:
         minimum_system) describe what the release runs on."""
         fixture_root = self.data_directory / root
         command = ["python3", str(Path(__file__).resolve().parent / "make-update-fixture.py"),
-                   "--source-app", os.environ["PLAYHOUSE_TEST_PACKAGE"] if own_app else str(self.cli.parent.parent.parent),
+                   "--source-app", os.environ["PLAYHOUSE_TEST_PACKAGE"],
                    "--root", str(fixture_root),
                    "--base-url", self.serve_update_feed(fixture_root / "feed", served_seconds)]
         if tamper:
@@ -263,7 +263,7 @@ class BridgeTestCases27:
         self.assertEqual((self.bundle_version(staged), self.bundle_version(installed)), ("0.2.0", "0.1.0"))
         self.assertIsNone(self.assert_success(self.call_cli("update", "status", extra_environment=environment)[0]).get("lastInstall"))
 
-    # case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, its command-line tool and its bridge daemon are the new version; the running daemon is stopped and the next request starts a new one; the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
+    # case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task. the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
     def test_update_install_replaces_app_cli_and_daemon(self):
         saved = self.assert_success(self.call_cli("task", "create", "--title", "Before upgrade", "--prompt", "Keep this draft")[0])
         fixture, environment = self.make_update_fixture()
@@ -290,12 +290,16 @@ class BridgeTestCases27:
         reported = self.installed_cli_version(installed)
         self.assertEqual((reported["version"], reported["channel"]), ("0.2.0", "stable"))
         daemon = installed / "Contents" / "MacOS" / "playhouse-daemon"
-        self.assertTrue(os.access(daemon, os.X_OK))
+        self.assertFalse(daemon.exists())
+        self.assertTrue((installed / "Contents/Resources/runtime/core/worker.cjs").is_file())
         self.assertEqual(subprocess.run(["codesign", "--verify", "--strict", "--deep", str(installed)], capture_output=True).returncode, 0)
         self.assertFalse(staged.exists(), "The staged copy should be gone after the swap.")
         self.assertFalse((installed.parent / ".Playhouse.app.previous").exists(), "The previous version should be removed once the new one passes.")
         self.assertIn("installed", (self.data_directory / "Updates" / "Updater.log").read_text(encoding="utf-8"))
-        self.assertFalse(self.process_is_running(daemon_before), "The installer should stop the old bridge daemon.")
+        self.assertTrue(self.process_is_running(daemon_before), "The external target does not own this process.")
+        self.electron_apps[arguments.service_name].stdin.close()
+        self.electron_apps[arguments.service_name].wait(timeout=15)
+        self.assertFalse(self.process_is_running(daemon_before))
         self.assertNotEqual(self.assert_success(self.call_cli("status")[0])["processID"], daemon_before)
 
         task = self.assert_success(self.call_cli("task", "get", saved["id"])[0])
@@ -335,23 +339,25 @@ class BridgeTestCases27:
         # hasn't recorded a result yet, and the state doesn't name the release being installed.
         updates = self.data_directory / "Updates"
         record_file = updates / "last-install.json"
-        held_record = record_file.read_text(encoding="utf-8")
+        held_record = json.loads(record_file.read_text(encoding="utf-8"))
+        held_record.pop("notes", None)
         record_file.unlink()
         state_file = updates / "state.json"
         state = json.loads(state_file.read_text(encoding="utf-8"))
-        self.assertEqual(state.pop("installing")["version"], "0.2.0", "The installing version keeps the release it installs.")
+        state["available"] = state.pop("installing")
+        self.assertEqual(state["available"]["version"], "0.2.0", "The installing version keeps the release it installs.")
         state_file.write_text(json.dumps(state), encoding="utf-8")
 
         first = self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0])
         self.assertIsNone(first.get("lastInstall"), "Nothing is recorded before the installer finishes.")
         launch_check = self.assert_success(self.call_cli("update", "check", "--at-launch", "true", extra_environment=environment)[0])
         self.assertIsNone(launch_check.get("available"), "The launch check finds nothing newer than 0.2.0 and clears the offer.")
-        record_file.write_text(held_record, encoding="utf-8")
+        record_file.write_text(json.dumps(held_record), encoding="utf-8")
         launched = self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0])
         self.assertEqual((launched["lastInstall"]["status"], launched["lastInstall"]["toVersion"], launched["lastInstall"]["notes"]),
                          ("installed", "0.2.0", "Faster boards and a new update button."), launched)
 
-    # case-contract: test_update_install_rolls_back_broken_release | A release whose bridge daemon doesn't run passes download verification but fails the installer's health check after the swap, so the installer puts the previous version back: the installed app, command-line tool and daemon are the old version again, nothing is left staged, and the app is told that the update didn't install and why until that is dismissed, while the release stays offered. A release whose command-line tool doesn't run can't start its own installer, so the install is reported as failed until dismissed and the installed app is untouched.
+    # case-contract: test_update_install_rolls_back_broken_release | A release whose app worker doesn't run passes download verification but fails the installer's health check after the swap, so the installer puts the previous version back: the installed app, command-line tool and embedded worker are the old version again, nothing is left staged, and the app is told that the update didn't install and why until that is dismissed, while the release stays offered. A release whose command-line tool doesn't run can't start its own installer, so the install is reported as failed until dismissed and the installed app is untouched.
     def test_update_install_rolls_back_broken_release(self):
         fixture, environment = self.make_update_fixture(tamper="broken")
         installed = Path(fixture["installedApp"])
@@ -360,7 +366,7 @@ class BridgeTestCases27:
         self.assertTrue(self.assert_success(self.call_cli("update", "install", extra_environment=environment)[0])["started"])
         record = self.wait_for_install_record(environment)
         self.assertEqual((record["status"], record["fromVersion"], record["toVersion"]), ("rolledBack", "0.1.0", "0.2.0"), record)
-        self.assertIn("bridge daemon", record["message"])
+        self.assertIn("app worker", record["message"])
 
         self.assertEqual(self.bundle_version(installed), "0.1.0")
         self.assertEqual(self.installed_cli_version(installed)["version"], "0.1.0")
@@ -396,7 +402,7 @@ class BridgeTestCases27:
         self.assertIsNone(self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0]).get("lastInstall"),
                           "A dismissed failure isn't shown again.")
 
-    # case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install; once it is cleared, the daemon installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
+    # case-contract: test_update_waits_for_running_agents_before_installing | While an agent is running a turn and a message typed in another task is unsent, installing a downloaded release once agents are idle doesn't start the installer: it reports one running agent and one message being written, the update is saved as waiting with Restart to update and a tooltip giving both reasons, and the installed app stays the old version. A task's unsent description that was never typed in the composer doesn't hold it. When the turn finishes the half-written message still holds the install across an app restart. Once it is cleared, Playhouse installs the release by itself without another request, the turn's answer is kept once, and the installed app and its command-line tool are the new version.
     def test_update_waits_for_running_agents_before_installing(self):
         executable = self.install_provider_fixture("claude", "claude-fixture-reattach-update")
         fixture, environment = self.make_update_fixture()
@@ -435,6 +441,10 @@ class BridgeTestCases27:
         status = self.assert_success(self.call_cli("update", "status", extra_environment=environment)[0])
         self.assertEqual((status["phase"], status["activeTurns"], status["unsentDrafts"]), ("waiting", 0, 1), status)
         self.assertEqual(self.bundle_version(installed), "0.1.0")
+        self.kill_daemon(environment)
+        restarted = self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0])
+        self.assertEqual((restarted["phase"], restarted["activeTurns"], restarted["unsentDrafts"]), ("waiting", 0, 1))
+        self.assertEqual(self.bundle_version(installed), "0.1.0")
         self.assertFalse(self.assert_success(self.call_cli("task", "draft", drafted["id"], "--text", "")[0])["hasUnsentDraft"])
         # Nothing asks again: the daemon installs once nothing holds it.
         record = self.wait_for_install_record(environment)
@@ -448,7 +458,7 @@ class BridgeTestCases27:
         self.assertNotEqual(after["phase"], "waiting")
         self.assertIsNone(after.get("activeTurns"))
 
-    # case-contract: test_update_installs_over_its_own_app_and_daemon | The installed app's own command-line tool accepts its bundle with verify-bundle and refuses a copy changed after signing. Updating the app a request comes from, with no test target, stops that app's own bridge daemon on its private service and installs over it, so the app, its command-line tool and the next daemon on that service report the new version; a daemon another service started from the old bundle reports that it was replaced on disk and is retired by the next request, which starts one from the new bundle (the visible suite's sandboxed runner can't start a daemon itself, so only the headless suite starts one on another service). With the app's window running, the installer asks it to quit, the app quits by itself rather than being stopped, and the installer reopens the new version in the same data folder and bridge service, where it says it was updated and its What's new shows the release's notes, although its launch check found nothing newer and cleared the offer before the installer recorded the result; the headless suite runs no window, so nothing is reopened, and it makes that launch check from the command line before reading the notice.
+    # case-contract: test_update_installs_over_its_own_app_and_daemon | The installed app's own command-line tool accepts its bundle with verify-bundle and refuses a copy changed after signing. Updating the app a request comes from, with no test target, stops that app's embedded worker on its private service and installs over it, so the app, its command-line tool and the next app process on that service report the new version; an app process another service started from the old bundle reports that it was replaced on disk and is retired by the next request, which starts one from the new bundle (the visible suite's sandboxed runner can't start a daemon itself, so only the headless suite starts one on another service). With the app's window running, the installer asks it to quit, the app quits by itself rather than being stopped, and the installer reopens the new version in the same data folder and bridge service, where it says it was updated and its What's new shows the release's notes, although its launch check found nothing newer and cleared the offer before the installer recorded the result; the headless suite runs no window, so nothing is reopened, and it makes that launch check from the command line before reading the notice.
     def test_update_installs_over_its_own_app_and_daemon(self):
         fixture, environment = self.make_update_fixture(own_app=True)
         installed = Path(fixture["installedApp"])
@@ -480,7 +490,7 @@ class BridgeTestCases27:
             self.assertEqual(self.bundle_version(installed), "0.2.0")
             self.assertEqual(self.installed_cli_version(installed)["version"], "0.2.0")
             log = (self.data_directory / "Updates" / "Updater.log").read_text(encoding="utf-8")
-            self.assertIn(f"stopping the bridge daemon ({before['processID']})", log)
+            self.assertIn(f"stopping the app worker ({before['processID']})", log)
             self.assertNotIn("opening", log, "With no window running, nothing is reopened.")
             self.assertFalse(self.process_is_running(before["processID"]), "The installer stops the daemon of the app it replaces.")
             after = self.assert_success(self.call_cli("daemon", "info", extra_environment=environment, cli=own_cli)[0])
@@ -584,7 +594,7 @@ class BridgeTestCases27:
             record = self.wait_for_install_record(environment, cli=own_cli)
             self.assertEqual((record["status"], record["fromVersion"], record["toVersion"]), ("installed", "0.1.0", "0.2.0"), record)
             self.assertEqual(self.installed_cli_version(installed)["version"], "0.2.0")
-            self.assertIn(f"stopping the bridge daemon ({daemon['processID']})",
+            self.assertIn(f"stopping the app worker ({daemon['processID']})",
                           (self.data_directory / "Updates" / "Updater.log").read_text(encoding="utf-8"))
             self.assertFalse(self.process_is_running(daemon["processID"]), "The installer stops the daemon running the turn.")
             sent, _ = self.finish_cli(sender, "conversation send", expected_status=69, timeout=30)

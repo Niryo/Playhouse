@@ -4,7 +4,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './support/board'
 import { expectConversationFillsPanel } from './support/conversationLayout'
-import { expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
+import { captureDirectory, expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
 import { clickStop, openTask, revealWholeTranscript, scrollView, transcriptRow, wheel } from './support/transcript'
 import { transcriptContains, transcriptMessage, until, noTurnIsRunning } from './support/transcript-live'
@@ -654,7 +654,12 @@ test('test_codex_follow_up_queued_during_background_wait_runs_next', async ({ pl
       if (!sent) return false
       return await transcriptRow(page, sent as { id: string; role: string }).count() > 0
     }, { timeout: 15_000, message: 'The follow-up must appear in the visible transcript.' }).toBe(true)
-    await attachScreenshot(page, CASE, 'Follow-up answered while the command is still waited for')
+    // The running command keeps starting new transitions. Wait for the
+    // current frame's transitions, then capture the live transcript.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations()
+      .filter(animation => animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity)
+      .map(animation => animation.finished)).then(() => undefined))
+    await page.screenshot({ path: join(captureDirectory(CASE), 'Follow-up answered while the command is still waited for.png') })
 
     releaseCommand(executable, { exitCode: 0, output: 'Executed 1 test, with 0 failures\n' })
     await waitForStatus(playhouse, taskID, 'Review', 60_000, "The outcome reported from the command's result should settle the task.")
@@ -698,7 +703,7 @@ test('test_codex_background_wait_survives_daemon_restart', async ({ playhouse })
   playhouse.env.PLAYHOUSE_E2E_CODEX_BACKGROUND_RECONCILE_SECONDS = '0.2'
   const taskID: string = playhouse.cli('task', 'create', '--title', 'Waits across a restart', '--prompt', fixtureTaskPrompt,
     '--root', fixture.primary, '--provider', 'codex').id
-  const { page } = await launch(playhouse, fixture.parent)
+  let { page } = await launch(playhouse, fixture.parent)
   try {
     await openTask(page, 'Waits across a restart')
     // Sent from the composer, as the native window does: when the daemon dies mid-send, the window's
@@ -710,7 +715,8 @@ test('test_codex_background_wait_survives_daemon_restart', async ({ playhouse })
 
     await killDaemon(playhouse)
     const callsBeforeRestart = count(executable, 'listCalls')
-    // The window reconnects; the fresh daemon picks the wait up.
+    page = await (await playhouse.launch()).firstWindow()
+    await openTask(page, 'Waits across a restart')
     await expect.poll(() => running(executable) === 1 && count(executable, 'listCalls') >= callsBeforeRestart + 3, {
       timeout: 40_000, message: 'The fresh daemon should resume reconciling the running command.'
     }).toBe(true)
@@ -739,6 +745,8 @@ test('test_codex_background_wait_survives_daemon_restart', async ({ playhouse })
     // The rerun ends with no daemon connected: its completion event reaches nobody.
     await killDaemon(playhouse)
     releaseCommand(executable, { vanish: true })
+    page = await (await playhouse.launch()).firstWindow()
+    await openTask(page, 'Waits across a restart')
     await waitForStatus(playhouse, taskID, 'Blocked', 60_000, "The agent's outcome for the lost result should settle the task.")
     expect(taskRecord(playhouse, taskID).statusMessage).toContain('without a result')
     turns = codexTurns(executable)
@@ -783,9 +791,16 @@ test('test_task_progress_reports_clear_on_failed_turns_and_questions', async ({ 
       const label = () => el(page, `task-progress-label-${id}`)
       playhouse.cli('task', 'progress', 'publish', taskID, '--type', 'testing', '--detail', 'Waiting for the result')
       expect(taskRecord(playhouse, taskID).progressLabel).toBe('Testing')
-      ;({ app, page } = await relaunch(playhouse, app, fixture.parent))
+      // Closing the app also stops this CLI send. Replace the window during
+      // the turn, then restart the app between turns below.
+      const previous = page
+      const next = app.waitForEvent('window')
+      await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('new-window')!.click())
+      page = await next
+      await page.getByTestId('board-title').waitFor()
+      await previous.close()
       await expect(el(page, `task-card-${id}`), 'The active task should appear on the board.').toBeVisible({ timeout: 5_000 })
-      expect(taskRecord(playhouse, taskID).progressLabel, 'Progress should remain persisted after the app relaunches.').toBe('Testing')
+      expect(taskRecord(playhouse, taskID).progressLabel, 'Progress should remain persisted after the window reopens.').toBe('Testing')
       await expect(label(), 'The active task card should show progress before a failed turn.').toContainText('Testing', { timeout: 20_000 })
       expect(taskRecord(playhouse, taskID).status).toBe('In Progress')
 

@@ -1,26 +1,8 @@
-// Packages the Electron app around the Swift CLI and daemon in PLAYHOUSE_BIN (see README.md,
-// "Packaging and updates"). The environment chooses what is built:
-//
-//   PLAYHOUSE_BIN                         the folder with playhouse-cli and playhouse-daemon
-//   PLAYHOUSE_VERSION, PLAYHOUSE_BUILD_NUMBER
-//                                         the version and build the bundle reports (package.json's otherwise)
-//   PLAYHOUSE_GIT_COMMIT                  the commit `playhouse-cli version` reports (PlayhouseGitCommit)
-//   PLAYHOUSE_RELEASE_CHANNEL=stable      a release build, which checks for and installs updates;
-//                                         any other build is a development build that never does
-//   PLAYHOUSE_ELECTRON_TEST_ID            a test build: the DEBUG test identity (with .e2e.) the
-//                                         bundle, its CLI and its daemon run as, so it honors a test's
-//                                         temporary profile, feed and bridge service (Playwright's
-//                                         update cases build one, tests/support/packaged.ts)
-//   PLAYHOUSE_ELECTRON_SIGNING_IDENTITY   the certificate to sign with; ad hoc ("-") otherwise
-//
-// Stable macOS builds replace the native app in place.
-const { execFileSync } = require('node:child_process')
-const { accessSync, constants } = require('node:fs')
+// Build the renderer, app-owned runtime and CLI together before signing.
+const { writeFileSync, mkdirSync } = require('node:fs')
 const { join, resolve } = require('node:path')
-const from = resolve(process.env.PLAYHOUSE_BIN)
-const filter = ['playhouse-daemon', 'playhouse-cli']
-for (const name of filter) accessSync(resolve(from, name), constants.X_OK)
-
+const from = resolve('.')
+const filter = ['playhouse-cli']
 const testIdentity = process.env.PLAYHOUSE_ELECTRON_TEST_ID
 if (testIdentity !== undefined && !/^[A-Za-z0-9.-]+\.e2e\.[A-Za-z0-9.-]+$/.test(testIdentity)) {
   throw Error('PLAYHOUSE_ELECTRON_TEST_ID must be a test identity containing .e2e.')
@@ -51,10 +33,28 @@ module.exports = {
   files: ['out/main/**', 'out/preload/**', 'out/renderer/**', '!out/renderer/snapshot.html', '!out/renderer/assets/snapshot-*'],
   // The terminal's node-pty runs its native addon and macOS spawn helper from real files.
   asarUnpack: ['node_modules/node-pty/**'],
-  // Before signing: the scheduler LaunchAgent, which the bundled daemon registers as the native app's does.
+  extraResources: [
+    { from: resolve('out/runtime'), to: 'runtime' },
+    { from: resolve('../Playhouse/Resources/PluginRuntime'), to: 'PluginRuntime' }
+  ],
   afterPack: ({ electronPlatformName, appOutDir }) => {
-    if (electronPlatformName !== 'darwin') return
-    execFileSync('python3', [resolve('../scripts/write-scheduler-agent.py'), join(appOutDir, 'Playhouse.app/Contents'), appId], { stdio: 'inherit' })
+    const resources = electronPlatformName === 'darwin' ? join(appOutDir, 'Playhouse.app/Contents/Resources') : join(appOutDir, 'resources')
+    if(electronPlatformName==='darwin') {
+      const directory=join(resources,'../Library/LaunchAgents')
+      mkdirSync(directory,{recursive:true})
+      const label=appId+'.scheduler'
+      writeFileSync(join(directory,label+'.plist'),`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>${label}</string>
+  <key>BundleProgram</key><string>Contents/MacOS/playhouse-cli</string>
+  <key>ProgramArguments</key><array><string>playhouse-cli</string><string>schedule</string><string>tick</string></array>
+  <key>StartInterval</key><integer>60</integer>
+</dict></plist>`)
+    }
+    if (stable) writeFileSync(join(resources, "app-update.yml"), "updaterCacheDirName: playhouse-updater\n")
+    writeFileSync(join(resources, 'runtime/cli/identity.json'), JSON.stringify({
+      bundleIdentifier: applicationIdentifier, version, build, commit: commit ?? '', channel: stable ? 'stable' : 'development'
+    }))
   },
   linux: {
     // The Linux release is the playhouse-electron .deb that scripts/linux/build-electron-deb.sh lays
@@ -62,7 +62,7 @@ module.exports = {
     target: 'AppImage',
     executableName: 'playhouse-electron',
     category: 'Development',
-    extraResources: [{ from, to: 'bin', filter }, { from: resolve(from, 'PluginRuntime'), to: 'bin/PluginRuntime' }]
+    extraResources: [{ from, to: 'bin', filter }]
   },
   mac: {
     target: ['zip', 'dmg'],
@@ -75,14 +75,13 @@ module.exports = {
       // Only the display name: Electron finds its helper apps by CFBundleName
       // ("<CFBundleName> Helper.app"), so that stays the product name.
       CFBundleDisplayName: 'Playhouse',
+      ...(testIdentity ? { PlayhouseStoreCompatibilityVersion: '2', PlayhouseSourceWorktree: resolve('..') } : {}),
       PlayhouseApplicationBundleIdentifier: applicationIdentifier,
       PlayhouseReleaseFeedAsset: 'playhouse-release.json',
       ...(stable ? { PlayhouseReleaseChannel: 'stable' } : {}),
       ...(commit ? { PlayhouseGitCommit: commit } : {})
     },
-    extraFiles: [{ from, to: 'MacOS', filter }],
-    // The daemon reads catalog pages and the plugin runtime from the app's Resources.
-    extraResources: [{ from: resolve(from, '../Resources/PluginRuntime'), to: 'PluginRuntime' }]
+    extraFiles: [{ from: resolve('out/bin'), to: 'MacOS', filter }],
   },
   dmg: { title: 'Playhouse ${version}' }
 }

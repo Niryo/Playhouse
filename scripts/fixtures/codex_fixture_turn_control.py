@@ -435,6 +435,7 @@ def serial_queue(runtime, _session_state, message):
     _session_state.hold_marker.unlink(missing_ok=True)
     _session_state.ready = runtime.Path(str(runtime.sys.argv[0]) + ".queued-turn-ready")
     _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + ".queued-turn-release")
+    _session_state.held_turn_id = runtime.TURN_ID
     _session_state.ready.write_text("A targeted queued turn is active.\n", encoding="utf-8")
     _session_state.deadline = runtime.time.monotonic() + (int(hold) if hold.isdecimal() else 30)
     _session_state.steer_requests = []
@@ -475,6 +476,7 @@ def serial_queue(runtime, _session_state, message):
                 runtime.write({"jsonrpc": "2.0", "id": _session_state.queued_request["id"], "result": {"turnId": runtime.TURN_ID}})
         elif not _session_state.answer_read_while_held(_session_state.queued_request):
             runtime.write({"jsonrpc": "2.0", "id": _session_state.queued_request.get("id"), "error": {"code": -32601, "message": "Unsupported fixture request."}})
+    _session_state.held_turn_id = None
     _session_state.ready.unlink(missing_ok=True)
     _session_state.released = _session_state.release.exists() or completed_before_steer
     _session_state.release.unlink(missing_ok=True)

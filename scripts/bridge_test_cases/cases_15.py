@@ -376,12 +376,11 @@ class BridgeTestCases15:
         self.assertFalse(self.assert_success(failed_retry)["retried"])
         self.assertEqual(rejected_mode.read_text(encoding="utf-8"), "plan")
 
-        # Simulate a queue file written before async answers stored their mode.
-        queue_file = self.data_directory / "queued-conversation-messages.json"
-        stored_queue = json.loads(queue_file.read_text(encoding="utf-8"))
-        saved_answer, = stored_queue[task_id.upper()]
+        # Simulate a persisted queue entry written before answers stored their mode.
+        stored_state = self.conversation_state(task_id)
+        saved_answer, = stored_state["queuedMessages"]
         self.assertEqual(saved_answer.pop("asyncAnswerMode"), "plan")
-        queue_file.write_text(json.dumps(stored_queue), encoding="utf-8")
+        self.write_conversation_state(task_id, stored_state)
         retried, _ = self.call_cli("conversation", "queue-retry", task_id, queued_item["id"], extra_environment=env)
         self.assertTrue(self.assert_success(retried)["retried"])
         delivered, _ = self.call_cli("conversation", "history", task_id, extra_environment=env)

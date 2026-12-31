@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Writes an app bundle's scheduler LaunchAgent: write-scheduler-agent.py <app>/Contents <bundle id>.
 
-The agent fires scheduled tasks while the app is closed. The daemon registers it with SMAppService
+The agent fires scheduled tasks while the app is closed. Electron registers it with SMAppService
 only while a schedule exists. Each minute it runs a short-lived `playhouse-cli schedule tick`, which
-starts the daemon on demand. The label follows the bundle identifier so worktree profiles never
-share an agent. The native app (build-bridge.sh) and the Electron app (electron-builder.cjs) ship it.
+starts Electron on demand. The label follows the bundle identifier so worktree profiles never
+share an agent. electron-builder.cjs includes the agent in release bundles.
 """
 import plistlib
 import sys

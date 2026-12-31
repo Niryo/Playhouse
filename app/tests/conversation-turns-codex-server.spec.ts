@@ -319,7 +319,6 @@ test('test_codex_legacy_keyed_server_retires_after_restart', async ({ playhouse 
   const parts: string[] = manifest.keyParts
   expect(parts.length, "A current server's key is its executable, Codex home and data folder.").toBe(3)
   const legacyServer = manifest.process
-  await app.close()
   await killDaemon(playhouse)
   expect(agentIsAlive(playhouse, legacyServer), 'The server outlives its daemon.').toBe(true)
 

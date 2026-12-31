@@ -103,13 +103,13 @@ export function daemonPID(playhouse: Playhouse): number | undefined {
 
 /**
  * daemonLogProcessIDs: every daemon that started on this profile's socket, from the log the
- * launcher keeps beside it (BridgeSocket: `<socket>.log`, each line `playhouse-daemon[pid]: …`).
+ * launcher keeps beside it (BridgeSocket: `<socket>.log`, each line `Playhouse[pid]: …`).
  * Reading it starts no daemon, so it tells which process started one.
  */
 export function daemonLogPIDs(playhouse: Playhouse): number[] {
   const log = playhouse.socket + '.log'
   if (!existsSync(log)) return []
-  return [...new Set([...readFileSync(log, 'utf8').matchAll(/playhouse-daemon\[(\d+)\]/g)].map(match => Number(match[1])))]
+  return [...new Set([...readFileSync(log, 'utf8').matchAll(/Playhouse\[(\d+)\]/g)].map(match => Number(match[1])))]
 }
 
 /** killDaemon: kills this profile's running daemon as a crash would and waits for it to exit. */

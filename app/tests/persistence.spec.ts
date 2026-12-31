@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { alertNamed, attachScreenshot, card, expectTaskIn } from './support/board'
-import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
+import { expect, fixtureTaskPrompt, openProfile, test, type Playhouse } from './support/playhouse'
 import { chooseRepositorySuggestion, openNewTaskConversation, repositoryFixture, saveNewTaskPromptAndReturnToBoard } from './support/repositories'
 import { openTask, returnToBoard } from './support/transcript'
 
@@ -59,32 +59,36 @@ const OPEN_FAILURE = 'test_persistence_store_open_failure_records_detailed_error
 // case-contract: test_persistence_store_open_failure_records_detailed_error | A real task-store open failure against an isolated invalid store path returns an error and durably logs the phase, exact underlying error domain/code/userInfo, resolved store path, file/sidecar snapshot, and read-only schema probe failure; the paired visible UI case keeps Playhouse open on its normal board while the same isolated CLI/XPC request fails and verifies the persisted diagnostic.
 test('test_persistence_store_open_failure_records_detailed_error', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const { app, page } = await launchOnBoard(playhouse)
-  const failureDirectory = join(playhouse.dataDirectory, 'invalid-store-open')
-  mkdirSync(failureDirectory)
-  // A directory where the store file belongs, so opening the store fails.
-  const store = join(failureDirectory, 'Playhouse-v3.sqlite')
-  mkdirSync(store)
+  const isolated = await openProfile()
+  try {
+    const failureDirectory = isolated.dataDirectory
+    // A directory where the store file belongs, so opening the store fails.
+    const store = join(failureDirectory, 'Playhouse-v3.sqlite')
+    mkdirSync(store)
 
-  const failed = playhouse.cliFailureWith(isolatedStore(failureDirectory), 'task', 'list')
-  expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
-  expect(failed.status, 'The isolated store open failure exits with status 1.').toBe(1)
-  const diagnosticPath = join(failureDirectory, 'Diagnostics.jsonl')
-  expect(existsSync(diagnosticPath), 'The failure is logged durably in the isolated data directory.').toBe(true)
-  const failedOpen = diagnosticEvents(diagnosticPath).find(event => event.event === 'persistence.store.open.failed')
-  expect(failedOpen, 'The store open failure is logged.').toBeTruthy()
-  expect(failedOpen!.phase).toBe('model-container-open')
-  expect(playhouse.stored(failedOpen!.storePath)).toBe(playhouse.stored(store))
-  expect(failedOpen!.storeFileExists).toBe('true')
-  expect(typeof failedOpen!.storeWALExists).toBe('string')
-  expect(typeof failedOpen!.storeSHMExists).toBe('string')
-  expect(typeof failedOpen!.errorDescription).toBe('string')
-  expect(typeof failedOpen!.error0Domain).toBe('string')
-  expect(typeof failedOpen!.error0Code).toBe('string')
-  expect(typeof failedOpen!.error0UserInfoKeys).toBe('string')
-  expect(typeof failedOpen!.error0UserInfoKeyCount).toBe('string')
-  expect(typeof failedOpen!.error0UserInfo).toBe('string')
-  expect(failedOpen!.schemaProbeResult).toBe('open-failed')
-  expect(typeof failedOpen!.schemaProbeSQLiteMessage).toBe('string')
+    const failed = isolated.cliFailure('task', 'list')
+    expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
+    expect(failed.status, 'The isolated store open failure exits with status 1.').toBe(1)
+    const diagnosticPath = join(failureDirectory, 'Diagnostics.jsonl')
+    expect(existsSync(diagnosticPath), 'The failure is logged durably in the isolated data directory.').toBe(true)
+    const failedOpen = diagnosticEvents(diagnosticPath).find(event => event.event === 'persistence.store.open.failed')
+    expect(failedOpen, 'The store open failure is logged.').toBeTruthy()
+    expect(failedOpen!.phase).toBe('model-container-open')
+    expect(playhouse.stored(failedOpen!.storePath)).toBe(playhouse.stored(store))
+    expect(failedOpen!.storeFileExists).toBe('true')
+    expect(typeof failedOpen!.storeWALExists).toBe('string')
+    expect(typeof failedOpen!.storeSHMExists).toBe('string')
+    expect(typeof failedOpen!.errorDescription).toBe('string')
+    expect(typeof failedOpen!.error0Domain).toBe('string')
+    expect(typeof failedOpen!.error0Code).toBe('string')
+    expect(typeof failedOpen!.error0UserInfoKeys).toBe('string')
+    expect(typeof failedOpen!.error0UserInfoKeyCount).toBe('string')
+    expect(typeof failedOpen!.error0UserInfo).toBe('string')
+    expect(failedOpen!.schemaProbeResult).toBe('open-failed')
+    expect(typeof failedOpen!.schemaProbeSQLiteMessage).toBe('string')
+  } finally {
+    await isolated.close()
+  }
   await expectWindowStillOnBoard(app, page, 'The normal Playhouse app should remain open after the isolated CLI failure.')
   await expect(page.getByTestId('board-title'), 'The normal board should remain visible after the isolated CLI failure.').toBeVisible({ timeout: 5_000 })
   await expect(page.getByRole('alertdialog'), 'The isolated failure raises no alert in the window.').toHaveCount(0)
@@ -96,42 +100,46 @@ const READ_FAILURE = 'test_persistence_read_failure_records_detailed_error'
 // case-contract: test_persistence_read_failure_records_detailed_error | A real task-store read failure against an isolated store with a missing task column returns an error and logs a correlated read ID, error domain/code/userInfo, store path, file/sidecar snapshot, and the exact missing-column message from a read-only schema probe before the CLI/XPC request completes; the paired visible UI case keeps the normal task board open and verifies the same isolated failure record.
 test('test_persistence_read_failure_records_detailed_error', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   const { app, page } = await launchOnBoard(playhouse)
-  const failureDirectory = join(playhouse.dataDirectory, 'fetch-failure')
-  mkdirSync(failureDirectory)
-  playhouse.cliWith(isolatedStore(failureDirectory), 'task', 'create', '--title', 'Missing column read failure',
-    '--prompt', fixtureTaskPrompt, '--root', playhouse.repository('primary'))
-  const store = join(failureDirectory, 'Playhouse-v3.sqlite')
-  const corrupt = spawnSync('python3', ['-c', `
+  const isolated = await openProfile()
+  try {
+    const failureDirectory = isolated.dataDirectory
+    isolated.cli('task', 'create', '--title', 'Missing column read failure',
+      '--prompt', fixtureTaskPrompt, '--root', isolated.repository('primary'))
+    const store = join(failureDirectory, 'Playhouse-v3.sqlite')
+    const corrupt = spawnSync('python3', ['-c', `
 import sqlite3, sys
 with sqlite3.connect(sys.argv[1], timeout=30) as db:
     db.execute("ALTER TABLE board_tasks DROP COLUMN progressLabel")
 `, store], { encoding: 'utf8' })
-  expect(corrupt.status, `The isolated test store should lose its progress label column: ${corrupt.stdout}${corrupt.stderr}`).toBe(0)
+    expect(corrupt.status, `The isolated test store should lose its progress label column: ${corrupt.stdout}${corrupt.stderr}`).toBe(0)
 
-  const failed = playhouse.cliFailureWith(isolatedStore(failureDirectory), 'task', 'list')
-  expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
-  expect(failed.status, 'The isolated store read failure exits with status 1.').toBe(1)
-  const events = diagnosticEvents(join(failureDirectory, 'Diagnostics.jsonl'))
-  const failedRead = events.find(event => event.event === 'persistence.read.failed' && event.operation === 'BoardTaskManager.list')
-  expect(failedRead, 'The failed board read is logged before the request completes.').toBeTruthy()
-  const readID = failedRead!.readID
-  expect(typeof readID === 'string' && readID.length > 0, 'The failed read has a read ID.').toBe(true)
-  expect(playhouse.stored(failedRead!.storePath)).toBe(playhouse.stored(store))
-  expect(failedRead!.storeFileExists).toBe('true')
-  expect(typeof failedRead!.storeWALExists).toBe('string')
-  expect(typeof failedRead!.storeSHMExists).toBe('string')
-  expect(typeof failedRead!.errorDescription).toBe('string')
-  expect(typeof failedRead!.error0Domain).toBe('string')
-  expect(typeof failedRead!.error0Code).toBe('string')
-  expect(typeof failedRead!.error0UserInfoKeys).toBe('string')
-  expect(typeof failedRead!.error0UserInfoKeyCount).toBe('string')
-  expect(typeof failedRead!.error0UserInfo).toBe('string')
-  expect(failedRead!.schemaProbeResult).toBe('prepare-failed')
-  expect(failedRead!.schemaProbeSQLiteCode).toBe('1')
-  expect(String(failedRead!.schemaProbeSQLiteMessage)).toContain('no such column')
-  expect(String(failedRead!.schemaProbeSQLiteMessage)).toContain('progressLabel')
-  expect(events.some(event => event.event === 'persistence.read.started' && event.readID === readID
-    && playhouse.stored(String(event.storePath)) === playhouse.stored(store)), 'The error should correlate to its started store read.').toBe(true)
+    const failed = isolated.cliFailure('task', 'list')
+    expect(failed.ok, 'The bridge explicitly reports the isolated store failure.').toBe(false)
+    expect(failed.status, 'The isolated store read failure exits with status 1.').toBe(1)
+    const events = diagnosticEvents(join(failureDirectory, 'Diagnostics.jsonl'))
+    const failedRead = events.find(event => event.event === 'persistence.read.failed' && event.operation === 'BoardTaskManager.list')
+    expect(failedRead, 'The failed board read is logged before the request completes.').toBeTruthy()
+    const readID = failedRead!.readID
+    expect(typeof readID === 'string' && readID.length > 0, 'The failed read has a read ID.').toBe(true)
+    expect(playhouse.stored(failedRead!.storePath)).toBe(playhouse.stored(store))
+    expect(failedRead!.storeFileExists).toBe('true')
+    expect(typeof failedRead!.storeWALExists).toBe('string')
+    expect(typeof failedRead!.storeSHMExists).toBe('string')
+    expect(typeof failedRead!.errorDescription).toBe('string')
+    expect(typeof failedRead!.error0Domain).toBe('string')
+    expect(typeof failedRead!.error0Code).toBe('string')
+    expect(typeof failedRead!.error0UserInfoKeys).toBe('string')
+    expect(typeof failedRead!.error0UserInfoKeyCount).toBe('string')
+    expect(typeof failedRead!.error0UserInfo).toBe('string')
+    expect(failedRead!.schemaProbeResult).toBe('prepare-failed')
+    expect(failedRead!.schemaProbeSQLiteCode).toBe('1')
+    expect(String(failedRead!.schemaProbeSQLiteMessage)).toContain('no such column')
+    expect(String(failedRead!.schemaProbeSQLiteMessage)).toContain('progressLabel')
+    expect(events.some(event => event.event === 'persistence.read.started' && event.readID === readID
+      && playhouse.stored(String(event.storePath)) === playhouse.stored(store)), 'The error should correlate to its started store read.').toBe(true)
+  } finally {
+    await isolated.close()
+  }
   await expectWindowStillOnBoard(app, page, 'The normal app should stay open while the isolated bridge store fails.')
   await expect(page.getByTestId('board-title'), 'The normal app board should stay available while the isolated bridge store fails.').toBeVisible({ timeout: 5_000 })
   // The window's own store is untouched: its board still lists no task from the isolated store.

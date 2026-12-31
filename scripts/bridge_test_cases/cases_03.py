@@ -255,7 +255,7 @@ class BridgeTestCases03:
         root = Path(__file__).resolve().parent.parent
         # The app is the .app bundle on macOS, and on Linux the folder holding the app, CLI,
         # daemon and the playhouse-identity.json they read.
-        app = self.cli.parent if sys.platform.startswith("linux") else self.cli.parent.parent.parent
+        app = self.cli.parent if sys.platform.startswith("linux") else Path(os.environ["PLAYHOUSE_TEST_PACKAGE"]) if arguments.electron else self.cli.parent.parent.parent
         launch_contract = subprocess.run(
             ["python3", str(root / "scripts/check-app-launch-contract.py"), str(app), str(root), str(self.data_directory)],
             check=False,
@@ -382,22 +382,19 @@ class BridgeTestCases03:
             self.assertEqual(result.stdout, expected, f"Inherited {service!r} / {socket!r}")
             self.assertEqual("inherited from another Playhouse app" in result.stderr, ignored, result.stderr)
         run_script = (Path(script).parent / "run.sh").read_text(encoding="utf-8")
-        build_command, open_command = "pnpm build", "exec node_modules/.bin/electron ."
+        build_command, open_command = "pnpm build", 'exec "$runtime" .'
+        self.assertIn('runtime=node_modules/.bin/electron', run_script)
+        self.assertIn('bash ../scripts/dev-runtime-mac.sh', run_script)
         self.assertNotIn("--native", run_script)
         self.assertIn(f"playhouse_clear_inherited_bridge_overrides\n{open_command}", run_script,
                       "run.sh must clear inherited bridge overrides right before it opens the app.")
         self.assertIn(f'terminate_running_playhouse "now that the new build is ready"\nplayhouse_clear_inherited_bridge_overrides\n{open_command}', run_script,
-                      "run.sh must stop a daemon started from the previous build right before it opens the app.")
+                      "run.sh must stop the previous Electron app right before it opens the app.")
         self.assertLess(run_script.index(build_command), run_script.index('terminate_running_playhouse "now that the new build is ready"'),
                         "run.sh must stop the previous build's processes after the build finishes.")
         self.assertEqual(run_script.count("\nterminate_running_playhouse "), 1,
                          "run.sh must keep the running app open during the build and stop it only once, after the build.")
-        # The bridge daemon and CLI ship flat in Contents/MacOS and resolve
-        # their identity from this same Info.plist via `Bundle.main` (no
-        # separate XPC bundle/Info.plist to cross-check anymore); the service
-        # name is just that identifier plus ".bridge", matching
-        # `BridgeContract.serviceName(forApplication:)`.
-        # On Linux they read the identity scripts/app-profile.sh writes beside them instead.
+        # The package owns its CLI and the bridge service identity.
         if linux:
             identity = json.loads((self.cli.parent / "playhouse-identity.json").read_text(encoding="utf-8"))
             application_identifier = identity["applicationIdentifier"]
@@ -409,7 +406,10 @@ class BridgeTestCases03:
             self.assertEqual(self.assert_success(self.call_cli("version")[0])["bundleIdentifier"], application_identifier)
             self.assert_linux_profile_stores(script, (self.primary, linked))
         else:
-            app_info = plistlib.loads((self.cli.parent.parent / "Info.plist").read_bytes())
+            contents = Path(os.environ["PLAYHOUSE_TEST_PACKAGE"]) / "Contents" if arguments.electron else self.cli.parent.parent
+            app_info = plistlib.loads((contents / "Info.plist").read_bytes())
+            self.assertTrue((contents / "MacOS/playhouse-cli").is_file())
+            self.assertFalse((contents / "MacOS/playhouse-daemon").exists())
             application_identifier = app_info["CFBundleIdentifier"]
         self.assertEqual(arguments.service_name, application_identifier + ".bridge")
 

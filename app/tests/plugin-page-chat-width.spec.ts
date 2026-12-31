@@ -35,7 +35,9 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   const el = (id: string) => page.getByTestId(id)
   const box = async (id: string) => (await el(id).boundingBox())!
   const reply = () => page.locator('[data-testid^="assistant-message-"]').first()
-  const chatWidth = async () => (await box('plugin-page-chat')).width
+  // The layout stores integer CSS pixels. Bounding boxes include the page's opening transform.
+  const chatWidth = () => el('plugin-page-chat').evaluate((node: HTMLElement) => node.offsetWidth)
+  const savedWidth = () => page.evaluate(() => Number(localStorage.getItem('pluginPageChatWidth')))
   const listWidth = async () => (await box('conversation-todos')).width
   async function drag(id: string, distance: number) {
     const edge = await box(id), x = edge.x + edge.width / 2, y = edge.y + edge.height / 2
@@ -122,6 +124,7 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
 
   // The full view keeps its own state, and closing it returns to the pane's.
   const paneWidth = await chatWidth()
+  expect(await savedWidth()).toBe(paneWidth)
   await el('plugin-page-chat-expand').click()
   await expect(el('task-view-title')).toBeVisible()
   await expect(el('conversation-todos'), "Folding the pane's list leaves the full view's open.").toBeVisible({ timeout: 10_000 })
@@ -154,6 +157,7 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   await el('plugin-surface-close').click()
   await expect(el('plugin-page-chat')).toHaveCount(0)
   await openPage()
+  expect(await savedWidth()).toBe(paneWidth)
   expect(await chatWidth(), 'The page opens again with the same width.').toBe(paneWidth)
 
   // A narrower window narrows only what shows.

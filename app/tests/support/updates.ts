@@ -46,13 +46,10 @@ let packaged: string | undefined
  */
 export function packagedTestApp(): string {
   if (packaged) return packaged
-  const bin = process.env.PLAYHOUSE_BIN
-  if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory with playhouse-cli and playhouse-daemon')
   const identity = identityPrefix() + '.e2e.electron-packaged'
   const hash = createHash('sha256').update(identity).update(process.arch)
   for (const path of ['out', 'electron-builder.cjs', 'package.json']) digestTree(hash, join(electronRoot, path))
-  hash.update(readFileSync(join(repositoryRoot, 'scripts/write-scheduler-agent.py')))
-  for (const tool of ['playhouse-cli', 'playhouse-daemon']) hash.update(readFileSync(join(bin, tool)))
+  hash.update(readFileSync(join(electronRoot, 'playhouse-cli')))
   const key = hash.digest('hex').slice(0, 16)
   const app = join(builds, key, 'Playhouse.app')
   if (!existsSync(app)) {
@@ -137,9 +134,8 @@ export class UpdateFixtures {
    */
   async launchInstalled(app: string, environment: Record<string, string>): Promise<{ page: Page; port: number }> {
     // A packaged app always asks for a missing suggestions folder at launch, over the update button.
-    // Saved through its own command line, so the daemon it starts is the one the window then uses.
-    const saved = cliOf(this.playhouse, join(app, 'Contents/MacOS/playhouse-cli'), environment, 'settings', 'set-parent', this.playhouse.root)
-    expect(saved.status, `The suggestions folder is saved: ${JSON.stringify(saved.response)}`).toBe(0)
+    this.playhouse.cli('settings', 'set-parent', this.playhouse.root)
+    await this.playhouse.closeBootstrap()
     const port = await freePort()
     const executable = join(app, 'Contents/MacOS', readdirSync(join(app, 'Contents/MacOS')).find(name => name === 'Playhouse')!)
     const child = spawn(executable, [], {
@@ -148,7 +144,8 @@ export class UpdateFixtures {
     })
     this.launched.push({ child })
     this.executables.add(executable)
-    return { page: await this.attach(port), port }
+    const page = await this.attach(port)
+    return { page, port }
   }
 
   /** The board window of the app listening on a debugging port, once it answers. */

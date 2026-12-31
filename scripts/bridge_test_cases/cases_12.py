@@ -988,6 +988,11 @@ class BridgeTestCases12:
         inspected = self.assert_success(self.call_cli(
             "conversation", "subagent-history", task_id, "--activity", json.dumps(sandbox_review), extra_environment=env
         )[0])
+        child_methods = {event["method"] for event in self.diagnostic_events()
+                         if event.get("event") == "codex.rpc.request.started"
+                         and event.get("parameter.threadId") == sandbox_review["childThreadID"]}
+        self.assertTrue({"thread/read", "thread/turns/list", "thread/items/list"} <= child_methods)
+        self.assertNotIn("thread/resume", child_methods)
         self.assertTrue(
             any("found the required profile" in message["text"] for message in inspected["messages"]),
             "A fresh read-only subagent inspection should return the child conversation's stored content.",

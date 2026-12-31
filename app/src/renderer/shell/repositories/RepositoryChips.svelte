@@ -224,8 +224,10 @@
     const worktree = current ?? editing
     if (!worktree) return
     const branch = values.branch.trim()
-    let branchFrom = values.from.trim()
-    let mergeTarget = values.to.trim()
+    // The task can receive resolved defaults between opening the editor and saving.
+    // Only the field being edited should override the current worktree's values.
+    let branchFrom = (field === 'from' ? values.from : worktree.branchFrom || values.from).trim()
+    let mergeTarget = (field === 'to' ? values.to : worktree.mergeTarget ?? values.to).trim()
     const awaitsDefaults = worktree.isPending && (worktree.branchFrom === '' || worktree.mergeTarget === undefined)
     if (!branch || (!branchFrom && !awaitsDefaults)) {
       fail("Branch and merge-from values can't be empty.")

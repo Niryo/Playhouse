@@ -76,7 +76,7 @@ function ownResult(playhouse: Playhouse, cli: string, environment: Record<string
 }
 
 const CASE_OWN = 'test_update_installs_over_its_own_app_and_daemon'
-// case-contract: test_update_installs_over_its_own_app_and_daemon | The installed app's own command-line tool accepts its bundle with verify-bundle and refuses a copy changed after signing. Updating the app a request comes from, with no test target, stops that app's own bridge daemon on its private service and installs over it, so the app, its command-line tool and the next daemon on that service report the new version; a daemon another service started from the old bundle reports that it was replaced on disk and is retired by the next request, which starts one from the new bundle (the visible suite's sandboxed runner can't start a daemon itself, so only the headless suite starts one on another service). With the app's window running, the installer asks it to quit, the app quits by itself rather than being stopped, and the installer reopens the new version in the same data folder and bridge service, where it says it was updated and its What's new shows the release's notes, although its launch check found nothing newer and cleared the offer before the installer recorded the result; the headless suite runs no window, so nothing is reopened, and it makes that launch check from the command line before reading the notice.
+// case-contract: test_update_installs_over_its_own_app_and_daemon | The installed app's own command-line tool accepts its bundle with verify-bundle and refuses a copy changed after signing. Updating the app a request comes from, with no test target, stops that app's embedded worker on its private service and installs over it, so the app, its command-line tool and the next app process on that service report the new version; an app process another service started from the old bundle reports that it was replaced on disk and is retired by the next request, which starts one from the new bundle (the visible suite's sandboxed runner can't start a daemon itself, so only the headless suite starts one on another service). With the app's window running, the installer asks it to quit, the app quits by itself rather than being stopped, and the installer reopens the new version in the same data folder and bridge service, where it says it was updated and its What's new shows the release's notes, although its launch check found nothing newer and cleared the offer before the installer recorded the result; the headless suite runs no window, so nothing is reopened, and it makes that launch check from the command line before reading the notice.
 test('test_update_installs_over_its_own_app_and_daemon', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   const update = await updates.make()
@@ -114,7 +114,7 @@ test('test_update_installs_over_its_own_app_and_daemon', async ({ playhouse, upd
     const log = installerLog(playhouse)
     expect(log).toContain('asking the running app to quit')
     expect(log, 'The app should quit when the installer asks, not be stopped.').not.toContain("didn't quit")
-    expect(log).toContain(`stopping the bridge daemon (${daemonBefore})`)
+    expect(log).toContain(`stopping the app worker (${daemonBefore})`)
     expect(log).toContain(`opening ${withoutPrivate(update.installedApp)} on bridge service ${environment.PLAYHOUSE_BRIDGE_SERVICE_NAME}`)
     page = await updates.attach(port)
     await expect(notice(page), 'The reopened app should say it was updated.').toBeVisible({ timeout: 60_000 })
@@ -194,7 +194,7 @@ async function holdConnection(socketPath: string): Promise<Socket | undefined> {
  * rather than dropping them, the CLI and the window send them again to the daemon that follows,
  * and that daemon takes the agent back once.
  */
-async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port: number, environment: Record<string, string>, cli: string,
+async function expectAppExitHandsOver(playhouse: Playhouse, updates: UpdateFixtures, page: Page, port: number, environment: Record<string, string>, cli: string,
   provider: 'claude' | 'codex', agent: Record<string, unknown>, key: string | undefined) {
   const socketPath = environment.PLAYHOUSE_BRIDGE_SOCKET_PATH
   const daemon = ownResult(playhouse, cli, environment, 'daemon', 'info').processID as number
@@ -205,7 +205,7 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   openSettingsFromMenuBar(processListeningOn(port))
   const settingsWindow = () => page.context().pages().find(candidate => candidate.url().endsWith('#settings'))
   await expect.poll(() => settingsWindow() !== undefined, { timeout: 10_000, message: 'Settings did not open.' }).toBe(true)
-  const settings = settingsPage(settingsWindow()!)
+  let settings = settingsPage(settingsWindow()!)
   await expect(settings, 'Settings did not open.').toBeVisible({ timeout: 10_000 })
   const checkNow = settings.getByTestId('update-check-now-button')
   await expect(checkNow).toBeVisible({ timeout: 10_000 })
@@ -215,6 +215,8 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   const shutdownRequests = () => count('shutdown requested')
   const refusals = (command: string) => count(`refused ${command}: exiting`)
   const socketReleases = () => count('released the socket, exiting')
+  const retries = () => count('completed pending manual update.check')
+  const previousRetries = retries()
   const windowRefusals = refusals('update.check')
   // An open connection keeps the stopping daemon draining for its full two seconds.
   const holder = await holdConnection(socketPath)
@@ -246,12 +248,18 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   const stopped = await stopper.finish()
   expect(stopped.status).toBe(0)
   expect(stopped.response.ok).toBe(true)
+  page = await updates.attach(port)
+  await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 30_000 })
+  openSettingsFromMenuBar(processListeningOn(port))
+  await expect.poll(() => settingsWindow() !== undefined).toBe(true)
+  settings = settingsPage(settingsWindow()!)
   await expect.poll(() => {
     const checked = runningUpdateStatus(playhouse, environment, cli)?.lastCheckedAt
     return checked !== undefined && checked !== checkedBefore
   }, { timeout: 30_000, message: 'The window sends its refused check again, and the next daemon runs it.' }).toBe(true)
   // The window's own state behind Settings → Updates: the retried check's time, no error and
   // nothing on offer.
+  await expect.poll(retries).toBe(previousRetries + 1)
   let shown: Record<string, any> = {}
   await expect.poll(async () => {
     shown = await windowState()
@@ -271,6 +279,7 @@ async function expectDaemonExitHandsOver(playhouse: Playhouse, page: Page, port:
   await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
   expect(serviceAgent(playhouse, provider, environment.PLAYHOUSE_BRIDGE_SERVICE_NAME, key)?.manifest.process, 'The next daemon takes the same agent back.').toEqual(agent)
   expect(agentIsAlive(agent)).toBe(true)
+  return page
 }
 
 /** What explains a failed restart: the service's daemon log, the installer's log and the agents' manifests. */
@@ -356,7 +365,7 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
     }).toBe(true)
     expect(record.status, JSON.stringify(record)).toBe('installed')
     const log = installerLog(playhouse)
-    expect(log).toContain(`stopping the bridge daemon (${daemonBefore})`)
+    expect(log).toContain(`stopping the app worker (${daemonBefore})`)
     expect(log).toContain('asking the running app to quit')
     expect(log, 'The app should quit when the installer asks, not be stopped.').not.toContain("didn't quit")
     expect(log).toContain(`opening ${withoutPrivate(update.installedApp)} on bridge service ${service}`)
@@ -375,7 +384,7 @@ async function expectRestartNowKeepsTurnRunning(playhouse: Playhouse, updates: U
     expect(ownResult(playhouse, ownCLI, environment, 'task', 'get', taskID).status).toBe('In Progress')
     await attachScreenshot(page, CASE, `${provider}-reopened-as-0.2.0-with-the-agent-still-working`)
     await attachElementScreenshot(notice(page), CASE, `${provider}-reopened-updated-notice-close-up`)
-    await expectDaemonExitHandsOver(playhouse, page, port, environment, ownCLI, provider, agent, key)
+    page = await expectAppExitHandsOver(playhouse, updates, page, port, environment, ownCLI, provider, agent, key)
 
     touch(executable + '.reattach-release')
     await expect.poll(() => ownResult(playhouse, ownCLI, environment, 'task', 'get', taskID).status, { timeout: 40_000, message: 'The turn settles through its outcome.' })

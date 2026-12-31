@@ -331,8 +331,13 @@ class BridgeTestCases11:
         returned_queue, _ = self.call_cli("conversation", "queue-list", task_id)
         returned_item = next(item for item in self.assert_success(returned_queue) if item["id"] == missed_row_record["id"])
         self.assertEqual(returned_item["state"], "queued", "A missed queued-row steer from the CLI returns to the waiting queue before the targeted turn ends.")
-        targeted_release.write_text("Release targeted row delivery.\n", encoding="utf-8")
         self.finish_cli(targeted_row_process, targeted_row_command)
+        self.kill_daemon({"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)})
+        restored, _ = self.call_cli("conversation", "queue-list", task_id,
+                                    extra_environment={"PLAYHOUSE_E2E_CODEX_EXECUTABLE": str(executable)})
+        self.assertEqual(next(item["state"] for item in self.assert_success(restored)
+                              if item["id"] == missed_row_record["id"]), "queued")
+        targeted_release.write_text("Release targeted row delivery.\n", encoding="utf-8")
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             current_queue, _ = self.call_cli("conversation", "queue-list", task_id)

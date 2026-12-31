@@ -65,6 +65,7 @@ export class LiveSurface {
   reopen() {
     this.close()
     this.tree = null
+    this.commit = null
     this.ready = false
     this.open()
   }
@@ -73,7 +74,8 @@ export class LiveSurface {
     if (frame.type === 'plugin_surface_tree') {
       const { tree, commit, errors } = frame.payload
       if (tree) this.tree = share(this.tree ?? undefined, tree)
-      this.commit = commit
+      // Host replies and pointer events can publish a tree without a new render.
+      if (commit || !tree) this.commit = commit
       this.errors = errors
       this.ready = true
     } else if (frame.type === 'plugin_surface_host_call') {

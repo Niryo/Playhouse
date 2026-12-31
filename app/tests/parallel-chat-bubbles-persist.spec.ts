@@ -53,7 +53,6 @@ test('test_parallel_chat_bubbles_persist_across_restart', async ({ playhouse }) 
   }).toBe(true)
   await expect(bubbleButton(page, packingQuestion)).toBeVisible({ timeout: 10_000 })
   await attachScreenshot(page, CASE, 'parallel-bubbles-restart-1-before')
-  await app.close()
   await killDaemon(playhouse)
 
   app = await playhouse.launch()

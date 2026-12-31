@@ -213,11 +213,14 @@ export function modelPicker(b: TreeBuilder, picker: NonNullable<ComposerModel['m
     ], () => on.toggleModelPicker(), ['onPress']),
     b.node('Stack', { axis: 'v', spacing: 0, align: 'leading', padding: 13, paddingX: 5, fillWidth: true }, [
       ...list,
-      ...(on.refreshModels ? [b.node('Button', { testID: 'refresh-models', disabled: picker.refreshing, fillWidth: true }, [
-        b.node('Text', { text: picker.refreshing ? 'Refreshing…' : 'Refresh models', color: 'accent' })
-      ], () => on.refreshModels?.(), ['onPress'])] : []),
       b.node('Stack', { paddingY: 8, fillWidth: true }, [b.node('Divider', {})]),
-      b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: `${prefix}selected-model-effort` }),
+      b.node('Stack', { axis: 'h', fillWidth: true }, [
+        b.node('Text', { text: effortTitle?.label ?? picker.selectedEffort, size: 14, weight: 'medium', color: 'accent', testID: `${prefix}selected-model-effort` }),
+        b.node('Spacer'),
+        ...(on.refreshModels ? [b.node('Button', { testID: 'refresh-models', disabled: picker.refreshing }, [
+          b.node('Text', { text: picker.refreshing ? 'Refreshing…' : 'Refresh models', size: 12, color: 'accent' })
+        ], () => on.refreshModels?.(), ['onPress'])] : [])
+      ]),
       b.keyed(`${prefix}model-effort-slider`, 'StepSlider', { options: picker.effortChoices, selected: picker.selectedEffort, testID: `${prefix}model-effort-slider`, label: 'Model effort' },
         [], (_event, value) => { if (value !== undefined) on.selectEffort(value) }, ['onChange'])
     ])

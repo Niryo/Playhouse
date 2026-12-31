@@ -863,7 +863,11 @@ test('test_conversation_composer_rejects_blank_and_supports_live_turn_controls',
   expect(fallbackApplied!.titleSource).toBe('prompt-fallback')
   expect(JSON.stringify(failureTitleEvents).includes(failurePrompt), 'Title diagnostics must not include conversation text.').toBe(false)
 
-  // Queued follow-ups persist with the task and show again after reopening.
+  // A running turn drains its queue on completion. Title fallback happens
+  // during startup, so wait for the actual turn before testing the idle queue.
+  await expect.poll(() => playhouse.cli('conversation', 'runtime').activeTaskIDs, {
+    timeout: 30_000, message: 'The fallback-title turn should settle before queueing for the next turn.'
+  }).not.toContain(failureTaskID)
   const queuedText = 'Follow up after the next turn.'
   playhouse.cli('conversation', 'queue', failureTaskID, '--message', queuedText)
   const reloadedQueue = playhouse.cli<any[]>('conversation', 'queue-list', failureTaskID)

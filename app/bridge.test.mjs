@@ -176,11 +176,9 @@ test('monitor results are narrowed for the renderer', async () => {
   assert.equal(monitorResult('remove', {}), null)
 })
 
-test('the monitor editor offers every app event the daemon names (PlayhouseEventName.names)', async () => {
+test('the monitor editor offers every app event the core supports', async () => {
   const { readFileSync } = await import('node:fs')
-  const swift = readFileSync(new URL('../Playhouse/Core/Events/PlayhouseEventName.swift', import.meta.url), 'utf8')
-  const constants = Object.fromEntries([...swift.matchAll(/static let (\w+) = "([^"]+)"/g)].map(match => [match[1], match[2]]))
-  const order = swift.match(/static let names = \[([^\]]+)\]/)[1].split(',').map(name => constants[name.trim()])
+  const { default: order } = await import('./src/main/core/event-names.cjs')
   const renderer = readFileSync(new URL('./src/renderer/shell/monitors/model.ts', import.meta.url), 'utf8')
   const offered = [...renderer.match(/export const appEvents = \[([^\]]+)\]/)[1].matchAll(/'([^']+)'/g)].map(match => match[1])
   assert.deepEqual(offered, order)
