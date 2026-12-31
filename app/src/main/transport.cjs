@@ -7,7 +7,7 @@ const maxFrame = 64 * 1024 * 1024
  * preserve error codes, IDs and structured results.
  * @param {string} socket
  * @param {{id:string, version:number, command:string, [key:string]:unknown}} request
- * @param {{timeout:number, connected?:()=>void, event?:(value:any)=>void|Promise<void>}} options
+ * @param {{timeout:number, acceptPeer?:(socket:any)=>boolean, connected?:()=>void, event?:(value:any)=>void|Promise<void>}} options
  * @returns {Promise<any>}
  */
 function exchange(socket, request, options) {
@@ -21,6 +21,11 @@ function exchange(socket, request, options) {
     client.on('close', () => reject(Error('Bridge closed')))
     client.setTimeout(options.timeout, () => client.destroy(Error('Bridge timeout')))
     client.on('connect', () => {
+      if (options.acceptPeer) {
+        try {
+          if (!options.acceptPeer(client)) return client.destroy(Error('Another Playhouse app is using this socket.'))
+        } catch (error) { client.destroy(); reject(error); return }
+      }
       client.write(Buffer.concat([header, payload]))
       if (options.connected) {
         client.setTimeout(0)

@@ -189,6 +189,11 @@ async function dispatch(runtime, command, args, event) {
     fail('update_location', error)
   }
   const folder = path.join(profile.request.dataDirectory, 'Updates')
+  // Swift's installer rolls back unless the mounted board confirms its build.
+  if (process.platform === 'darwin' && command === 'update.launched' &&
+      config.app === profile.applicationPath && /^\d+$/.test(runtime.identity.build)) {
+    write(path.join(folder, 'launched-' + runtime.identity.build), config.version)
+  }
   const file = path.join(folder, 'state.json')
   const record = path.join(folder, 'last-install.json')
   const state = read(file)

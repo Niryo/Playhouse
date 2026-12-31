@@ -1189,7 +1189,7 @@
   },
   {
     "id": "test_update_install_replaces_app_cli_and_daemon",
-    "expectation": "Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task. the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date."
+    "expectation": "Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task and edits its draft. The staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date."
   },
   {
     "id": "test_update_notice_keeps_notes_from_older_installer",

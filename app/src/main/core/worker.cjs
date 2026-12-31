@@ -24,10 +24,44 @@ function open(profile) {
     return failed
   }
 }
-const runtime = open(workerData)
-const listening = listen(workerData, runtime)
+// A Finder replacement can leave the Swift service holding the store.
+async function retireLegacy(profile) {
+  if (process.platform !== 'darwin' || profile.test || !profile.applicationPath || profile.bundleIdentifier !== 'com.playhouse.app') return
+  const fs = require('node:fs')
+  const file = fs.lstatSync(profile.socket, { throwIfNoEntry: false })
+  if (!file?.isSocket() || file.uid !== process.getuid()) return
+  const { exchange } = require('../transport.cjs')
+  let response
+  try {
+    response = await exchange(profile.socket, {
+      id: require('node:crypto').randomUUID().toUpperCase(), version: 1, command: 'daemon.shutdown',
+      arguments: {}, environment: {}, client: 'cli'
+    }, { timeout: 5000, acceptPeer: socket => require('./peer.node')(socket._handle.fd, 'legacy-daemon') })
+  } catch (error) {
+    if (['ENOENT', 'ECONNREFUSED'].includes(error.code)) return
+    throw error
+  }
+  const pid = response.result?.processID
+  if (!response.ok || !Number.isSafeInteger(pid) || pid <= 1) throw Error('Legacy daemon refused shutdown.')
+  for (let retry = 0; retry < 200; retry++) {
+    try { process.kill(pid, 0) }
+    catch (error) {
+      if (error.code === 'ESRCH') return
+      throw error
+    }
+    await require('node:timers/promises').setTimeout(50)
+  }
+  throw Error('Legacy daemon did not exit.')
+
+}
+
+let runtime
+const listening = retireLegacy(workerData).then(() => {
+  runtime = open(workerData)
+  return listen(workerData, runtime)
+})
 parentPort.on('message', async message => {
-  if (message.installError) runtime.installFailed?.(message.installError)
+  if (message.installError) runtime?.installFailed?.(message.installError)
   if (message !== 'close') return
   const close = await listening
   await close()
