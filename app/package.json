@@ -35,7 +35,7 @@
     "esbuild": "^0.28.2",
     "markdown-it": "^14.3.3",
     "monaco-editor": "0.55.1",
-    "pdfjs-dist": "^5.7.284",
+    "pdfjs-dist": "^6.2.108",
     "playwright": "^1.66.0",
     "quickjs-emscripten-core": "^0.32.0",
     "shiki": "^3.23.0",
