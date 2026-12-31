@@ -70,6 +70,7 @@ module.exports = {
     extraResources: [{ from, to: 'bin', filter }]
   },
   mac: {
+    electronLanguages: ['en'],
     target: ['zip', 'dmg'],
     identity: process.env.PLAYHOUSE_ELECTRON_SIGNING_IDENTITY || '-',
     // Hardened runtime needs notarization, which these self-signed releases don't have (see
