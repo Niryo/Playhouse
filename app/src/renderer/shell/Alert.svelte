@@ -75,5 +75,4 @@
   :global(.ph-alert-button.primary) { background: var(--ph-control-accent); color: var(--ph-color-on-accent); }
   :global(.ph-alert-button.destructive) { background: color-mix(in srgb, var(--ph-control-red) 24%, transparent); color: var(--ph-control-red); }
   :global(.ph-alert-button.primary.destructive) { background: var(--ph-control-red); color: var(--ph-color-on-accent); }
-  :global(.ph-alert-button:focus) { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>
