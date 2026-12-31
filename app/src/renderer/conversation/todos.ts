@@ -5,20 +5,20 @@ import { TreeBuilder } from '../shell/board/model'
 /** TaskTodoWindow.defaultLimit: the most todos the conversation shows at once. */
 export const todoLimit = 12
 /** TaskTodosLayout: the list's default width and limits, and where it sits from the transcript's leading edge. */
-export const todosWidth = 260
-const minimumTodosWidth = 120, maximumTodosWidth = 560
+const todosWidth = 260
+const minimumTodosWidth = 140
 /** The messages beside the list keep at least this much, inside the transcript's padding. */
-const minimumMessageWidth = 180
+const minimumMessageWidth = 200
 export const todosLeading = 12
 const todosGap = 12
 /** ChatPageAnchorsLayout: the transcript's centered column and the padding inside it. */
 export const transcriptMaxWidth = 820
 export const transcriptPadding = 28
 
-/** The width to show beside a transcript this wide; a narrow one narrows what shows, not what is saved. */
-export function shownTodosWidth(saved: number, transcriptWidth: number): number {
+/** Release the entire inset once the list would be too narrow to read. */
+export function shownTodosWidth(transcriptWidth: number): number {
   const room = transcriptWidth - todosLeading - todosGap - transcriptPadding - minimumMessageWidth
-  return Math.round(Math.min(Math.max(saved, minimumTodosWidth), Math.max(minimumTodosWidth, Math.min(maximumTodosWidth, room))))
+  return room < minimumTodosWidth ? 0 : Math.min(todosWidth, room)
 }
 /** How far right of the transcript's edge its rows must start to clear the list. */
 export const todosClearance = (width: number) => todosLeading + width + todosGap
@@ -99,38 +99,4 @@ export function todosTree(todos: TaskTodo[], width: number): PluginNode {
     axis: 'v', spacing: 16, align: 'leading', group: true,
     testID: 'conversation-todos', label: `Todos, ${done} of ${todos.length} done`, value: `${done}/${todos.length}`, width
   }, rows)
-}
-
-export type ControlTree = { tree: PluginNode; builder: TreeBuilder }
-
-/** The button above the list, which folds it away. */
-export function todosCollapseTree(collapse: () => void): ControlTree {
-  const b = new TreeBuilder()
-  const icon = b.node('Stack', { width: 20, height: 20 }, [b.node('Icon', { name: 'chevron.left', size: 11, weight: 'semibold', color: 'secondary' })])
-  const tree = b.keyed('conversation-todos-collapse', 'Button', { testID: 'conversation-todos-collapse', label: 'Hide todos', help: 'Hide the todos' }, [icon], collapse, ['onPress'])
-  return { tree, builder: b }
-}
-
-/** The folded list: its progress in a small control that opens it again. */
-export function todosExpandTree(todos: TaskTodo[], expand: () => void): ControlTree {
-  const b = new TreeBuilder()
-  const done = todos.filter(isDone).length
-  const content = b.node('Stack', { axis: 'h', spacing: 5, fill: 'panel', capsule: true, stroke: 'secondary', strokeOpacity: 0.3, height: 20, paddingX: 9 }, [
-    b.node('Icon', { name: 'checkmark', size: 9, weight: 'bold', color: 'secondary' }),
-    b.node('Text', { text: `${done}/${todos.length}`, size: 12, weight: 'medium', color: 'text', monospacedDigits: true }),
-    b.node('Icon', { name: 'chevron.right', size: 9, weight: 'semibold', color: 'secondary' })
-  ])
-  const tree = b.keyed('conversation-todos-expand', 'Button', {
-    testID: 'conversation-todos-expand', label: `Show todos, ${done} of ${todos.length} done`, value: `${done}/${todos.length}`, help: 'Show the todos'
-  }, [content], expand, ['onPress'])
-  return { tree, builder: b }
-}
-
-/** The list's trailing edge, which drags its width. */
-export function todosResizeTree(width: number, drag: (translation: number) => void, end: () => void): ControlTree {
-  const b = new TreeBuilder()
-  const tree = b.keyed('conversation-todos-resize-handle', 'ResizeHandle', {
-    testID: 'conversation-todos-resize-handle', label: 'Resize todos', value: `${width} points`, width: 10, fillHeight: true
-  }, [], (event, value) => { if (event === 'onDrag') drag(Number(value ?? 0)); else if (event === 'onDragEnd') end() }, ['onDrag', 'onDragEnd'])
-  return { tree, builder: b }
 }
