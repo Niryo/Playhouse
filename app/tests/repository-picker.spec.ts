@@ -1,4 +1,5 @@
-import { unlinkSync, writeFileSync } from 'node:fs'
+import { git } from './support/git'
+import { mkdtempSync, realpathSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Locator, Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
@@ -529,10 +530,22 @@ test('test_repository_suggestions_skip_nested_repositories_and_symlinks', async 
 })
 
 const REMEMBERS = 'test_new_task_remembers_last_selected_repositories'
-// case-contract: test_new_task_remembers_last_selected_repositories | The CLI reads and writes ordered last-selected repositories across fresh XPC connections; repository batches prepare managed worktrees in order, use task-title-derived branches and main/main merge settings, and set the active task roots to those worktrees. The selected source repository list remains saved and applies to subsequent tasks. Invalid repository paths are rejected without changing the saved preference. In the UI, a new conversation automatically attaches saved repositories in order while the picker stays closed and the composer remains focused; while they are still attaching, its empty-state heading already names them and offers no add-repository prompt, and attaching them runs no Git, leaving their branch-from and merge target undecided. Opening the picker and choosing another suggestion adds it to the ordered context and saved selection for subsequent conversations. Each saved selection also feeds a newest-first recent repository history of up to twenty repositories that keeps repositories after they are removed from the selection; the task repository recent command lists those that still exist and are not attached to the task, and rejects an unknown task. In the UI, attached repositories appear as large chips carrying a remove badge and the header shows no suggestion chips; removing a repository through its badge makes the add-repository picker list it under Recent before anything is typed, clicking it adds it back to the task and saved selection, and typing a query replaces the recent list with the regular search suggestions.
+// case-contract: test_new_task_remembers_last_selected_repositories | The CLI reads and writes ordered last-selected repositories across fresh XPC connections; repository batches prepare managed worktrees in order, use task-title-derived branches and main/main merge settings, and set the active task roots to those worktrees. The selected source repository list remains saved and applies to subsequent tasks. Invalid repository paths are rejected without changing the saved preference. In the UI, a new conversation automatically attaches saved repositories in order while the picker stays closed and the composer remains focused; while they are still attaching, its empty-state heading already names them and offers no add-repository prompt, and attaching them runs no Git, leaving their branch-from and merge target undecided. Opening the picker and choosing another suggestion adds it to the ordered context and saved selection for subsequent conversations. Each saved selection also feeds a newest-first recent repository history of up to twenty repositories that keeps repositories after they are removed from the selection; the task repository recent command lists those that still exist and are not attached to the task, and rejects an unknown task. In the UI, attached repositories appear as large chips carrying a remove badge and the header shows no suggestion chips; removing a repository through its badge makes the add-repository picker list it under Recent in a row spanning the list width before anything is typed, clicking it adds it back to the task and saved selection, and typing a query replaces the recent list with the regular search suggestions.
 test('test_new_task_remembers_last_selected_repositories', async ({ playhouse }) => {
   test.setTimeout(180_000)
-  const fixture = repositoryFixture(playhouse)
+  // A long fixture path would fill the row even with content-sized buttons.
+  const root = realpathSync(mkdtempSync('/tmp/ph-'))
+  try {
+    const fixture = repositoryFixture(playhouse)
+    const primary = join(root, 'primary')
+    git(root, 'clone', fixture.primary, primary)
+    await checkRememberedRepositories(playhouse, { ...fixture, primary })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+async function checkRememberedRepositories(playhouse: Playhouse, fixture: RepositoryFixture) {
   const page = await launch(playhouse, fixture)
   const el = (id: string) => page.getByTestId(id)
   playhouse.cli('settings', 'set-last-repositories', '--repo', fixture.secondary, '--repo', fixture.primary)
@@ -632,6 +645,8 @@ test('test_new_task_remembers_last_selected_repositories', async ({ playhouse })
   await expect(recentHeader, 'Before typing, the picker should list recent repositories.').toBeVisible({ timeout: 5_000 })
   await expect(recentPrimary).toBeVisible()
   await expect(recentAlternate).toBeVisible()
+  expect((await box(recentPrimary)).width).toBeCloseTo((await box(el('conversation-repository-list'))).width, 0)
+  await attachElementScreenshot(el('conversation-repository-picker'), REMEMBERS, 'recent-row-width')
   expect((await box(recentPrimary)).y, 'Recent repositories should be ordered newest first.').toBeLessThan((await box(recentAlternate)).y)
   await expect(el('conversation-repository-recent-secondary'), 'An attached repository is not offered again.').toHaveCount(0)
   await expect(el('conversation-repository-suggestion-changes'), 'The search suggestions wait until something is typed.').toHaveCount(0)
@@ -667,7 +682,7 @@ test('test_new_task_remembers_last_selected_repositories', async ({ playhouse })
   await attachScreenshot(page, REMEMBERS, 'new-conversation-restores-and-remembers-repository-choices')
   await el('back-to-board-button').click()
   await expect(el('board-title')).toBeVisible({ timeout: 10_000 })
-})
+}
 
 const ATOMIC = 'test_new_task_repository_restore_is_atomic_on_invalid_default'
 // case-contract: test_new_task_repository_restore_is_atomic_on_invalid_default | Applying an ordered repository batch with a valid repository followed by an empty Git repository fails without mutation: the CLI reports invalid_argument and fresh reads show no repository attachments or workspace roots; New Task automatically applies saved repositories; an invalid batch shows an error, attaches neither repository, keeps roots empty, preserves the saved order, and leaves the picker closed by default.

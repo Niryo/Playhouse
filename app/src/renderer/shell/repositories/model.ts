@@ -326,8 +326,8 @@ function pickerRow(b: TreeBuilder, model: PickerModel, path: string, highlighted
   const target = highlighted ? model.keyboardTarget : undefined
   const press = (run: () => void) => (event: string) => { if (event === 'onPress') run() }
   // The inset keeps the buttons clear of the list's overlay scroller.
-  return b.node('Overlay', { align: 'trailing', offsetX: -16, revealOnHover: target === undefined }, [
-    b.node('Button', { testID: id, help: `Add ${name} alongside the selected repositories` }, [
+  return b.node('Overlay', { fillWidth: true, align: 'trailing', offsetX: -16, revealOnHover: target === undefined }, [
+    b.node('Button', { fillWidth: true, testID: id, help: `Add ${name} alongside the selected repositories` }, [
       b.node('Panel', { fill: 'accent', fillOpacity: highlighted ? 0.16 : 0, cornerRadius: 5, fillWidth: true, padding: 7 }, [
         // The spacer keeps the text clear of the buttons the hover reveals.
         b.node('Stack', { axis: 'h', spacing: 0 }, [
