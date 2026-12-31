@@ -982,7 +982,8 @@ def write_prompt_suggestion():
     if argument("--resume"):
         write({"type": "prompt_suggestion", "suggestion": "Other session", "session_id": "other"})
     time.sleep(0.3)
-    write({"type": "prompt_suggestion", "suggestion": NATIVE_PROMPT_SUGGESTION,
+    custom = Path(str(sys.argv[0]) + ".suggestion")
+    write({"type": "prompt_suggestion", "suggestion": custom.read_text() if custom.exists() else NATIVE_PROMPT_SUGGESTION,
            "uuid": f"fixture-suggestion-{time.time_ns()}", "session_id": argument("--session-id") or argument("--resume")})
 
 

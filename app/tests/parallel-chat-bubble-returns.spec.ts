@@ -42,10 +42,12 @@ const pastaAnswer = 'Cacio e pepe takes fifteen minutes.'
 const tacoPrompt = 'Suggest a quick taco breakfast.'
 const tacoAnswer = 'Egg tacos take five minutes.'
 
-// case-contract: test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder | The standalone chat can ask a question in parallel: the CLI's chat bubble send, and in the chat the Send in parallel button beside Send, put the message on a new page of its own that runs in a parallel bubble, its own conversation with a fresh provider session that opens like a New page turn, while the chat itself stays free: a message sent in the chat while the bubble answers runs and finishes there at once. chat bubble list reports the bubble with its question, whether it is still answering, and the chat's turn that was last when it was sent; in the app the bubble floats out of the chat sidebar's right edge, below the board header, showing its question and a spinner, and the chat shows a small placeholder with the question where the bubble's page will return. Once answered, the bubble shows it is done and opens into a larger view of its own conversation, where a follow-up continues the bubble's page in the same provider session. Closing it removes the bubble and its placeholder and inserts the bubble's page, all its turns together, into the chat at that spot, keeping the chat's order by time without splitting a page: right after the turn that was last when it was sent, unless the chat went on with that turn's page, in which case it returns above that page, and never at or after the chat's current page. So a bubble sent on the current page returns above it, a bubble whose page the chat went on with and then left for a new page returns above that earlier page, and a bubble sent at the end of a page the chat then left returns between the two. The returned page belongs to the chat, is listed among the chat's pages in that place, its messages are filed on it, the page labels show it there and jumping to its label shows its window. Bubbles, placement and the merge are Playhouse-owned, and the bubble's turns run through the standalone chat's provider-neutral New page path, so one representative provider (Claude) covers the case. The standalone chat shows a native Claude suggestion. Its parallel bubble omits --prompt-suggestions. Parallel send consumes recalled pages and includes their messages in the bubble only.
+// case-contract: test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder | The standalone chat can ask a question in parallel: the CLI's chat bubble send, and in the chat the Send in parallel button beside Send, put the message on a new page of its own that runs in a parallel bubble, its own conversation with a fresh provider session that opens like a New page turn, while the chat itself stays free: a message sent in the chat while the bubble answers runs and finishes there at once. chat bubble list reports the bubble with its question, whether it is still answering, and the chat's turn that was last when it was sent; in the app the bubble floats out of the chat sidebar's right edge, below the board header, showing its question and a spinner, and the chat shows a small placeholder with the question where the bubble's page will return. Once answered, the bubble shows it is done and opens into a larger view of its own conversation, where a follow-up continues the bubble's page in the same provider session. Closing it removes the bubble and its placeholder and inserts the bubble's page, all its turns together, into the chat at that spot, keeping the chat's order by time without splitting a page: right after the turn that was last when it was sent, unless the chat went on with that turn's page, in which case it returns above that page, and never at or after the chat's current page. So a bubble sent on the current page returns above it, a bubble whose page the chat went on with and then left for a new page returns above that earlier page, and a bubble sent at the end of a page the chat then left returns between the two. The returned page belongs to the chat, is listed among the chat's pages in that place, its messages are filed on it, the page labels show it there and jumping to its label shows its window. Bubbles, placement and the merge are Playhouse-owned, and the bubble's turns run through the standalone chat's provider-neutral New page path, so one representative provider (Claude) covers the case. The standalone chat wraps a long native Claude suggestion onto two lines with the send arrow and edit button inside the chip. Its parallel bubble omits --prompt-suggestions. Parallel send consumes recalled pages and includes their messages in the bubble only.
 test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', async ({ playhouse }) => {
   test.setTimeout(420_000) // Nine Claude turns, three bubbles and their returns.
   const executable = playhouse.claudeFixture('claude-fixture-ui-parallel-bubbles')
+  const longPrompt = 'Investigate why the new instances failed their health checks.'
+  writeFileSync(executable + '.suggestion', longPrompt)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
   playhouse.cli('settings', 'set-default-provider', 'claude')
   playhouse.cli('settings', 'clear-parent')
@@ -87,11 +89,23 @@ test('test_parallel_chat_bubble_runs_alongside_and_returns_to_its_placeholder', 
 
   await sendInChat(jupiterPrompt, [jupiterPrompt, jupiterAnswer])
   const suggestionChip = chatElement(page, 'prompt-suggestion-chip')
-  await expect(suggestionChip, 'The suggestion Run the fixture tests next should show above the composer.')
-    .toHaveAttribute('aria-label', /Run the fixture tests next/, { timeout: 40_000 })
+  await expect(suggestionChip).toHaveAttribute('aria-label', 'Send suggested prompt: ' + longPrompt, { timeout: 40_000 })
+  const label = chatElement(page, 'prompt-suggestion-text')
+  await expect(label).toHaveText(longPrompt)
+  expect(await label.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeCloseTo(2, 1)
+  const chipPanel = suggestionChip.locator('xpath=ancestor::*[@data-atom="Panel"][1]')
+  const bounds = await box(chipPanel)
+  const arrow = await box(chatElement(page, 'prompt-suggestion-send-icon'))
+  const edit = await box(chatElement(page, 'prompt-suggestion-edit-button'))
+  const sidebarFrame = await box(chatSidebar(page))
+  if (!bounds || !arrow || !edit || !sidebarFrame) throw new Error("Missing suggestion controls or sidebar")
+  expect(bounds.x).toBeGreaterThanOrEqual(sidebarFrame.x)
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(sidebarFrame.x + sidebarFrame.width)
+  expect(arrow.x + arrow.width).toBeLessThanOrEqual(edit.x)
+  expect(edit.x + edit.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1)
   expect(playhouse.cli('conversation', 'suggestion', chatID)?.source, 'The standalone chat keeps a native Claude suggestion.').toBe('native')
   await attachScreenshot(page, CASE, 'Standalone Claude suggestion')
-  await attachElementScreenshot(suggestionChip, CASE, 'Standalone suggestion chip')
+  await attachElementScreenshot(chipPanel, CASE, 'Standalone suggestion chip')
   const jupiterPageID: string = chatStatus(playhouse).activePage.id
   const firstJupiterTurn: string = (playhouse.cli('conversation', 'history', chatID).messages as any[]).at(-1).turnID
   expect(firstJupiterTurn).toBeTruthy()
