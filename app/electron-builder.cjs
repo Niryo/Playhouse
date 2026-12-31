@@ -30,7 +30,9 @@ module.exports = {
   extraMetadata: { version, playhousePrimary: primary, ...(testIdentity ? { playhouse: { testIdentity } } : {}) },
   icon: resolve('../Playhouse/Assets.xcassets/AppIcon.appiconset/AppIcon.png'),
   // The atom snapshot canvas is a development tool, not part of the app.
-  files: ['out/main/**', 'out/preload/**', 'out/renderer/**', '!out/renderer/snapshot.html', '!out/renderer/assets/snapshot-*'],
+  files: ['out/main/**', 'out/preload/**', 'out/renderer/**', '!out/renderer/snapshot.html', '!out/renderer/assets/snapshot-*',
+    // Neither macOS nor Linux uses the Windows terminal backend.
+    '!node_modules/node-pty/prebuilds/win32-*/**', '!node_modules/node-pty/deps/winpty/**'],
   // The terminal's node-pty runs its native addon and macOS spawn helper from real files.
   asarUnpack: ['node_modules/node-pty/**'],
   extraResources: [
