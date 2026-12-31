@@ -457,6 +457,9 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await expect(sheet.locator('input:focus, button:focus')).toHaveCount(1)
     expect(await sheet.evaluate(node => {
       const active = node.querySelector(':focus')!
+      if (active.matches('button')) {
+        return getComputedStyle(active).outlineStyle === (active.matches(':focus-visible') ? 'solid' : 'none')
+      }
       return getComputedStyle(active).outlineStyle === 'solid' || getComputedStyle(active.closest('label') ?? active).boxShadow !== 'none'
     })).toBe(true)
     await expect(sheet).toHaveCSS('border-radius', '24px')
