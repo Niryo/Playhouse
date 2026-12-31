@@ -232,9 +232,9 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const anchor = disclosureAnchor(shown, turnID, continuing)
   const activeResponse = input.responding && !hasCompletedAssistantResponse(shown)
   const shownIndex = new Map(shown.map((message, index) => [message.id, index]))
-  const allIndex = new Map(input.messages.map((message, index) => [message.id, index]))
+  const allIndex = shown === input.messages ? shownIndex : new Map(input.messages.map((message, index) => [message.id, index]))
 
-  /** The nearest shown message at or after `id` (a folded commentary anchors on the next shown one). */
+  /** The nearest shown message at or before `id` (folded commentary uses the preceding shown row). */
   const nearestShown = (id: string | undefined): string | undefined => {
     if (!id) return undefined
     if (shownIndex.has(id)) return id
@@ -306,7 +306,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const boundaries = new Map<string, Boundary[]>()
   const leading: Boundary[] = []
   for (const boundary of input.providerBoundaries) {
-    const key = boundaryAnchor(boundary.afterMessageID, shown, input.messages, allIndex)
+    const key = nearestShown(boundary.afterMessageID)
     if (key) {
       const list = boundaries.get(key)
       if (list) list.push(boundary)
@@ -325,7 +325,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
       if (input.earlierCount === 0) leadingGoals.push(entry)
       continue
     }
-    const key = boundaryAnchor(entry.afterMessageID, shown, input.messages, allIndex)
+    const key = nearestShown(entry.afterMessageID)
     if (key) goals.set(key, [...(goals.get(key) ?? []), entry])
   }
 
@@ -387,16 +387,6 @@ function compactionAnchor(activity: ConversationActivity, messages: Conversation
     }
   }
   return best?.id
-}
-
-/** A boundary sits after its message, under the nearest shown message at or after it. */
-function boundaryAnchor(afterID: string | undefined, shown: ConversationMessage[], all: ConversationMessage[], allIndex: Map<string, number>) {
-  if (!afterID) return undefined
-  const from = allIndex.get(afterID)
-  if (from === undefined) return shown[0]?.id === undefined ? undefined : undefined
-  const shownIDs = new Set(shown.map(message => message.id))
-  for (let index = from; index >= 0; index--) if (shownIDs.has(all[index].id)) return all[index].id
-  return undefined
 }
 
 /** TokenUsageHeatmap.compact. */
