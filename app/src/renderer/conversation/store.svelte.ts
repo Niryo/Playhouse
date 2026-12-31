@@ -878,6 +878,7 @@ export class TranscriptStore {
     clearTimeout(this.refreshTimer)
     clearTimeout(this.historyTimer)
     this.historyTimer = undefined
+    if (mounted.delete(this)) trimRecent()
   }
 
   dispose() {
@@ -891,6 +892,8 @@ export class TranscriptStore {
 /** The transcripts of recently opened conversations, newest last (the native window keeps their history). */
 const recent = new Map<string, TranscriptStore>()
 const recentLimit = 8
+// A covered chat still owns its transcript and runtime subscription until its view closes.
+const mounted = new Set<TranscriptStore>()
 
 /**
  * A store owned by its own effect root rather than the component that first opened it, so its
@@ -909,12 +912,18 @@ export function transcriptFor(taskID: string): TranscriptStore {
   recent.delete(taskID)
   const store = cached ?? owned(taskID)
   recent.set(taskID, store)
+  mounted.add(store)
+  trimRecent()
+  return store
+}
+
+function trimRecent() {
   for (const [id, old] of recent) {
     if (recent.size <= recentLimit) break
+    if (mounted.has(old)) continue
     recent.delete(id)
     old.dispose()
   }
-  return store
 }
 
 /** The turn of the last message that has one. */

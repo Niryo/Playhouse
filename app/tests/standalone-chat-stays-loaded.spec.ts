@@ -20,7 +20,7 @@ import { historyReads } from './support/transcript'
 const CASE = 'test_standalone_chat_stays_loaded_behind_open_task'
 const cmd = process.platform === 'linux' ? 'Control' : 'Meta'
 
-// case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. Opening the task doesn't rebuild the covered board as a whole, nor does a task added while it is covered (macOS records no board.built_while_covered), and the board's shortcuts are off as if it were gone: the Done archive's opens no archive, then or on going back; going back shows the added task's card, and fresh CLI task lists include it beside the covering task. Going back tears the task's conversation down once, after the board shows (its composer records disappeared once, and not before). A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
+// case-contract: test_standalone_chat_stays_loaded_behind_open_task | With the standalone chat sidebar open on a chat longer than one history window (the CLI's newest window holds 80 of its 100 messages, with 20 earlier), scrolled up so its earlier messages have loaded, opening a board task hides the chat behind the task's conversation instead of removing it: it is invisible, unclickable and out of accessibility, so only the task's transcript and composer are found (the board behind the task is out of accessibility too: its task card isn't found), and typing goes to the task's composer, never the hidden chat's. Going back to the board shows its cards again and the chat at once with the same rendered messages and scroll position, never Loading conversation history, because it was neither rebuilt nor read again. Opening the task doesn't rebuild the covered board as a whole, nor does a task added while it is covered (macOS records no board.built_while_covered), and the board's shortcuts are off as if it were gone: the Done archive's opens no archive, then or on going back; going back shows the added task's card, and fresh CLI task lists include it beside the covering task. Going back tears the task's conversation down once, after the board shows (its composer records disappeared once, and not before). A chat turn that completes while a task is open lands in the chat's history, not the task's (the chat's newest window ends with its reply and the task's history stays empty), and shows in the chat on going back. Fresh CLI task lists still include the board task and exclude the standalone chat. After visits to eight distinct tasks, Enter in the still-mounted chat shows the new prompt and reply without reopening, and history records both. Keeping the chat mounted is Playhouse-owned presentation shared by Claude and Codex, so one representative provider (Claude) covers the case.
 test('test_standalone_chat_stays_loaded_behind_open_task', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-chat-behind-task')
@@ -149,4 +149,20 @@ test('test_standalone_chat_stays_loaded_behind_open_task', async ({ playhouse })
   expect(newest?.text, "The chat's newest window ends with its reply.").toBe('Late tide reply 1.')
   expect(playhouse.tasks().map(task => task.id)).not.toContain(chatID)
   await attachScreenshot(page, CASE, 'Chat shows the reply that completed behind the task')
+
+  // The original task and seven more fill the recent transcript cache even without the chat.
+  for (let i = 1; i <= 7; i++) {
+    const id = playhouse.cli('task', 'create', '--title', `Visit ${i}`, '--prompt', fixtureTaskPrompt).id
+    await page.getByTestId(`task-card-${id}`).click({ position: { x: 24, y: 14 } })
+    await expect(page.getByTestId('task-conversation')).toBeVisible()
+    await page.getByTestId('back-to-board-button').click()
+    await expect(sidebar).toBeVisible()
+  }
+  expect(await sidebar.evaluate(element => (element as any).__playhouseMounted)).toBe('chat')
+  await chatComposer.click()
+  await page.keyboard.type('anchor-page:Still-here:1')
+  await page.keyboard.press('Enter')
+  await expect(transcript.getByText('Still here reply 1.', { exact: true })).toBeInViewport({ timeout: 30_000 })
+  await expect(transcript.getByText('anchor-page:Still-here:1', { exact: true })).toBeInViewport()
+  await attachScreenshot(page, CASE, 'Chat after eight task visits and Enter')
 })
