@@ -139,9 +139,6 @@ export const isActive = (activity: ConversationActivity) => ['inprogress', 'runn
 const isSubagent = (activity: ConversationActivity) => activity.childThreadID !== undefined && !activity.isContextCompaction
 /** ConversationActivity.isTimelineToolCall. */
 const isTimelineToolCall = (activity: ConversationActivity) => !isSubagent(activity) && !activity.isContextCompaction
-/** TaskConversationTranscriptView.isToolActivity: not an agent delegation nor a compaction. */
-const isToolActivity = (activity: ConversationActivity) =>
-  activity.childThreadID === undefined && !(activity.toolKind === undefined && activity.tool === 'Agent') && !activity.isContextCompaction
 /** ToolCallRun.canGroup. */
 const canGroup = (first: ConversationActivity, second: ConversationActivity) =>
   !first.deferredToolCalls && !second.deferredToolCalls && isTimelineToolCall(first) && isTimelineToolCall(second) &&
@@ -355,7 +352,7 @@ export function buildTimeline(input: TimelineInput): Timeline {
     disclosure: showsDisclosure && !anchor,
     recalls,
     running, compactions: unorderedCompactions, subagents: endSubagents,
-    thinking: activeResponse && input.activities.some(activity => isActive(activity) && isToolActivity(activity))
+    thinking: activeResponse
   }
   if (end.disclosure || end.recalls.length || end.running || end.compactions.length || end.subagents.length || end.thinking || (!blocks.length && leading.length)) {
     blocks.push({

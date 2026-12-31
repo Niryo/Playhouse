@@ -6,7 +6,6 @@
   fold into one "N agents" row, like a run of tool calls), above a rule.
 -->
 <script lang="ts">
-  import AtomSpinner from '../atoms/AtomSpinner.svelte'
   import AtomMarkdown from '../atoms/AtomMarkdown.svelte'
   import PHIcon from '../design/PHIcon.svelte'
   import ActivityRow from './ActivityRow.svelte'
@@ -57,9 +56,7 @@
   }
 </script>
 
-{#if thinkingOnly}
-  <span class="thinking" data-testid="codex-activity-thinking" role="status" aria-label="Thinking…"><AtomSpinner node={{ id: 0, type: 'Spinner', props: { size: 'mini' } }} />Thinking…</span>
-{:else}
+{#if !thinkingOnly}
 <div class="disclosure">
   <button type="button" class="header" data-testid="codex-activity-disclosure" aria-expanded={open}
     data-accessibility-value={open ? 'Expanded, down chevron' : 'Collapsed, right chevron'}
@@ -146,6 +143,5 @@
     color: var(--ph-color-secondary); cursor: pointer; align-self: flex-start; }
   .more { all: unset; align-self: flex-start; font-size: 11px; color: var(--ph-color-accent); cursor: pointer; }
   .rule { height: 1px; background: color-mix(in srgb, var(--ph-color-separator) 32%, transparent); }
-  .thinking { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--ph-color-secondary); }
 
 </style>

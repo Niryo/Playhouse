@@ -193,7 +193,7 @@ test('test_codex_earlier_turn_tool_calls_render_inline', async ({ playhouse }) =
     ['in /tmp/playhouse-fixture', 'in /tmp/playhouse-fixture'], '1.1K tokens (input 650 / 250, output 150)')
 })
 
-// case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner disappears once the tools finish, before the answer, and stays gone when the turn settles. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
+// case-contract: test_claude_running_turn_shows_tool_calls_after_their_messages | A Claude Code fixture turn that writes commentary, runs a shell call, writes more commentary and then runs further calls streams every update of each call with the message it follows, the same message Playhouse's transcript records, and CLI/XPC history read while the turn is still the latest returns each call with that message. Working for starts expanded and a Thinking spinner appears while a tool is running. The spinner remains visible after tools finish until the answer arrives. While the turn runs, the first call stays on its own line below its message. The next call also starts on its own line below the second message. A second call after that same message replaces both rows with a collapsed 2 tool calls disclosure. Expanding it reveals the original rows in order, with the second still running after the delay for showing a standalone process, and collapsing hides both again. Once the turn finishes, Worked for folds closed; opening it shows a collapsed 3 tool calls group, which reveals all three calls when expanded. A fresh CLI/XPC read retains the individual calls in order with the same message anchors.
 test('test_claude_running_turn_shows_tool_calls_after_their_messages', async ({ playhouse }) => {
   test.setTimeout(240_000)
   const CASE = 'test_claude_running_turn_shows_tool_calls_after_their_messages'
@@ -270,8 +270,15 @@ test('test_claude_running_turn_shows_tool_calls_after_their_messages', async ({ 
     await expect.poll(async () => (await listRow.count()) + (await secondRow.count()), { timeout: 5_000 }).toBe(0)
     touch(groupRelease, 'release\n')
     await waitForFile(toolsFinished, 10_000, 'The fixture should finish its tools before the answer.')
-    await expect(thinking(page)).toHaveCount(0, { timeout: 5_000 })
-    await expect(page.getByTestId('codex-working-duration'), 'Thinking stops once the tools finish, before the answer.').toHaveText(/^Working for/)
+    await expect(group).toHaveText('3 tool calls')
+    await group.click()
+    await expect(secondRow).toHaveAttribute('aria-label', /Failed/)
+    await expect(page.getByTestId(`conversation-tool-call-${callIDs[3]}`)).toHaveAttribute('aria-label', /Completed/)
+    await expect(page.getByTestId('codex-working-duration')).toHaveText(/^Working for/)
+    await group.click()
+    await expect(secondRow).toHaveCount(0)
+    await expect(thinking(page).locator('[data-atom="Spinner"]')).toBeVisible()
+    await attachScreenshot(page, CASE, "Thinking after tools finish before the answer")
     touch(answerRelease, 'release\n')
     await expect.poll(() => {
       const messages: any[] = playhouse.cli('conversation', 'history', taskID).messages ?? []
