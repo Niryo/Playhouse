@@ -1,13 +1,7 @@
 import type { UpdateAction, UpdateInstall, UpdateRelease, UpdateState, UpdateStatus } from '../api'
 
-/**
- * The window's side of updates, as the native UpdateController: the daemon's UpdateManager
- * checks, downloads and starts the installer; this asks it to, follows where it is for every
- * window, and main quits the app when the installer asks so the bundle can be replaced.
- * One controller serves the app, as natively, so a second window adds no second check.
- */
-
-/** How often the app asks the daemon for its scheduled check, which reaches the network at most once a day. */
+/** One controller follows the core worker's update state for all windows. */
+/** How often the app asks the worker for its scheduled check, which reaches the network at most once a day. */
 export const checkInterval = 60 * 60 * 1000
 /** How often the app follows an update that is waiting for agents or installing. */
 export const followInterval = 2000
@@ -47,7 +41,7 @@ export function updateInstall(value: unknown): UpdateInstall | undefined {
   return { status, fromVersion, toVersion, message: text(record.message), notes: typeof record.notes === 'string' ? record.notes : undefined }
 }
 
-/** The daemon's UpdateStatus, checked. */
+/** The worker's UpdateStatus, checked. */
 export function updateStatus(value: unknown): UpdateStatus {
   const record = (value ?? {}) as Record<string, unknown>
   const phase = text(record.phase)
@@ -138,13 +132,13 @@ export class Updates {
     }
   }
 
-  /** Rereads the daemon's state after something outside this controller started an install, and follows it. */
+  /** Rereads the worker's state after something outside this controller started an install, and follows it. */
   async refresh() {
     await this.run('update.status', {}, true)
     if (this.following) void this.watchInstall()
   }
 
-  /** The notice was opened or dismissed; the daemon stops offering it. */
+  /** The notice was opened or dismissed; the worker stops offering it. */
   private async dismissNotice() {
     this.notice = undefined
     this.changed()
@@ -218,7 +212,7 @@ export class Updates {
   }
 
   /**
-   * The daemon installs a waiting update once agents finish, and normally the installer quits
+   * The worker installs a waiting update once agents finish, and normally the installer quits
    * this app. When it can't get that far (the download fails its last check) or installs
    * somewhere else, the result arrives while this window is still open.
    */
@@ -235,8 +229,9 @@ export class Updates {
   private async follow() {
     await new Promise(resolve => setTimeout(resolve, followInterval))
     if (this.stopped) return
-    if (this.status?.phase === 'waiting') await this.run('update.status', {}, true)
-    else await this.reportLaunched()
+    // A waiting install can finish between polls. Always read the receipt
+    // together with the phase so the window still shows the outcome.
+    await this.reportLaunched()
   }
 
   private async reportLaunched() {

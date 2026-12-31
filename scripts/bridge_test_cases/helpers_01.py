@@ -426,7 +426,7 @@ class BridgeTestHelpers01:
         socket_path = BridgeTestHelpers01.bridge_socket(service)
         log = socket_path.with_name(socket_path.name + ".log")
         text = log.read_text(encoding="utf-8") if log.is_file() else ""
-        return {int(pid) for pid in re.findall(r"playhouse-daemon\[(\d+)\]", text)}
+        return {int(pid) for pid in re.findall(r"(?:Playhouse|playhouse-daemon)\[(\d+)\]", text)}
     @staticmethod
     def lingering_daemon_report(pid, service):
         """What can still hold a daemon up that should have idled out: its log, its open

@@ -225,7 +225,9 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
       'Back at the bottom, following should resume and keep the newest line in view while the turn runs.').toBe(true)
     await attachScreenshot(page, FOLLOW, 'Following resumed at the bottom')
     // The held reply is far taller than the viewport, so its bottom is its newest line.
-    await expectTranscriptEndsWithoutOverscroll(page, question, line(43), false)
+    // The fixture sends 20 + 8 + 8 + 8 lines before holding stage four.
+    await expect(line(44)).toBeAttached()
+    await expectTranscriptEndsWithoutOverscroll(page, question, line(44), false)
     // A conversation reopened while its turn is still running opens at the newest line, not
     // at the turn's question, and follows the reply from there.
     await page.getByTestId('back-to-board-button').click()
@@ -243,6 +245,7 @@ test('test_conversation_follows_latest_streamed_messages', async ({ playhouse })
     await attachScreenshot(page, FOLLOW, 'Reopened running conversation keeps following')
     release(5)
     await expect(finalLine, 'The final line should arrive once the reply is released.').toBeAttached({ timeout: 30_000 })
+    await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000, message: "The streamed turn and its outcome reminder should settle." }).toBe(true)
     expect(await until(() => inView(finalLine), 10_000), 'The settled turn should leave its final line in view.').toBe(true)
     // Settling folds the streamed lines into Worked for, so the settled turn fits the
     // viewport again and its question returns to the top.

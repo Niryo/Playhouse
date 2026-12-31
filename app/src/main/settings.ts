@@ -1,9 +1,9 @@
 import type { GeneralSettings, SettingsOperation, SystemPrompt } from '../api'
 
 /**
- * Settings' reads and writes, each the daemon's `settings.*` command the CLI also runs
+ * Settings' reads and writes, each the core's `settings.*` command the CLI also runs
  * (PlayhouseBridgeSettings.swift), so the settings manager stays their only owner. Every argument
- * the renderer supplies is checked here before it reaches the daemon.
+ * the renderer supplies is checked here before it reaches the core.
  */
 
 const integer = (value: unknown, fallback = 0) => typeof value === 'number' && Number.isSafeInteger(value) ? value : fallback
@@ -57,7 +57,7 @@ const promptID = (value: unknown) => {
   return value
 }
 
-/** The daemon command and arguments for a Settings change, after checking the renderer's values. */
+/** The core command and arguments for a Settings change, after checking the renderer's values. */
 export function settingsRequest(operation: SettingsOperation): [string, Record<string, unknown>] {
   const value = (operation ?? {}) as Record<string, any>
   switch (value.op) {

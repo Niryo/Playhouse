@@ -1371,7 +1371,7 @@ Playhouse.render(h(Page));
             self.assertEqual(units["Timer"]["OnUnitActiveSec"], "60s")
             self.assertEqual(units["Install"]["WantedBy"], "timers.target")
         else:
-            contents = Path(self.cli).resolve().parent.parent
+            contents = Path(os.environ["PLAYHOUSE_TEST_PACKAGE"]) / "Contents" if arguments.electron else Path(self.cli).resolve().parent.parent
             bundle_identifier = plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleIdentifier"]
             agent = plistlib.loads((contents / "Library" / "LaunchAgents" / f"{bundle_identifier}.scheduler.plist").read_bytes())
             self.assertEqual(agent["Label"], f"{bundle_identifier}.scheduler")

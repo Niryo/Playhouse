@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+bin=$(CDPATH= cd -P -- "$(dirname "$0")" && pwd)
+export PLAYHOUSE_CLI_EXECUTABLE="$bin/playhouse-cli"
+export ELECTRON_RUN_AS_NODE=1
+if [ -x "$bin/Playhouse" ]; then
+  exec "$bin/Playhouse" "$bin/../Resources/runtime/cli/index.cjs" "$@"
+fi
+exec "$bin/../../playhouse-electron" "$bin/../runtime/cli/index.cjs" "$@"

@@ -16,23 +16,26 @@ terminate_running_playhouse() {
 }
 
 if [[ "$PLAYHOUSE_PROFILE_PLATFORM" == linux ]]; then
-  bash "$repository_root/scripts/linux/build-app.sh"
   export PLAYHOUSE_BIN="$PLAYHOUSE_PROFILE_APP_PATH"
 else
-  bash "$repository_root/scripts/build-bridge.sh"
   export PLAYHOUSE_BIN="$PLAYHOUSE_PROFILE_APP_PATH/Contents/MacOS"
 fi
 cd "$repository_root/app"
 pnpm install --frozen-lockfile
 pnpm build
+if [[ "$PLAYHOUSE_PROFILE_PLATFORM" == linux ]]; then
+  PLAYHOUSE_RUNTIME_BUILT=1 bash ../scripts/linux/build-app.sh
+else
+  PLAYHOUSE_RUNTIME_BUILT=1 bash ../scripts/build-bridge.sh
+fi
 export PLAYHOUSE_ELECTRON_ID="${PLAYHOUSE_PROFILE_BUNDLE_ID}"
 export PLAYHOUSE_ELECTRON_PROFILE="${PLAYHOUSE_PROFILE_SUPPORT_DIRECTORY} Electron/Shared/${PLAYHOUSE_PROFILE_KEY}"
 export PLAYHOUSE_DATA_DIRECTORY="${launch_data_directory}"
 export PLAYHOUSE_WORKTREE_LABEL="${worktree_label}"
-terminate_running_playhouse "now that the new build is ready"
-playhouse_clear_inherited_bridge_overrides
+runtime=node_modules/.bin/electron
 if [[ "$PLAYHOUSE_PROFILE_PLATFORM" != linux ]]; then
   runtime="$(bash ../scripts/dev-runtime-mac.sh "$PLAYHOUSE_ELECTRON_ID")"
-  exec "$runtime" .
 fi
-exec node_modules/.bin/electron .
+terminate_running_playhouse "now that the new build is ready"
+playhouse_clear_inherited_bridge_overrides
+exec "$runtime" .

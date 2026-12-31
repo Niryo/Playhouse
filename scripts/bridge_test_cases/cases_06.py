@@ -305,7 +305,13 @@ class BridgeTestCases06:
         dirty_path = Path(dirty_record["worktreePath"])
         retained_file = dirty_path / "playhouse-secondary.txt"
         retained_file.write_text("Secondary baseline.\nKeep this worktree.\n", encoding="utf-8")
-        (self.data_directory / "task-lifecycle-v2-reset").unlink()
+        marker = self.data_directory / "task-lifecycle-v2-reset"
+        marker.unlink()
+        self.assertEqual(len(self.assert_success(self.call_cli("task", "list")[0])["tasks"]), 2,
+                         "A missing file alone cannot erase a current board.")
+        with sqlite3.connect(self.data_directory / "Playhouse-v3.sqlite") as database:
+            database.execute("INSERT OR REPLACE INTO store_meta(key,value) VALUES ('pendingLifecycleReset',1)")
+        marker.unlink()
 
         listed, _ = self.call_cli("task", "list")
         self.assertEqual(self.assert_success(listed)["tasks"], [])
@@ -490,6 +496,7 @@ class BridgeTestCases06:
             "PLAYHOUSE_E2E_GH_STATE_PATH": str(gh_directory / "state"),
             "PLAYHOUSE_E2E_GH_CALL_LOG": str(gh_directory / "calls"),
         }
+        self.assertTrue(self.assert_success(self.call_cli("task", "pr", "status", task["id"], extra_environment=gh_environment)[0])[0]["merged"])
         moved = self.assert_success(self.call_cli("task", "move", task["id"], "Review", extra_environment=gh_environment)[0])
         self.run_git(self.primary, "remote", "remove", "origin")
         self.assertEqual(moved["status"], "Review")
@@ -782,6 +789,9 @@ class BridgeTestCases06:
                 self.assertTrue(any(item["role"] == "user" and "ended without reporting a task outcome" in item.get("text", "") for item in visible_messages), "The nudge Playhouse sent appears in conversation history.")
                 self.assertTrue(any("Fixture internal reminder reply." in item.get("text", "") for item in visible_messages), "The agent's reply to the nudge appears in conversation history.")
                 self.assertIn("ordinary-turn-diff-after-reminders", visible_history_record["diff"]["unifiedDiff"], "Private reminders must not replace the latest ordinary-turn diff.")
+                methods = Path(f"{executable}.methods").read_text().splitlines()
+                self.assertIn("turn/start", methods)
+                self.assertFalse({"thread/read", "thread/items/list", "thread/turns/list"}.intersection(methods))
             finally:
                 if omitted_follow_up.poll() is None:
                     release_marker.write_text("Release the no-outcome turn.\n", encoding="utf-8")

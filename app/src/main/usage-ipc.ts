@@ -8,7 +8,7 @@ import type { usageOperations } from './usage'
 
 /**
  * The usage IPC handlers (usage.ts): Token Stats and the raw input sheet's reads, Open in editor,
- * the heatmaps' ceilings, and the daemon's CPU samples, which every window hears (`cpu-usage`) and
+ * the heatmaps' ceilings, and the core's CPU samples, which every window hears (`cpu-usage`) and
  * a window opening later reads once.
  */
 export function registerUsageHandlers(operations: ReturnType<typeof usageOperations>, authorize: (event: Electron.IpcMainInvokeEvent) => void) {

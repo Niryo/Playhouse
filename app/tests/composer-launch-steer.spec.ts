@@ -575,7 +575,16 @@ async function assertWorkStaysAboveSteer(page: Page, steer: string, state: strin
   const work = page.locator('[data-testid="codex-activity-disclosure"], [data-testid="codex-activity-thinking"]').first()
   await expect(bubble, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   await expect(work, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
-  expect(maxY(await box(work)), `The turn's work stays above the steered message ${state}.`).toBeLessThanOrEqual((await box(bubble)).y)
+  // The transcript can scroll between two separate boundingBox calls.
+  await expect.poll(async () => {
+    const row = await bubble.elementHandle()
+    try {
+      return await work.evaluate((element, message) => {
+        if (!message.isConnected || !message.getClientRects().length || !element.getClientRects().length) return NaN
+        return element.getBoundingClientRect().bottom - message.getBoundingClientRect().top
+      }, row)
+    } finally { await row.dispose() }
+  }, { message: `The turn's work stays above the steered message ${state}.` }).toBeLessThanOrEqual(0)
 }
 
 // case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, and the turn's work stays above the bubble while it waits, while Claude Code holds it unanswered, and after its answer renders below it.
@@ -640,17 +649,24 @@ async function assertSteerFollowsEarlierWork(page: Page, steer: string, earlierA
   for (const shown of [bubble, later, work]) {
     await expect(shown, `The steer, the answer after it, and the turn's work are all shown ${state}.`).toBeAttached({ timeout: 10_000 })
   }
-  expect(maxY(await box(work)), `The work the turn did before the steer stays above the steered message ${state}.`).toBeLessThanOrEqual((await box(bubble)).y)
+  // The transcript can scroll between Playwright calls. Compare both edges in one frame.
+  const earlier = earlierAnswer ? transcriptMessage(page, earlierAnswer) : undefined
+  if (earlier) await expect(earlier, `The answer given before the steer is shown ${state}.`).toBeAttached({ timeout: 10_000 })
+  const handles = await Promise.all([work, bubble, later, ...(earlier ? [earlier] : [])].map(row => row.elementHandle()))
+  const [activity, message, reply, prior] = await page.evaluate(rows => rows.map(row => {
+    if (!row.isConnected || !row.getClientRects().length) throw new Error('Transcript row detached before measurement')
+    const { top, bottom } = row.getBoundingClientRect()
+    return { top, bottom }
+  }), handles)
+  expect(activity.bottom, `The work the turn did before the steer stays above the steered message ${state}.`).toBeLessThanOrEqual(message.top)
   if (earlierAnswer) {
-    const earlier = transcriptMessage(page, earlierAnswer)
-    await expect(earlier, `The answer given before the steer is shown ${state}.`).toBeAttached({ timeout: 10_000 })
-    expect(maxY(await box(earlier)), `The answer given before the steer stays above it ${state}.`).toBeLessThanOrEqual((await box(bubble)).y)
+    expect(prior.bottom, `The answer given before the steer stays above it ${state}.`).toBeLessThanOrEqual(message.top)
     // Claude closes that answer as an item at its result or when the steer reaches it, which can
     // follow the steer's bubble; the item settles where the answer streamed instead of repeating.
     expect(await assistantBubbles(page, earlierAnswer).count(), `The answer given before the steer is shown once ${state}.`).toBe(1)
   }
   // Within a point: the frames are fractional and adjacent rows may share an edge.
-  expect(maxY(await box(bubble)), `What the turn said after the steer renders below it ${state}.`).toBeLessThanOrEqual((await box(later)).y + 1)
+  expect(message.bottom, `What the turn said after the steer renders below it ${state}.`).toBeLessThanOrEqual(reply.top + 1)
 }
 
 // case-contract: test_claude_steers_turn_parked_on_background_work | A Claude turn whose result is already out while a background shell keeps it open is still steerable: a queued follow-up's Steer reaches the running turn instead of silently staying queued, leaves the queue, appears in the conversation, and the turn waits for Claude's answer to it before the woken parent turn ends the send. The steered follow-up is recorded inside the turn it steered rather than as a turn of its own, so the transcript keeps it in order: while the turn runs and after it ends, the turn's work stays above its bubble, as does the answer given before it while it is shown, and what the turn said after it renders below it. Once Claude's answer to the steer has its own result while the shell still holds the turn open, that answer is already recorded in history exactly once, below the steered follow-up with the answer given before the steer above it, and stays shown rather than living only in the stream; after the turn ends both earlier answers are kept once as commentary and only the woken parent turn's answer is final.

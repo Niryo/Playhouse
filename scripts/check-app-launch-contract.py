@@ -25,11 +25,11 @@ copy = data / ('launch-check' if linux else 'launch-check.app')
 if copy.exists():
     raise RuntimeError('Refusing to replace an existing app fixture')
 if linux:
-    # A Linux build is the folder holding the app, CLI and daemon, which read the identity
+    # A Linux build is the folder holding the Electron launcher and CLI, which read the identity
     # scripts/app-profile.sh wrote beside them. The copy links the real binaries and carries its
     # own identity file to tamper with.
     copy.mkdir()
-    for name in ('playhouse-cli', 'playhouse-daemon'):
+    for name in ('playhouse-cli',):
         try:
             os.link(bundle / name, copy / name)
         except OSError:
@@ -59,7 +59,7 @@ try:
         if profile['kind'] == 'linked'
         else 'com.playhouse.app.worktree.w0000000000000000.e2e.foreign'
     )
-    # The daemon and CLI ship beside the app and resolve their identity from this same file
+    # The worker and CLI ship beside the app and resolve their identity from this same file
     # (Info.plist via `Bundle.main` on macOS), so every identity/compatibility check collapses
     # onto it. A Linux build also records its bridge service, which must be its app's.
     if linux:

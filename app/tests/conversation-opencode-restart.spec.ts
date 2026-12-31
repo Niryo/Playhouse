@@ -46,7 +46,7 @@ test('test_opencode_retried_request_decides_the_turn', async ({ playhouse }) => 
   const taskID = createOpenCodeTask(playhouse, 'OpenCode retry', [playhouse.repository('primary')])
   await expect(card(page, 'OpenCode retry')).toBeVisible({ timeout: 10_000 })
   await openTaskFromAnywhere(page, 'OpenCode retry')
-  const error = page.getByTestId('codex-chat-error')
+  let error = page.getByTestId('codex-chat-error')
   const continueAt = () => playhouse.cli('task', 'get', taskID).limitContinueAt ?? null
   const answered = 'OpenCode fixture answered in build mode with fixture/fast.'
   try {
@@ -62,6 +62,10 @@ test('test_opencode_retried_request_decides_the_turn', async ({ playhouse }) => 
     await expect.poll(() => existsSync(executable + '.hold-ready'), { timeout: 20_000, message: 'The fixture holds the turn.' }).toBe(true)
     await expect(transcriptMessage(page, 'Holding the OpenCode turn.')).toBeAttached({ timeout: 10_000 })
     await killDaemon(playhouse)
+    app = await playhouse.launch()
+    page = await app.firstWindow()
+    await openTaskFromAnywhere(page, 'OpenCode retry')
+    error = page.getByTestId('codex-chat-error')
     expect(await waitForStatus(playhouse, taskID, 'In Progress'), 'The next daemon carries the turn on.').toBe(true)
     writeFileSync(executable + '.hold-release', '')
     await expect(transcriptMessage(page, 'Released the OpenCode turn.'), 'The window shows the answer given after the restart.').toBeAttached({ timeout: 30_000 })
@@ -83,7 +87,6 @@ test('test_opencode_retried_request_decides_the_turn', async ({ playhouse }) => 
     await sendFromComposer(page, '[[hold]] [[step]] [[limit-fails]] Hit the limit.')
     await expect.poll(() => existsSync(executable + '.hold-ready'), { timeout: 20_000, message: 'The fixture holds the turn.' }).toBe(true)
     const session: string = playhouse.cli('task', 'get', taskID).openCodeSessionID
-    await app.close()
     await killDaemon(playhouse)
     writeFileSync(executable + '.hold-release', '')
     const messages = (): any[] => openCodeSessions(executable)[session]?.messages ?? []
@@ -112,8 +115,8 @@ test('test_opencode_turn_survives_daemon_restart', async ({ playhouse }) => {
   test.setTimeout(300_000)
   const executable = useOpenCodeFixture(playhouse, 'opencode-fixture-ui-reattach')
   playhouse.env.PLAYHOUSE_E2E_OPENCODE_SERVER_IDLE_SECONDS = '3'
-  const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let app = await playhouse.launch()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   const taskID = createOpenCodeTask(playhouse, 'OpenCode restart', [playhouse.repository('primary')])
   await expect(card(page, 'OpenCode restart')).toBeVisible({ timeout: 10_000 })
@@ -136,6 +139,9 @@ test('test_opencode_turn_survives_daemon_restart', async ({ playhouse }) => {
 
     const launchesBefore = openCodeLaunches(executable).length
     await killDaemon(playhouse)
+    app = await playhouse.launch()
+    page = await app.firstWindow()
+    await openTaskFromAnywhere(page, 'OpenCode restart')
     expect(processIsAlive(agent), 'The OpenCode server outlives the daemon that started it.').toBe(true)
     expect(await waitForStatus(playhouse, taskID, 'In Progress'), 'The next daemon carries the turn on.').toBe(true)
     writeFileSync(executable + '.hold-release', '')
@@ -168,13 +174,13 @@ const HELD = 'test_opencode_turn_held_elsewhere_at_restart_is_followed_later'
 test('test_opencode_turn_held_elsewhere_at_restart_is_followed_later', async ({ playhouse }) => {
   test.setTimeout(300_000)
   const executable = useOpenCodeFixture(playhouse, 'opencode-fixture-ui-reattach-held')
-  const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let app = await playhouse.launch()
+  let page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   const taskID = createOpenCodeTask(playhouse, 'OpenCode turn held elsewhere', [playhouse.repository('primary')])
   await expect(card(page, 'OpenCode turn held elsewhere')).toBeVisible({ timeout: 10_000 })
   await openTaskFromAnywhere(page, 'OpenCode turn held elsewhere')
-  await sendFromComposer(page, '[[hold]] [[step]] Keep working while another process holds the turn.')
+  await sendFromComposer(page, '[[hold]] [[step]] [[partial]] Keep working while another process holds the turn.')
   // Taken once the turn runs, as natively: a waiter armed earlier could take the free lock first.
   let holder: ReturnType<typeof conversationTurnLockWaiter> | undefined
   try {
@@ -187,6 +193,9 @@ test('test_opencode_turn_held_elsewhere_at_restart_is_followed_later', async ({ 
 
     holder = conversationTurnLockWaiter(playhouse.dataDirectory, taskID)
     await killDaemon(playhouse)
+    app = await playhouse.launch()
+    page = await app.firstWindow()
+    await openTaskFromAnywhere(page, 'OpenCode turn held elsewhere')
     expect(await holder.waitUntilHeld(10_000), "The test holds the turn's reservation once the daemon is gone.").toBe(true)
     expect(await waitForStatus(playhouse, taskID, 'In Progress')).toBe(true)
     expect(openCodeServerTurns(playhouse).has(session), 'The scan keeps the turn record of a turn another process holds.').toBe(true)
@@ -207,6 +216,7 @@ test('test_opencode_turn_held_elsewhere_at_restart_is_followed_later', async ({ 
     await expect(page.getByTestId('model-picker-menu')).toHaveAttribute('aria-label', /Fixture Fast/, { timeout: 15000 })
     await attachScreenshot(page, HELD, 'opencode-held-elsewhere-2-followed-and-settled')
     const texts = historyTexts(playhouse, taskID)
+    expect(texts).not.toContain("Released the")
     expect(texts.filter(text => text === 'Released the OpenCode turn.').length, JSON.stringify(texts)).toBe(1)
     expect(texts.filter(text => text === 'Holding the OpenCode turn.').length, JSON.stringify(texts)).toBe(1)
     expect(openCodeLaunches(executable).length, 'The tick follows the turn on the same server instead of starting one.').toBe(launchesBefore)

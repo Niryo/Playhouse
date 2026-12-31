@@ -195,7 +195,7 @@ export type ConversationMessage = {
   /** What the transcript shows (the daemon's presentation): the text, and who sent an automatic message. */
   display: { text: string; automaticSender?: string }
   imageDataURLs: string[]; imagesDeferred: boolean
-  phase?: string; turnID?: string; timelineOrder?: number; provider?: string; modelID?: string; submittedMode?: string
+  phase?: string; turnID?: string; reattached?: boolean; timelineOrder?: number; provider?: string; modelID?: string; submittedMode?: string
   turnTokenUsage?: TokenUsage; callTokenUsage?: { usage: TokenUsage; calls: number }
   /** Codex's asynchronous questions this reply asked (a non-blocking `agentMessage`), drawn as a question card. */
   asyncQuestions?: AsyncQuestion[]
@@ -583,7 +583,7 @@ export interface Bridge {
   chooseFolder(startingAt?: string): Promise<string | null>
   /** Opens a pull request in the browser. */
   openExternal(url: string): Promise<void>
-  onChange(callback: () => void): () => void
+  onChange(callback: (appearance?: 'light' | 'dark') => void): () => void
   /** The daemon's turn state now and whenever it changes. */
   onConversationRuntime(callback: (runtime: ConversationRuntime) => void): () => void
   /** The window's title (PlayhouseAppIdentity.windowTitle), which the renderer's title bar shows. */

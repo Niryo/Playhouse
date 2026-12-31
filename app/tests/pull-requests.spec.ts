@@ -293,7 +293,7 @@ function eventMonitor(playhouse: Playhouse, name: string, fields: Record<string,
 
 /** Gives every started worktree of the task an origin remote, with main pushed (the native multi-pr remotes). */
 function addOrigins(playhouse: Playhouse, records: Row[], folder: string) {
-  const remoteRoot = join(playhouse.root, 'fixtures', folder)
+  const remoteRoot = join(playhouse.dataDirectory, 'fixtures', folder)
   expect(existsSync(remoteRoot), 'Each case must start with isolated PR remotes.').toBe(false)
   mkdirSync(remoteRoot, { recursive: true })
   for (const repository of [playhouse.repository('primary'), playhouse.repository('secondary')]) {
@@ -481,7 +481,7 @@ test('test_task_pr_link_by_url_without_worktree', async ({ playhouse }) => {
     git(seed, ...identity, 'commit', '-q', '-m', `Work on ${name}`)
   }
   git(seed, 'checkout', '-q', 'main')
-  const bare = join(fixtures, 'linked-remote.git')
+  const bare = join(playhouse.dataDirectory, 'linked-remote.git')
   git(fixtures, 'clone', '-q', '--bare', seed, bare)
   // cloneAsGitHub: origin reads as GitHub while fetches and pushes go to the bare repository.
   const local = join(fixtures, 'linked-local')

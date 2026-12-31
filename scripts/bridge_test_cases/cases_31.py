@@ -574,7 +574,7 @@ Playhouse.service.on("agent.finished", async function (e) {
         catalog = self.assert_success(self.call_cli("conversation", "models", task["id"], extra_environment=environment)[0])
         self.assertEqual([model["name"] for model in catalog["models"] if model["isDefault"]], ["Fixture Fast"])
         sender = self.start_cli(
-            "conversation", "send", task["id"], "--message", "[[hold]] [[step]] Keep working while another process holds the turn.",
+            "conversation", "send", task["id"], "--message", "[[hold]] [[step]] [[partial]] Keep working while another process holds the turn.",
             extra_environment=environment)
         self.wait_for(Path(f"{executable}.hold-ready").is_file, "The OpenCode turn holds before the daemon dies.")
         session_id = self.task_for(task["id"], environment)["openCodeSessionID"]
@@ -604,6 +604,7 @@ Playhouse.service.on("agent.finished", async function (e) {
         self.wait_for(lambda: self.task_for(task["id"], environment)["status"] != "In Progress",
                       "The followed turn settles.", timeout=40)
         texts, _ = self.history_texts(task["id"], environment)
+        self.assertNotIn("Released the", texts)
         self.assertEqual(texts.count("Released the OpenCode turn."), 1, texts)
         self.assertEqual(texts.count("Holding the OpenCode turn."), 1, texts)
         self.assertEqual(len(self.opencode_records(executable, "launches")), launches_before,

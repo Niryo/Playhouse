@@ -291,6 +291,8 @@ export const taskCardButtonSource = `function CardButton() {
     h(Text, { size: 11, testID: "button-api" }, "resolveConflicts: " + typeof Playhouse.ui.resolveConflicts),
     h(Text, { size: 11, testID: "button-result" }, result[0]),
     act("button-alert", "alert", function () { return Playhouse.ui.alert("Card plugin alert", "Raised from the task card."); }),
+    act("button-diff", "openDiff", function () { return Playhouse.ui.openDiff({}); }),
+    act("button-refresh", "refreshWorkspace", function () { return Playhouse.ui.refreshWorkspace(); }),
     act("button-compose", "composer", function () { return Playhouse.ui.composer.setDraft("from the card"); }),
     act("button-move", "moveTask", function () { return Playhouse.ui.moveTask(id, "Review"); }));
 }

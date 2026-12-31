@@ -75,7 +75,7 @@ test('test_waiting_response_task_moves_to_review_manually', async ({ playhouse }
   await returnToBoard(page)
 
   // A pull request sync that fails reports the error and leaves the task waiting.
-  const missingRemote = join(playhouse.root, 'manual-review-missing-origin.git')
+  const missingRemote = join(playhouse.dataDirectory, 'manual-review-missing-origin.git')
   git(primary, 'remote', 'add', 'origin', missingRemote)
   await menuCard.click({ button: 'right' })
   await expect(moveToReview).toBeVisible()
@@ -91,6 +91,7 @@ test('test_waiting_response_task_moves_to_review_manually', async ({ playhouse }
   // Once GitHub reports the PR merged, its gone branch is not synced and the retry reaches Review.
   writeFileSync(join(worktree, 'merged-retry.txt'), 'Work after the failed move.\n')
   writeFileSync(gh.state, '321=merged\n')
+  expect(playhouse.cli('task', 'pr', 'status', menuTaskID)[0].merged).toBe(true)
   await menuCard.click({ button: 'right' })
   await expect(moveToReview).toBeVisible()
   await attachScreenshot(page, CASE, 'waiting-card-menu-offers-move-to-review')

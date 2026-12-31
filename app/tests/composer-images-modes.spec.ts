@@ -515,7 +515,9 @@ test('test_conversation_sends_image_attachments', { annotation: { type: 'app-foc
   await expect.poll(() => transcriptContains(page, agentCaption), {
     timeout: 10_000, message: 'The agent image caption should appear as an assistant message after reopening.'
   }).toBe(true)
+  await el(page, `deferred-chat-image-${agentImageID}`).or(el(page, `chat-image-${agentImageID}-0`)).first().scrollIntoViewIfNeeded()
   await expect(el(page, `chat-image-${agentImageID}-0`), 'The specific agent-published image should render in its assistant message after reopening.').toBeAttached({ timeout: 10_000 })
+  await el(page, `deferred-chat-image-${agentJPEGID}`).or(el(page, `chat-image-${agentJPEGID}-0`)).first().scrollIntoViewIfNeeded()
   await expect(el(page, `chat-image-${agentJPEGID}-0`), 'The specific agent-published JPEG should render in its assistant message after reopening.').toBeAttached({ timeout: 10_000 })
   const agentThumbnail = el(page, `chat-image-${agentImageID}-0`)
   expect(await revealInConversation(page, agentThumbnail), 'The agent-published image should scroll into view before it is clicked.').toBe(true)
@@ -827,8 +829,8 @@ test('test_plan_mode_renders_markdown_in_conversation', { annotation: { type: 'a
       const history = historyMessages(playhouse, taskID, fixtureEnvironment)
       const userIndex = history.findIndex(message => message.role === 'user' && message.text === 'Revise the plan to clarify the persistence step.')
       const finalIndex = history.map(message => message.role === 'assistant' && message.phase === 'final_answer').lastIndexOf(true)
-      const turns: any[] = fixtureHistory(executable).turns ?? []
-      return userIndex >= 0 && finalIndex > userIndex && turns[turns.length - 1]?.conversationMode === 'plan'
+      const modes = fixtureTurns(executable).map(turn => turn.conversationMode)
+      return userIndex >= 0 && finalIndex > userIndex && modes.join(',') === 'plan,plan'
     }, { timeout: 30_000, message: 'A follow-up instruction should complete another plan turn.' }).toBe(true)
     expect(await modeOn(page, 'conversation-plan-button'), 'A follow-up plan should leave Plan mode enabled.').toBe(true)
 
@@ -1001,8 +1003,8 @@ test('test_plan_mode_renders_markdown_in_conversation', { annotation: { type: 'a
       const history = historyMessages(playhouse, taskID, fixtureEnvironment)
       const userIndex = history.findIndex(message => message.role === 'user' && message.text === 'Start implementing the plan.')
       const finalIndex = history.map(message => message.role === 'assistant' && message.phase === 'final_answer').lastIndexOf(true)
-      const turns: any[] = fixtureHistory(executable).turns ?? []
-      return userIndex >= 0 && finalIndex > userIndex && turns[turns.length - 1]?.conversationMode === 'default'
+      const modes = fixtureTurns(executable).map(turn => turn.conversationMode)
+      return userIndex >= 0 && finalIndex > userIndex && modes.join(',') === 'plan,plan,default'
     }, { timeout: 30_000, message: 'The handoff should start an implementation turn with the plan context.' }).toBe(true)
     await attachScreenshot(page, PLAN, 'Plan mode stays active until implementation starts')
   } finally {

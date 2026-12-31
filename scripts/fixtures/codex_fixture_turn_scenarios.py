@@ -391,12 +391,14 @@ def held_turn(runtime, _session_state, message):
         runtime.question_request(901)
         return
     else:
+        _session_state.held_turn_id = runtime.TURN_ID
         _session_state.hold_used.write_text("The first fixture turn is held for restart recovery.\n", encoding="utf-8")
         _session_state.release = runtime.Path(str(runtime.sys.argv[0]) + ".turn-release")
         _session_state.deadline = runtime.time.monotonic() + 90
         while not _session_state.release.exists() and runtime.time.monotonic() < _session_state.deadline:
             _session_state.drain_pending_stdin()
             runtime.time.sleep(0.02)
+        _session_state.held_turn_id = None
         if _session_state.release.exists():
             _session_state.release.unlink(missing_ok=True)
     runtime.write({"jsonrpc": "2.0", "method": "turn/completed", "params": {
@@ -515,6 +517,11 @@ def release_marker(runtime, _session_state, message):
     if not _session_state.was_released:
         runtime.os._exit(3)
     _session_state.turn_status = "interrupted" if "-interrupted" in _session_state.mode else ("failed" if "-failed" in _session_state.mode else "completed")
+    if (_session_state.turn_status == "completed" and _session_state.mode.endswith("-hold-release")
+            and "playhouse internal outcome nudge:" not in (_session_state.turn_message or "").lower()):
+        runtime.write({"jsonrpc": "2.0", "method": "turn/diff/updated", "params": {
+            "threadId": runtime.THREAD_ID, "turnId": runtime.TURN_ID, "diff": "+ordinary-turn-diff-after-reminders",
+        }})
     _session_state.echoed = runtime.echoed_outcome_answer(_session_state.turn_message)
     if _session_state.echoed and _session_state.turn_status == "completed":
         runtime.write({"jsonrpc": "2.0", "method": "item/completed", "params": {

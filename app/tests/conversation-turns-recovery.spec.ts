@@ -49,7 +49,6 @@ async function sendFromComposer(page: Page, text: string) {
 async function selectQuestionOption(page: Page, testID: string) {
   const option = page.getByTestId(testID)
   await expect(option, `Question option is missing: ${testID}`).toBeVisible({ timeout: 5_000 })
-  await option.scrollIntoViewIfNeeded()
   await option.click()
   await expect(option, `Clicking the question option should select it: ${testID}`).toHaveAttribute('data-accessibility-value', 'selected', { timeout: 3_000 })
 }
@@ -58,7 +57,7 @@ async function selectQuestionOption(page: Page, testID: string) {
 async function typeIntoField(page: Page, testID: string, text: string) {
   const input = page.getByTestId(testID).locator('input')
   await expect(input, 'Text field is missing.').toBeVisible({ timeout: 5_000 })
-  await input.scrollIntoViewIfNeeded()
+  // Locator click scrolls and retries if the question rerenders during layout.
   await input.click()
   await page.keyboard.type(text)
 }
@@ -68,7 +67,6 @@ async function answerFixtureQuestions(page: Page) {
   await selectQuestionOption(page, 'ai-question-option-color-Blue')
   await typeIntoField(page, 'ai-question-answer-token', 'fixture-secret')
   const submit = page.getByTestId('submit-ai-answers-button')
-  await submit.scrollIntoViewIfNeeded()
   await submit.click()
 }
 
@@ -437,7 +435,8 @@ test('test_codex_interrupted_turn_blocks_with_reason_and_can_retry', async ({ pl
   page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
   await openTask(page, 'Unexpected restart')
-  expect(taskStatus(playhouse, unexpectedID), "The daemon-owned turn should survive the window's unexpected termination.").toBe('In Progress')
+  const recovery = playhouse.diagnostics().filter(row => row.taskID === unexpectedID && /resume|reconcile|server/.test(row.event)).slice(-6)
+  expect(taskStatus(playhouse, unexpectedID), 'The turn should survive unexpected termination. ' + JSON.stringify(recovery)).toBe('In Progress')
   await expect(transcriptMessage(page, unexpectedPrompt), 'The visible transcript should restore the prompt after unexpected termination.').toBeAttached({ timeout: 10_000 })
   expect(historyMessages(playhouse, unexpectedID).some(message => message.role === 'user' && message.text === unexpectedPrompt),
     'The unexpected restart should preserve the last submitted message in conversation history.').toBe(true)

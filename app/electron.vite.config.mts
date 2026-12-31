@@ -4,7 +4,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 export default defineConfig({
   // node-pty loads its native addon from its own package folder, so it stays a runtime require.
-  main: { define: { 'process.env.PLAYHOUSE_TEST_BUILD': JSON.stringify(process.env.PLAYHOUSE_TEST_BUILD || '') }, build: { rollupOptions: { external: ['node-pty'] } } },
+  main: { define: { 'process.env.PLAYHOUSE_TEST_BUILD': JSON.stringify(process.env.PLAYHOUSE_TEST_BUILD || '') }, build: { rollupOptions: { external: ['node-pty', 'electron-updater'] } } },
   preload: {},
   renderer: {
     plugins: [svelte()],

@@ -188,7 +188,8 @@
     })
   })
   // svelte-ignore state_referenced_locally
-  let seenBoard = task
+  // A retained transcript can predate a draft saved on the board while the panel was closed.
+  let seenBoard = transcript?.task && (task.draftRevision ?? 0) > (transcript.task.draftRevision ?? 0) ? undefined : task
   $effect(() => {
     const record = task
     if (record === seenBoard) return

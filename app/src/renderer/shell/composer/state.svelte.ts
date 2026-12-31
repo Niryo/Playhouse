@@ -118,6 +118,7 @@ export class ComposerState {
   private settled = ''
   /** The stored draft's revision, which a save of an empty draft and a send name (lastSavedDraftEdit). */
   private revision: number | undefined
+  private submittedDraftRevision: number | undefined
   private autosave?: ReturnType<typeof setTimeout>
   private writes: Promise<void> = Promise.resolve()
   private savedReads = 0
@@ -366,6 +367,9 @@ export class ComposerState {
     // before the daemon takes it as the submitted prompt), a record read in between predates it
     // and must not put a handed-off draft back in the emptied composer.
     if (this.sendsInFlight > 0 || this.pendingWrites > 0 || this.autosave || this.draft !== this.settled) return
+    // A board read issued between draft.save and send can arrive after
+    // the turn ends. Only the submitted revision belongs to that handoff.
+    if (task.draftRevision !== undefined && task.draftRevision === this.submittedDraftRevision) return
     const prompt = task.hasUnsentDraft ? task.savedPrompt ?? '' : ''
     // The board's list leaves the images out; a full read of the same draft brings them.
     const images = task.hasUnsentDraft ? task.draftImageDataURLs?.slice(0, maxImages) : []
@@ -836,6 +840,7 @@ export class ComposerState {
       await this.writes
       const saved = await call<Task | null>({ op: 'draft.save', taskID: this.taskID, prompt: restorable, images })
       if (saved.ok) revision = saved.value?.draftRevision
+      this.submittedDraftRevision = revision
     }
     await call({ op: 'effort.set', taskID: this.taskID, effort: this.effort })
     const stopsAtStart = this.stopsRequested
@@ -879,11 +884,27 @@ export class ComposerState {
       void transcript?.refresh()
       return
     }
-    // The prompt may have reached the conversation before the failure: keep it and show the error.
-    if (!stopped) {
-      const check = await window.playhouse.history(this.taskID, { limit: 80, checkSubmission: message, submittedAfter: anchor, includeTask: result.code === 'bridge_closed' })
+    // Stop can arrive before dispatch or after the provider has accepted the prompt.
+    // Only unsent prompts should return to the composer.
+    {
+      // A failed history read is not a negative delivery receipt. Retry
+      // only the read, keeping the original anchor even on a very long turn.
+      const checkDelivery = () => window.playhouse.history(this.taskID, {
+        limit: result.code === 'bridge_closed' ? 80 : 1, checkSubmission: message,
+        submittedAfter: anchor, includeTask: result.code === 'bridge_closed'
+      })
+      let check = await checkDelivery()
+      for (const delay of [80, 250, 750]) {
+        if (check.ok || generation !== this.sendGeneration || this.disposed) break
+        await sleep(delay)
+        check = await checkDelivery()
+      }
       if (check.ok && check.value.submissionIsRecorded) {
         extras?.settle('recorded')
+        if (stopped) {
+          void transcript?.refresh()
+          return
+        }
         // Recovery can finish before the replacement daemon gets a watcher (the native
         // sendFinishedWhileDaemonWasDown). A turn the restart cut off leaves a status message or
         // its prompt pending or back in the draft; one that finished leaves none, and has its reply.
@@ -900,6 +921,7 @@ export class ComposerState {
         return
       }
     }
+    if (revision === this.submittedDraftRevision) this.submittedDraftRevision = undefined
     extras?.settle('failed')
     if (local) transcript?.removeLocalMessage(local)
     if (goalSet) { this.enteringGoal = true; this.goal = undefined }
@@ -1032,9 +1054,12 @@ export class ComposerState {
 
   // MARK: Queue
 
+  private steeringRows = new Set<string>()
+  private queueRevision = 0
   async refreshQueue() {
+    const revision = ++this.queueRevision
     const result = await call<QueuedMessage[]>({ op: 'queue.list', taskID: this.taskID })
-    if (!this.disposed && result.ok) this.queue = result.value
+    if (!this.disposed && result.ok && revision === this.queueRevision) this.queue = result.value.filter(row => !this.steeringRows.has(row.id))
   }
 
   /** The rows the panel shows: everything but a follow-up already starting. */
@@ -1064,8 +1089,10 @@ export class ComposerState {
 
   async steerQueued(message: QueuedMessage) {
     const local = this.transcript?.showLocalMessage(message.text, message.imageDataURLs, true)
+    this.steeringRows.add(message.id)
     this.queue = this.queue.filter(row => row.id !== message.id)
     const result = await call<{ accepted: boolean }>({ op: 'queue.steer', taskID: this.taskID, messageID: message.id })
+    this.steeringRows.delete(message.id)
     if (!result.ok || !result.value.accepted) {
       if (local) this.transcript?.removeLocalMessage(local)
       if (!result.ok) this.error = result.message

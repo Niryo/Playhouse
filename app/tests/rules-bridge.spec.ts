@@ -150,7 +150,7 @@ test('test_rules_bridge_codex_thread_follows_claude_rules', async ({ playhouse }
   writeFile(join(codexHome(playhouse), 'AGENTS.md'), 'Codex global native text.\n')
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-rules-codex')
   const app = await playhouse.launch()
-  const page = await app.firstWindow()
+  let page = await app.firstWindow()
   const task = createSkillsTask(playhouse, 'Codex rules', [repository], 'codex')
   const worktree = task.repositoryWorktrees[0].worktreePath as string
   async function answerQuestionIfAsked() {
@@ -192,6 +192,8 @@ test('test_rules_bridge_codex_thread_follows_claude_rules', async ({ playhouse }
 
   // Stopping the bridge daemon also ends its app-server; the next send resumes the thread on a fresh one.
   await killDaemon(playhouse)
+  page = await (await playhouse.launch()).firstWindow()
+  await openTask(page, 'Codex rules')
   await sendFromComposer(page, 'Follow them again.')
   await expect.poll(() => history().userMessage, { timeout: 30_000 }).toBe('Follow them again.')
   const resumed = ((history().threadResumeDeveloperInstructions ?? []) as string[]).at(-1) ?? ''

@@ -2,7 +2,7 @@ from test_bridge_support import *
 from test_bridge_support import __file__
 
 class BridgeTestCases14:
-    # case-contract: test_claude_outcome_reminder_rejects_user_questions | A successful Claude turn with an unanswered AskUserQuestion stays In Progress without outcome nudges; after the user answers, the next successful turn receives a hidden CLI status nudge. A question raised during that nudge is rejected through Claude's control protocol with completed, waiting-response, and keep-working instructions, which fails the private turn; the rejected question and the private rejection instructions stay out of the transcript, while a prompt that applied the user's answer is stored and shown as sent. Playhouse then stops driving the work and marks the task Blocked naming that reason.
+    # case-contract: test_claude_outcome_reminder_rejects_user_questions | A successful Claude turn with an unanswered AskUserQuestion stays In Progress without outcome nudges; after the user answers, the next successful turn receives a hidden CLI status nudge. The nudge cannot authorize a shell command. A question raised during that nudge is rejected through Claude's control protocol with completed, waiting-response, and keep-working instructions, which fails the private turn; the rejected question and the private rejection instructions stay out of the transcript, while a prompt that applied the user's answer is stored and shown as sent. Playhouse then stops driving the work and marks the task Blocked naming that reason.
     def test_claude_outcome_reminder_rejects_user_questions(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "claude-code-fixture.py"
         executable = self.data_directory / "claude-fixture-outcome-reminder-question"
@@ -50,6 +50,7 @@ class BridgeTestCases14:
         nudges = [turn for turn in turns if "Playhouse internal outcome nudge:" in turn.get("userText", "")]
         self.assertEqual(len(nudges), 1, "Rejecting the question fails the private turn, so Playhouse stops driving the task.")
         self.assertTrue(all("task outcome command" in turn["userText"] for turn in nudges))
+        self.assertEqual(Path(str(executable) + ".private-tool").read_text(encoding="utf-8"), "deny")
         rejections = Path(str(executable) + ".private-reminder-question-rejection").read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(rejections), 1)
         self.assertTrue(all(all(outcome in message for outcome in ("completed", "waiting-response", "keep working in this turn")) for message in rejections))
@@ -213,7 +214,7 @@ class BridgeTestCases14:
         self.assertNotIn("Answer: Green", self.assert_success(self.call_cli("task", "get", task_id)[0]).get("savedPrompt", ""))
         self.assertIsNone(resumed_history.get("pendingUserInputRequest"))
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["status"], "Waiting Response")
-    # case-contract: test_claude_pending_plan_mode_question_recovers_in_plan_mode | A Claude AskUserQuestion asked during a Plan mode turn persists its mode; after its provider process ends, answering resumes the saved Claude session in Plan mode rather than silently downgrading to Code mode, relaunching the recovery turn with --permission-mode plan.
+    # case-contract: test_claude_pending_plan_mode_question_recovers_in_plan_mode | A Claude AskUserQuestion asked during a Plan mode turn persists its mode; after its provider process ends, answering resumes the saved Claude session in Plan mode rather than silently downgrading to Code mode, relaunching the recovery turn with --permission-mode plan. ExitPlanMode presents the plan as the answer and waits for the user to start implementation.
     def test_claude_pending_plan_mode_question_recovers_in_plan_mode(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "claude-code-fixture.py"
         executable = self.data_directory / "claude-fixture-restart-plan-question"
@@ -240,6 +241,10 @@ class BridgeTestCases14:
             extra_environment={"PLAYHOUSE_E2E_CLAUDE_EXECUTABLE": str(executable)},
         )
         self.assertTrue(self.assert_success(accepted)["accepted"])
+        history = self.assert_success(self.call_cli("conversation", "history", task_id)[0])
+        replies = [item["text"] for item in history["messages"] if item["role"] == "assistant"]
+        self.assertEqual(replies[-1], "Use the selected color for the new control.")
+        self.assertEqual(replies.count(replies[-1]), 1)
         recovery_history = json.loads(Path(str(executable) + ".history").read_text(encoding="utf-8"))
         recovery_arguments = recovery_history["turns"][-1]["arguments"]
         self.assertIn("--permission-mode", recovery_arguments)

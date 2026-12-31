@@ -1,3 +1,4 @@
+import titles from './core/placements.json'
 import { BrowserWindow, ipcMain, nativeImage, type MenuItemConstructorOptions, type NativeImage, type WebContents } from 'electron'
 import type { PluginAction, PluginList, PluginMenuRow, PluginRecord, PluginSurfaceOperation, PluginSurfaceSpec } from '../api'
 import type { pluginOperations } from './plugins'
@@ -5,10 +6,7 @@ import type { pluginOperations } from './plugins'
 type Plugins = ReturnType<typeof pluginOperations>
 
 /** The titles PluginPlacement and PluginPresentation give the Plugins menu. */
-const placementTitles: Record<string, string> = {
-  mainSidebar: 'Main sidebar', conversationSidebar: 'Conversation sidebar', conversationToolbar: 'Conversation sidebar toolbar',
-  composerActions: 'Chat input actions', taskItem: 'Task card', mainSidebarBottom: 'Main sidebar bottom'
-}
+const placementTitles: Record<string, string> = titles
 
 /** A menu row's icon box in points: each symbol is centered in it, so every title starts at one inset. */
 const menuIconSize = { width: 13, height: 16 }
@@ -106,7 +104,7 @@ export function registerPluginIPC(plugins: Plugins, authorize: (event: Electron.
       else options.rebuildMenu()
       broadcast()
     } catch {
-      // The daemon is restarting; the next poll reads it again.
+      // The next poll retries a failed read.
     }
   }
   void poll()
@@ -127,7 +125,7 @@ export function registerPluginIPC(plugins: Plugins, authorize: (event: Electron.
     return result
   }
   async function edit(pluginID: string) {
-    // An editor already open opens at once; the daemon's draft refresh follows (PluginManagement.edit).
+    // An editor already open opens at once; the core's draft refresh follows (PluginManagement.edit).
     const existing = list?.sessions.find(session => session.authoredPluginID === pluginID)
     if (existing) toBoard({ name: 'edit', taskID: existing.id })
     const result = await plugins.pluginAction({ op: 'edit', pluginID })

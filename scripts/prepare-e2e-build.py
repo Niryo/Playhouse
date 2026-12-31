@@ -66,8 +66,8 @@ def source_fingerprint(configuration):
     digest.update(configuration.encode())
     for raw_path in sorted(path for path in paths if path):
         relative_path = Path(os.fsdecode(raw_path))
-        # UI sources are built separately for package and Playwright cases.
-        if relative_path.parts[0] in {"docs", ".agents", ".codex", "app"}:
+        # The Electron build includes the CLI, preload and app-owned worker.
+        if relative_path.parts[0] in {"docs", ".agents", ".codex"}:
             continue
         # The bridge cases and provider fixtures run from the checkout at test time;
         # no build phase reads them, so editing them must not force a rebuild.
@@ -121,9 +121,7 @@ workspace = cache_root / f"{root_key}-workspace"
 
 
 def cache_bundle_is_valid(app):
-    # The bridge daemon and CLI ship flat in Contents/MacOS and resolve their
-    # identity from this same Info.plist via `Bundle.main` (no separate XPC
-    # bundle/Info.plist to cross-check anymore).
+    # The CLI launcher carries the profile from this bundle.
     try:
         app_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
     except (OSError, plistlib.InvalidFileException):
@@ -131,7 +129,7 @@ def cache_bundle_is_valid(app):
     return (
         all(path.is_file() and os.access(path, os.X_OK)
             for path in (app / "Contents/MacOS" / name for name in
-                         ("playhouse-cli", "playhouse-daemon")))
+                         ("playhouse-cli",)))
         and app_info.get("CFBundleIdentifier") == bundle_id
         and app_info.get("PlayhouseSourceWorktree") == str(root)
         and app_info.get("PlayhouseStoreCompatibilityVersion") == "2"
@@ -150,6 +148,7 @@ with (cache_root / f"{root_key}.lock").open("a+") as lock_file:
         and manifest.read_text(encoding="utf-8").strip() == fingerprint
         and cli.is_file()
         and os.access(cli, os.X_OK)
+        and (root / "app/out/runtime/cli/index.cjs").is_file()
         and cache_bundle_is_valid(app)
     )
     if reusable:
@@ -165,7 +164,7 @@ with (cache_root / f"{root_key}.lock").open("a+") as lock_file:
             stdout=sys.stderr,
             check=True,
         )
-        # Only the app is consumed. Never expose Xcode's writable products to a run.
+        # Only the app is consumed. Keep the build workspace private.
         stage = workspace / "publish"
         staged_app = stage / app.relative_to(cache_path)
         staged_app.parent.mkdir(parents=True)

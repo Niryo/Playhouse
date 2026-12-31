@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 /**
  * The socket a bridge service is served on, by the same rule as Swift's
@@ -33,7 +33,14 @@ export function profile(directory, packaged, appData, overrides = process.env, o
   const root = realpathSync(directory)
   const primary = packaged && process.platform === 'darwin' && packagePath &&
     JSON.parse(readFileSync(join(packagePath, 'package.json'), 'utf8')).playhousePrimary === true
-  const id = primary ? 'com.playhouse.app' : packaged ? 'com.playhouse.app.worktree.we1ec700000000001' : overrides.PLAYHOUSE_ELECTRON_ID
+  // A re-signed worktree copy carries its own identity beside the CLI.
+  // Read it from the bundle only. A release ignores environment overrides.
+  const packagedID = primary && JSON.parse(readFileSync(
+    join(dirname(packagePath), 'runtime/cli/identity.json'), 'utf8')).bundleIdentifier
+  if (primary && !/^com\.playhouse\.app(?:\.worktree\.w[0-9a-f]{16})?$/.test(packagedID)) {
+    throw Error('Invalid packaged Playhouse identity')
+  }
+  const id = packagedID || (packaged ? 'com.playhouse.app.worktree.we1ec700000000001' : overrides.PLAYHOUSE_ELECTRON_ID)
   if (!id) throw Error('Launch development through pnpm start')
   // run.sh shares the CLI profile. Isolated development always has an .e2e. ID.
   const shared = !packaged && !testBuild &&
@@ -46,7 +53,7 @@ export function profile(directory, packaged, appData, overrides = process.env, o
   const socket = ((testBuild || shared) && overrides.PLAYHOUSE_BRIDGE_SOCKET_PATH) ||
     bridgeSocket(service, process.platform, { ...process.env, ...overrides }, process.getuid())
   const dataDirectory = shared ? /** @type {string} */ (overrides.PLAYHOUSE_DATA_DIRECTORY) : !packaged ? join(root, 'data') : process.platform === 'darwin'
-    ? primary ? join(appData, 'Playhouse') : join(appData, 'Playhouse', 'Worktrees', 'we1ec700000000001')
+    ? id === 'com.playhouse.app' ? join(appData, 'Playhouse') : join(appData, 'Playhouse', 'Worktrees', id.split('.').at(-1))
     : join(root, 'playhouse')
   const request = packaged || shared ? { dataDirectory } : {
     dataDirectory, defaultsSuite: join(root, 'preferences'), worktreeDirectory: join(dataDirectory, 'task-worktrees')

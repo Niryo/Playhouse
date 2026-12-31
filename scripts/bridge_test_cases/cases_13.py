@@ -1,6 +1,5 @@
 from test_bridge_support import *
 from test_bridge_support import __file__
-from bridge_test_cases.probes import CODEX_QUESTION_PROBE_NAME, codex_question_probe_build
 
 class BridgeTestCases13:
     # case-contract: test_conversation_mode_rejects_unknown_mode_without_starting_a_turn | The composer keeps the committed model and effort stable while the picker is open, then updates when it is dismissed. Its popover lists provider models and includes an accessible discrete effort slider with Low, Medium, High, and Extra High choices, constrained by model-reported effort support when available; the visible opaque white knob has no focus border, the 6-point track is visibly thick, and the slider responds to dragging and keyboard arrows. A saved selection belongs to its conversation, persists through fresh CLI/XPC reads and reopening, and stays isolated between providers; legacy per-conversation selections remain available, while a provider-wide preference supplies the default for conversations without a selection. Effort persists per conversation. Malformed model IDs and unsupported efforts are rejected without replacing prior choices. The UI opens a second conversation, changes its model independently, and restores the first conversation's selection; unsupported modes and malformed model IDs are rejected before creating history.
@@ -684,6 +683,7 @@ class BridgeTestCases13:
         activities = [activity for activity in history["activities"] if activity["id"] == f"{goal_turn_id}-check"]
         self.assertEqual([(activity["turnID"], activity["status"]) for activity in activities],
                          [(goal_turn_id, "completed")])
+        self.assertIsNone(activities[0].get("afterMessageID"), "Completed work must not follow the final Goal answer.")
         for text in progress + [f"Goal work: {objective}"]:
             self.assertEqual(texts.count(text), 1, texts)
         self.assertEqual(thread_resumes()[resumed_before:], [], "History is read from Playhouse's store, so it never resumes the thread, even once the turn ends.")
@@ -736,6 +736,24 @@ class BridgeTestCases13:
         _, history = self.history_texts(task_id, env)
         assert_goal_messages([progress[0], f"Goal work: {stop_objective}"], history)
         self.assertIsNone(self.assert_success(self.call_cli("conversation", "goal", task_id, "clear", extra_environment=env)[0]))
+
+        # The provider can mark its Goal complete before delivering the final reply.
+        objective = "Finish from the command line."
+        self.assert_success(self.call_cli("conversation", "goal", task_id, "set", "--text", objective, extra_environment=env)[0])
+        (state / "complete-goal").touch()
+        self.wait_for(lambda: self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)[0])["status"] == "complete",
+                      "The provider should mark the Goal complete.")
+        follow_up = "After the met goal."
+        self.assert_success(self.call_cli("conversation", "queue", task_id, "--message", follow_up, extra_environment=env)[0])
+        (state / "finish-goal-turn").touch()
+        self.assert_success(self.call_cli("conversation", "goal", task_id, "get", extra_environment=env)[0])
+        self.wait_for(lambda: self.assert_success(self.call_cli("conversation", "queue-list", task_id, extra_environment=env)[0]) == [],
+                      "The completed Goal drains the queued follow-up.")
+        texts, _ = self.history_texts(task_id, env)
+        self.assertEqual(texts.count(follow_up), 1)
+        self.assertLess(texts.index(f"Goal work: {objective}"), texts.index(follow_up))
+        assert_one_live_server("After the queued Goal follow-up")
+
     # case-contract: test_codex_legacy_keyed_server_retires_after_restart | A Codex app-server started under the earlier shared-client key, which also held two goal flags, is retired by the next daemon. When its daemon dies and a fresh daemon starts for the data folder, it reconnects to the legacy server only to retire it: with no turn left to follow, the server is stopped and its manifest removed, and the next Codex send, from the CLI or, in the UI, from the window, runs on one new server under the current key (executable, Codex home, data folder), leaving one live Codex server.
     def test_codex_legacy_keyed_server_retires_after_restart(self):
         name = "codex-fixture-single-server-goal-success"
@@ -910,31 +928,55 @@ class BridgeTestCases13:
         invalid, _ = self.call_cli("conversation", "send", task_id, "--message", "Ask questions.", "--answer", "color= ", expected_status=2)
         self.assert_failure(invalid, "invalid_argument")
 
-        # Standalone CLI connections have distinct XPC service processes. Exercise
-        # the GUI's shared-client topology with unchanged production managers,
-        # then read the durable result through the real bundled CLI/XPC.
-        probe = self.data_directory / CODEX_QUESTION_PROBE_NAME
-        if sys.platform.startswith("linux"):
-            probe = self.cli.with_name("playhouse-codex-question-probe")
-            self.assertTrue(probe.is_file(), f"Missing Linux Playhouse probe: {probe}")
-        else:
-            # The probe links all of PlayhouseCore; scripts/test-e2e.sh compiles it ahead in the background.
-            command, sources = codex_question_probe_build()
-            self.compile_swift_cached(command, sources, probe, timeout=180)
-        environment = os.environ.copy()
-        environment.update({"PLAYHOUSE_DATA_DIRECTORY": str(self.data_directory),
-                            "PLAYHOUSE_E2E_WORKTREE_DIRECTORY": str(self.worktree_directory),
-                            "PLAYHOUSE_E2E_DEFAULTS_SUITE": self.defaults_suite,
-                            "PLAYHOUSE_BRIDGE_SERVICE_NAME": arguments.service_name,
-                            "CODEX_HOME": str(self.data_directory / "codex-home"), **env})
-        checked = subprocess.run([str(probe), str(self.data_directory), str(executable), task_id, other_id],
-                                 capture_output=True, text=True, env=environment, timeout=120)
-        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
-        summary = json.loads(checked.stdout.splitlines()[-1])
-        self.assertEqual(summary, {"sharedClientQuestionOwnership": True, "originalQuestions": 2, "parallelQuestions": 1})
-
+        # Both CLI senders use the same Electron runtime, as two windows do.
         def history(owner):
             return self.assert_success(self.call_cli("conversation", "history", owner, extra_environment=env)[0])
+
+        def pending(owner):
+            return history(owner).get("pendingUserInputRequest") or {}
+
+        def start(owner, mode):
+            process = self.start_cli("conversation", "send", owner, "--message", "Ask questions.",
+                                     "--mode", mode, extra_environment=env)
+            self.addCleanup(process.kill)
+            self.wait_for(lambda: pending(owner), "Missing question in " + mode)
+            return process, pending(owner)
+
+        def answer(owner, request, valid=True):
+            extra = ["--answer", "token=fixture-secret"] if valid else []
+            response = self.call_cli("conversation", "answer-user-input", owner, request["id"],
+                                     "--answer", "color=Blue", *extra, extra_environment=env,
+                                     expected_status=0 if valid else 2)[0]
+            if valid:
+                self.assertTrue(self.assert_success(response)["accepted"])
+            else:
+                self.assert_failure(response, "invalid_argument")
+
+        original_send, original = start(task_id, "plan")
+        self.assertEqual(self.task_for(task_id, env)["status"], "Waiting Response")
+        parallel_send, parallel = start(other_id, "default")
+        self.assertEqual(self.task_for(other_id, env)["status"], "In Progress")
+        self.assertNotEqual(original["threadID"], parallel["threadID"])
+        self.assertEqual((original["mode"], original["isBlocking"]), ("plan", True))
+        self.assertEqual((parallel["mode"], parallel["isBlocking"]), ("default", False))
+        self.assertEqual(pending(other_id), parallel)
+        self.assertEqual(pending(task_id), original)
+        answer(task_id, original)
+        self.assertEqual(self.task_for(task_id, env)["status"], "In Progress")
+        self.wait_for(lambda: pending(task_id).get("id") not in (None, original["id"]), "Missing follow-up")
+        followup = pending(task_id)
+        self.assertEqual(self.task_for(task_id, env)["status"], "Waiting Response")
+        self.assertEqual((followup["threadID"], followup["mode"], followup["isBlocking"]),
+                         (original["threadID"], "plan", True))
+        self.assertEqual(pending(other_id), parallel)
+        answer(task_id, followup)
+        self.assertEqual(self.task_for(task_id, env)["status"], "In Progress")
+        self.finish_cli(original_send, "original send")
+        self.assertEqual(pending(other_id), parallel)
+        answer(other_id, parallel, False)
+        self.assertEqual(pending(other_id), parallel)
+        answer(other_id, parallel)
+        self.finish_cli(parallel_send, "parallel send")
 
         for owner in (task_id, other_id):
             saved = history(owner)
@@ -971,13 +1013,16 @@ class BridgeTestCases13:
         self.assertTrue(call("answer-user-input", question["id"], "--answer", "color=Blue")["accepted"])
         self.assertIsNone(call("history").get("pendingUserInputRequest"))
         self.assertIn("Recovered answer: Blue; no secret was required.", [m["text"] for m in call("history")["messages"]])
-        ask("Ask a second restart-safe structured question.")
+        sending = self.start_background_cli("conversation", "send", chat, "--message", "Ask a second restart-safe structured question.",
+                                            expected_status=1, environment=env)
+        self.wait_for(lambda: call("history").get("pendingUserInputRequest"), "The second question should be saved.")
         draft = "Proceed without it."
         self.assert_success(self.call_cli("task", "draft", chat, "--text", draft, extra_environment=env)[0])
         self.assertTrue(call("stop")["interrupted"])
         self.assertIsNone(call("history").get("pendingUserInputRequest"))
         self.assertFalse(call("stop")["interrupted"])
         call("send", "--message", draft)
+        self.finish_background_cli(sending)
         self.assertIn("Follow-up after private recovery.", [m["text"] for m in call("history")["messages"]])
 
     # case-contract: test_standalone_chat_stop_dismisses_question | Stopping a standalone chat while a question waits dismisses the saved question. Send replaces Stop without Play and the exact typed follow-up reaches a new provider turn.

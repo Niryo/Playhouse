@@ -90,7 +90,7 @@ assert_restart_now_keeps_turn_running() {
   if grep -q 'did not quit' "$updates/package-install.log" "$updates/last-install.json" 2>/dev/null; then exit 1; fi
   poll 25 bash -c '! kill -0 "$1" 2>/dev/null' _ "$daemon_before"
   # The installer stopped the daemon running the turn by asking it (macOS reads its installer log).
-  daemon_log | grep -qF "playhouse-daemon[$daemon_before]: shutdown requested"
+  daemon_log | grep -qF "Playhouse[$daemon_before]: shutdown requested"
   sender_status=0
   wait "$sender" || sender_status=$?
   (( sender_status == 69 ))

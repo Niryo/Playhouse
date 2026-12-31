@@ -4,7 +4,7 @@ set -euo pipefail
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 source "${repository_root}/scripts/app-profile.sh"
 playhouse_load_app_profile "${repository_root}"
-# On Linux the app is the folder holding the app, CLI, daemon and their playhouse-identity.json.
+# On Linux the app is the folder holding the CLI and its playhouse-identity.json.
 app_bundle="${PLAYHOUSE_APP_PATH:-${PLAYHOUSE_PROFILE_APP_PATH}}"
 if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
   cli_path="${app_bundle}/playhouse-cli"
@@ -27,10 +27,5 @@ fi
 PLAYHOUSE_DATA_DIRECTORY="$(python3 "${repository_root}/scripts/validate-app-launch.py" \
   "${app_bundle}" "${PLAYHOUSE_PROFILE_ROOT}" "${PLAYHOUSE_PROFILE_BUNDLE_ID}" "${PLAYHOUSE_PROFILE_DATA_DIRECTORY}")"
 export PLAYHOUSE_DATA_DIRECTORY
-# The CLI resolves its own bridge identity from the app bundle's Info.plist via
-# `Bundle.main` (it lives at Contents/MacOS alongside the app executable), the
-# same way the daemon does, so no separate `.xpc`-bundle lookup is needed here
-# anymore. `PLAYHOUSE_BRIDGE_SERVICE_NAME` remains available as an override for
-# test isolation, but this normal entry point doesn't need to set it.
-
+playhouse_clear_inherited_bridge_overrides
 exec "${cli_path}" "$@"

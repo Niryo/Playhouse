@@ -79,7 +79,7 @@ contextBridge.exposeInMainWorld('playhouse', {
   systemPrompts: () => ipcRenderer.invoke('system-prompts'),
   changeSetting: operation => ipcRenderer.invoke('change-setting', operation),
   onChange(callback) {
-    const listener = () => callback()
+    const listener = (_event: unknown, appearance?: 'light' | 'dark') => callback(appearance)
     ipcRenderer.on('changed', listener)
     return () => { ipcRenderer.off('changed', listener) }
   },

@@ -548,7 +548,6 @@ test('test_conversation_transcript_reopens_from_local_store', async ({ playhouse
   const firstPID = daemonPID(playhouse)
   expect(firstPID).toBeTruthy()
   await app.close()
-  process.kill(firstPID!, 'SIGKILL')
   await expect.poll(() => processRunning(firstPID), { timeout: 10_000, message: 'The daemon that recorded the turns is gone.' }).toBe(false)
   app = await playhouse.launch()
   page = await app.firstWindow()

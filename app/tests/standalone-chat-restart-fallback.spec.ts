@@ -2,7 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import {
-  activePage, chatEvents, chatStatus, launchRestartFixtureChat, pageTexts, scanChat, sendFiledRestartChatTurn, separators, showsBelowPage,
+  activePage, chatEvents, chatStatus, launchRestartFixtureChat, openChatSidebar, pageTexts, scanChat, sendFiledRestartChatTurn, separators, showsBelowPage,
   startRestartChatTurn
 } from './support/chatTurns'
 import { killDaemon } from './support/transcript-resume'
@@ -17,7 +17,9 @@ const CASE = 'test_standalone_chat_reattached_turn_without_close_turn_uses_fallb
 // case-contract: test_standalone_chat_reattached_turn_without_close_turn_uses_fallback | A standalone chat turn that is still running when its daemon dies and then ends without close-turn is filed by the daemon that followed it on the active page, marked as a missed page signal, and handed to the background page classifier, which moves it to the new page it titles; the earlier page keeps only its own turn and nothing stays pending. When the daemon instead dies during the close-turn nudge that follows a turn without close-turn, the daemon that follows the nudge files the user's turn, never the nudge, hands it to the classifier the same way, and the chat keeps accepting sends. The missed-signal and classifier path is shared by Claude and Codex once a reattached turn ends, so one representative provider (Claude) covers this case.
 test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', async ({ playhouse }) => {
   test.setTimeout(300_000)
-  const { executable, chat, page } = await launchRestartFixtureChat(playhouse)
+  const launched = await launchRestartFixtureChat(playhouse)
+  const { executable, chat } = launched
+  let page = launched.page
   await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   const settledOn = (expected: string[], exclude?: string) => {
@@ -37,8 +39,11 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
 
   const question = 'How do I rotate a signing key?'
   await startRestartChatTurn(page, executable, question)
-  await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-restart-fallback-1-turn-in-flight')
+  await killDaemon(playhouse)
+  page = await (await playhouse.launch()).firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await openChatSidebar(page)
   writeFileSync(executable + '.reattach-release-quiet', '')
   const first = settledOn([question, 'Before restart.', 'After restart.'])
   await expect.poll(first.check, { timeout: 40_000, message: 'The background classifier moves the reattached turn to its new page.' }).toBe(true)
@@ -69,8 +74,11 @@ test('test_standalone_chat_reattached_turn_without_close_turn_uses_fallback', as
   await expect.poll(() => {
     try { return readFileSync(executable + '.reattach-ready', 'utf8').toLowerCase().includes('outcome nudge') } catch { return false }
   }, { timeout: 20_000, message: 'The turn without close-turn gets its nudge, which holds.' }).toBe(true)
-  await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-restart-fallback-3-nudge-in-flight')
+  await killDaemon(playhouse)
+  page = await (await playhouse.launch()).firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await openChatSidebar(page)
   writeFileSync(executable + '.reattach-release-quiet', '')
   const nudged = settledOn([nudgedQuestion, 'Before restart.', 'After restart.'], firstFallbackID)
   await expect.poll(nudged.check, {

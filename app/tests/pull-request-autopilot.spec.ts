@@ -447,7 +447,7 @@ test('test_task_pr_conflicts_detect_without_mutation', { annotation: { type: 'ap
   git(worktree, 'commit', '-m', 'Update task branch fixture')
   const branchHead = git(worktree, 'rev-parse', 'HEAD').trim()
   const targetHead = git(primary, 'rev-parse', 'main').trim()
-  const remote = join(playhouse.root, 'fixtures', 'pr-conflict-origin.git')
+  const remote = join(playhouse.dataDirectory, 'fixtures', 'pr-conflict-origin.git')
   expect(existsSync(remote), 'Each case should start with an isolated bare remote fixture.').toBe(false)
   mkdirSync(remote, { recursive: true })
   git(remote, 'init', '--bare')

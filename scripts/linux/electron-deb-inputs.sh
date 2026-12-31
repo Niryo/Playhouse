@@ -50,6 +50,7 @@ mkdir "$output/headers"
 tar -xzf "$cache/$headers" -C "$output/headers" --strip-components 1
 
 mkdir -p "$output/app"
+cp native/peer.c "$output/app/peer.c"
 cp -R out "$output/app/out"
 rm -rf "$output/app/out/renderer/snapshot.html" "$output/app/out/renderer/assets"/snapshot-* "$output/app/out/wire"
 node -e '

@@ -46,7 +46,6 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   const agent = agentManifest(playhouse, 'claude')?.manifest.process
   expect(agent, "The chat turn's agent runs from a recorded run.").toBeTruthy()
   await attachScreenshot(page, CASE, 'standalone-chat-orphan-1-turn-in-flight')
-  await app.close()
   await killDaemon(playhouse)
   writeFileSync(executable + '.reattach-exit', '')
   await expect.poll(() => agentIsAlive(agent), { timeout: 15_000, message: "The chat turn's agent exits without a result." }).toBe(false)
@@ -70,7 +69,6 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   const legacyPageID = pageID('Parallel Android build')
   const legacyTexts = [legacyQuestion, 'Before restart.', 'After restart.']
   await expect.poll(() => pageTexts(playhouse, legacyPageID), { timeout: 10_000 }).toEqual(legacyTexts)
-  await app.close()
   await killDaemon(playhouse)
   unfileChatPageForLegacyState(playhouse, legacyPageID)
   await openChat()
@@ -85,7 +83,6 @@ test('test_standalone_chat_orphaned_turn_recovered_on_startup', async ({ playhou
   await attachScreenshot(page, CASE, 'standalone-chat-orphan-3-recovered-on-startup')
 
   // Another restart recovers nothing more.
-  await app.close()
   await killDaemon(playhouse)
   await openChat()
   expect(pageTexts(playhouse, legacyPageID), 'A later daemon never files the recovered turn twice.').toEqual(legacyTexts)

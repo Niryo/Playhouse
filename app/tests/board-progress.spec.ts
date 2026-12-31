@@ -46,6 +46,16 @@ test('test_task_progress_reports_publish_persist_and_clear', async ({ playhouse 
   let app: ElectronApplication = await playhouse.launch()
   let page: Page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))
+  // Recreate the whole window while the CLI owns a running send. Restart
+  // the complete app between turns below to verify persisted state as well.
+  const replaceWindow = async () => {
+    const next = app.waitForEvent('window')
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById('new-window')!.click())
+    const previous = page
+    page = await next
+    await page.getByTestId('board-title').waitFor()
+    await previous.close()
+  }
   const relaunch = async () => {
     await app.close()
     app = await playhouse.launch()
@@ -94,10 +104,10 @@ test('test_task_progress_reports_publish_persist_and_clear', async ({ playhouse 
   expect(playhouse.cliFailure('task', 'progress', 'custom', taskID, '--label', ' ').code).toBe('invalid_argument')
 
   expect(playhouse.cli('task', 'progress', 'clear', taskID).progressLabel ?? null).toBeNull()
-  await relaunch()
+  await replaceWindow()
   await expect(label(), 'Clearing a report should remove its secondary row from the card.').toHaveCount(0)
   playhouse.cli('task', 'progress', 'publish', taskID, '--type', 'testing')
-  await relaunch()
+  await replaceWindow()
   // Beyond the native case: the reopened window shows the persisted report.
   await expect(icon(), 'A restarted window shows the persisted Testing report.').toHaveAttribute('aria-label', 'checkmark.seal', { timeout: 10_000 })
   const completed = playhouse.cli('task', 'outcome', taskID, 'completed')

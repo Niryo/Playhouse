@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs'
 import { attachScreenshot } from './support/board'
 import { expect, test } from './support/playhouse'
 import {
-  activePage, chatEvents, chatStatus, closeHeldChatTurn, launchRestartFixtureChat, pageTexts, sendFiledRestartChatTurn, separatorShows,
+  activePage, chatEvents, chatStatus, closeHeldChatTurn, launchRestartFixtureChat, openChatSidebar, pageTexts, sendFiledRestartChatTurn, separatorShows,
   showsBelowPage, startRestartChatTurn
 } from './support/chatTurns'
 import { transcriptMessage } from './support/transcript-live'
@@ -17,7 +17,9 @@ const CASE = 'test_standalone_chat_turn_filed_after_daemon_restart'
 // case-contract: test_standalone_chat_turn_filed_after_daemon_restart | A standalone chat turn that is still running when its daemon dies is followed by the next daemon, and when it ends with close-turn --continues false that daemon files the turn's question and answers on the new titled page the close-turn opened, exactly once, leaving the earlier page as it was and no page decision pending. The page's first session is seeded with that turn, so the next question reaches the provider with the turn's question and answer. Filing reads Playhouse's own close-turn record and turn transcript, shared by Claude and Codex once a reattached turn ends, so one representative provider (Claude) covers this case.
 test('test_standalone_chat_turn_filed_after_daemon_restart', async ({ playhouse }) => {
   test.setTimeout(300_000)
-  const { executable, chat, page } = await launchRestartFixtureChat(playhouse)
+  const launched = await launchRestartFixtureChat(playhouse)
+  const { executable, chat } = launched
+  let page = launched.page
   await sendFiledRestartChatTurn(page, playhouse, executable, 'Name a moon of Mars.')
   const earlierID: string = activePage(playhouse)?.id
   expect(earlierID).toBeTruthy()
@@ -26,9 +28,12 @@ test('test_standalone_chat_turn_filed_after_daemon_restart', async ({ playhouse 
 
   const question = 'Could the Android build be split into parallel steps?'
   await startRestartChatTurn(page, executable, question)
-  await killDaemon(playhouse)
   await attachScreenshot(page, CASE, 'standalone-chat-restart-1-turn-in-flight')
-  // The window reconnects to the next daemon, which follows the turn: its agent opens a
+  await killDaemon(playhouse)
+  page = await (await playhouse.launch()).firstWindow()
+  page.on('pageerror', error => console.error(error))
+  await openChatSidebar(page)
+  // The relaunched app reconnects to the provider, which follows the turn: its agent opens a
   // new page with close-turn and finishes the answer.
   await closeHeldChatTurn(executable, 'Parallel Android build')
   writeFileSync(executable + '.reattach-release-quiet', '')

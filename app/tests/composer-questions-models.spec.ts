@@ -255,7 +255,7 @@ test('test_claude_empty_question_request_is_rejected', async ({ playhouse }) => 
 
 const PLAN_QUESTION = 'test_claude_pending_plan_mode_question_recovers_in_plan_mode'
 
-// case-contract: test_claude_pending_plan_mode_question_recovers_in_plan_mode | A Claude AskUserQuestion asked during a Plan mode turn persists its mode; after its provider process ends, answering resumes the saved Claude session in Plan mode rather than silently downgrading to Code mode, relaunching the recovery turn with --permission-mode plan.
+// case-contract: test_claude_pending_plan_mode_question_recovers_in_plan_mode | A Claude AskUserQuestion asked during a Plan mode turn persists its mode; after its provider process ends, answering resumes the saved Claude session in Plan mode rather than silently downgrading to Code mode, relaunching the recovery turn with --permission-mode plan. ExitPlanMode presents the plan as the answer and waits for the user to start implementation.
 test('test_claude_pending_plan_mode_question_recovers_in_plan_mode', async ({ playhouse }) => {
   test.setTimeout(180_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
@@ -281,10 +281,13 @@ test('test_claude_pending_plan_mode_question_recovers_in_plan_mode', async ({ pl
   await attachScreenshot(page, PLAN_QUESTION, 'Saved Plan mode question restored after relaunch')
   await selectQuestionOption(el(page, 'ai-question-option-question-1-Green'), 'ai-question-option-question-1-Green')
   await el(page, 'submit-ai-answers-button').click()
-  await expect.poll(() => transcriptContains(page, 'Recovered answer: Green.'), { timeout: 15_000 }).toBe(true)
   await expect(questionForm(page)).toHaveCount(0)
-  // The answer streams in before the recovery turn ends and settles the task.
   await expect.poll(() => taskStatus(playhouse, taskID), { timeout: 15_000 }).toBe('Waiting Response')
+  await expect(transcriptMessage(page, 'Use the selected color for the new control.')).toHaveCount(1)
+  // ExitPlanMode makes the plan the final answer. The earlier acknowledgement
+  // is commentary, folded under Worked for when the turn settles.
+  expect(await expandActivityDetails(page), 'Open the recovered turn’s activity.').toBe(true)
+  await expect.poll(() => transcriptContains(page, 'Recovered answer: Green.'), { timeout: 15_000 }).toBe(true)
   await attachScreenshot(page, PLAN_QUESTION, 'Answer recovered in Plan mode')
 
   const recoveryArguments: string[] = (fixtureHistory(executable).turns ?? []).at(-1)?.arguments ?? []

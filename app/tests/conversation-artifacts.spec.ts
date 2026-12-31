@@ -156,7 +156,8 @@ test('test_conversation_artifact_previews', async ({ playhouse }) => {
     await expect.poll(() => player.evaluate((element: HTMLVideoElement) => element.readyState >= 2 && element.videoWidth > 0), {
       timeout: 30_000, message: 'The video preview should decode its first frame.',
     }).toBe(true).catch(async error => { throw new Error(`${error.message}\nVideo: ${await playerState()}`) })
-    await showsColor([0.65, 0.88, 0.82])
+    // The encoded first frame’s center rectangle decodes to sRGB (139, 216, 195).
+    await showsColor([139 / 255, 216 / 255, 195 / 255])
     await expect(player).toHaveJSProperty('controls', false)
     await attachScreenshot(page, CASE, 'Artifact video preview')
     await player.hover()

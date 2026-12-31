@@ -15,5 +15,6 @@ jobs:
       - run: pnpm --dir app install --frozen-lockfile
       - run: pnpm --dir app check
       - run: pnpm --dir app test:wire
+      - run: pnpm --dir app test:core
       - run: pnpm --dir app build
       - run: bash scripts/build-bridge.sh

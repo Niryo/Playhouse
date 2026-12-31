@@ -1,7 +1,7 @@
 <!--
   Plugins ▸ Plugin Catalog (PluginCatalogView): every atom (plugin-catalog-atom-<Type>) and the
   composite examples (plugin-catalog-task-item, …) in a sidebar, and the selected page in the
-  detail (plugin-catalog-scroll). An atom page runs its JavaScript page live in the daemon's
+  detail (plugin-catalog-scroll). An atom page runs its JavaScript page live in the app's
   plugin runtime and lists the atom's props (AtomPage); an example page shows the composite
   composed in JavaScript beside the Electron composite the app draws (ExamplePage). Up and Down
   move through each list.
@@ -15,12 +15,11 @@
   import AtomPage from './AtomPage.svelte'
   import { examples } from './examples'
 
-  // The native catalog is an independent light reference window.
   const mac = currentPlatform() === 'darwin'
   let collapsed = $state(false)
+  // Open with the native light reference, then follow explicit appearance changes.
   applyTheme('light')
 
-  // The atoms, their props and the container atoms, as the daemon's plugin runtime reports them.
   let catalog = $state<CatalogRender | undefined>()
   let failure = $state('')
   onMount(() => {
@@ -28,6 +27,7 @@
       catalog = result
       setContainers(result.containerAtoms)
     }, error => { failure = String(error?.message ?? error) })
+    return window.playhouse.onChange(appearance => { if (appearance) applyTheme(appearance) })
   })
   const atoms = $derived(catalog?.atoms ?? [])
 
@@ -105,7 +105,7 @@
 <style>
   /* The catalog paints its own window rather than styling body, which the board's stylesheet shares. */
   .catalog {
-    position: fixed; inset: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); background: light-dark(white, #1d1d1d);
+    position: fixed; inset: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); background: var(--ph-color-window);
     color: var(--ph-color-primary); font: 13px / var(--ph-line-height) var(--ph-font-system);
   }
   .catalog.mac { grid-template-rows: 52px minmax(0, 1fr); }

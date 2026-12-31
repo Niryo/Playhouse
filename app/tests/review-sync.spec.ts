@@ -36,7 +36,7 @@ async function launch(playhouse: Playhouse): Promise<{ app: ElectronApplication;
 
 /** The bare origin the native cases add to the primary fixture (runDirectory/<name>.git). */
 function addOrigin(playhouse: Playhouse, name: string): string {
-  const remote = join(playhouse.root, 'fixtures', 'run', `${name}.git`)
+  const remote = join(playhouse.dataDirectory, 'fixtures', 'run', `${name}.git`)
   expect(existsSync(remote), 'Each UI case should use a fresh owned bare remote.').toBe(false)
   mkdirSync(remote, { recursive: true })
   git(remote, 'init', '--bare')
@@ -69,7 +69,7 @@ test('test_review_sync_pushes_unpushed_changes_on_completion', async ({ playhous
   const first = firstWorktree(playhouse, taskID)
   const worktree = first.worktreePath as string
   const branch = first.branch as string
-  const runDirectory = join(playhouse.root, 'fixtures', 'run')
+  const runDirectory = join(playhouse.dataDirectory, 'fixtures', 'run')
   const remote = addOrigin(playhouse, 'review-sync-push-origin')
   git(worktree, 'push', '--set-upstream', 'origin', branch)
 
@@ -229,7 +229,7 @@ test('test_review_sync_resolves_conflicts_with_provider_or_blocks', async ({ pla
   const first = firstWorktree(playhouse, taskID)
   const worktree = first.worktreePath as string
   const branch = first.branch as string
-  const runDirectory = join(playhouse.root, 'fixtures', 'run')
+  const runDirectory = join(playhouse.dataDirectory, 'fixtures', 'run')
   const remote = addOrigin(playhouse, 'review-sync-conflict-origin')
   git(worktree, 'push', '--set-upstream', 'origin', branch)
   git(worktree, 'push', 'origin', 'HEAD:refs/heads/pr-123')

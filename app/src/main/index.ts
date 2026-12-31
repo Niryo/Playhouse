@@ -4,11 +4,12 @@ import { basename, extname, join, resolve } from 'node:path'
 import { readFile } from 'node:fs/promises'
 import { encodeAttachments, imageExtensions, maxEncodedFiles } from './attachments'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { profile } from '../../profile.mjs'
+import { bridgeSocket, profile } from '../../profile.mjs'
 import { homedir, tmpdir, version } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { spawn as spawnShell } from 'node-pty'
 import { bridge } from './bridge'
+import { startCore } from './core-host'
 import { openOnDesktop, pinGTKTheme } from './gtk-theme'
 import { Terminals } from './terminal'
 import { registerUsageHandlers } from './usage-ipc'
@@ -26,7 +27,7 @@ import { settingsTabs, type SettingsTab } from '../settingsTabs'
 import type { ConversationRuntime, SymbolImage, UpdateAction } from '../api'
 import type { AgentUsageReport } from '../agents-types'
 
-/** The daemon's last turn state, for a window that opens after it changed. */
+/** The core's last turn state, for a window that opens after it changed. */
 let latestRuntime: ConversationRuntime | undefined
 
 const appData = app.getPath('appData')
@@ -58,16 +59,32 @@ const directory = packaged ? join(appData, 'Playhouse Electron') : testIdentity 
   process.env.PLAYHOUSE_ELECTRON_PROFILE || join(tmpdir(), 'playhouse-electron-' + createHash('sha256').update(app.getAppPath()).digest('hex').slice(0, 16))
 mkdirSync(directory, { recursive: true, mode: 0o700 })
 const root = realpathSync(directory)
-app.setPath('userData', join(root, 'chromium'))
+
 const bin = app.isPackaged ? (process.platform === 'darwin' ?
   join(process.resourcesPath, '../MacOS') : join(process.resourcesPath, 'bin')) : process.env.PLAYHOUSE_BIN
-if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory containing the Swift CLI and daemon')
+if (!bin) throw Error('Set PLAYHOUSE_BIN to the directory containing the app CLI')
+const suiteLaunch = !app.isPackaged && process.argv.includes('--bridge-test') && process.env.PLAYHOUSE_ELECTRON_ID?.includes('.e2e.')
+const cliTest = !!testIdentity && process.argv.includes('--from-cli') && process.env.PLAYHOUSE_E2E_CLI_BOOTSTRAP === '1'
+const bridgeTest = suiteLaunch || (cliTest && existsSync(join(root, '.bridge-case.lock')))
 const appProfile = profile(root, packaged, appData,
   testIdentity ? { ...process.env, PLAYHOUSE_ELECTRON_ID: testIdentity } : process.env, {
     testBuild: testIdentity !== undefined,
     packagePath: app.getAppPath()
   })
-const daemon = bridge(resolve(bin), appProfile)
+app.setPath('userData', join(packaged && process.platform === 'darwin' &&
+  appProfile.env.PLAYHOUSE_BRIDGE_SERVICE_NAME.includes('.worktree.') ? appProfile.request.dataDirectory : root, 'chromium'))
+if (bridgeTest) {
+  const service = process.env.PLAYHOUSE_BRIDGE_SERVICE_NAME
+  if (!service || !service.includes('.e2e.') || !root.startsWith(realpathSync('/tmp') + '/') ||
+      !existsSync(join(root, '.bridge-case.lock'))) throw Error('Invalid bridge test profile')
+  app.setPath('userData', join(root, 'chromium-' + createHash('sha256').update(service).digest('hex').slice(0, 16)))
+  appProfile.socket = bridgeSocket(service, process.platform, process.env, process.getuid!())
+  appProfile.request = { dataDirectory: root, defaultsSuite: join(root, 'preferences'), worktreeDirectory: join(root, 'task-worktrees') }
+  Object.assign(appProfile.env, { PLAYHOUSE_BRIDGE_SERVICE_NAME: service, PLAYHOUSE_BRIDGE_SOCKET_PATH: appProfile.socket,
+    PLAYHOUSE_DATA_DIRECTORY: root, PLAYHOUSE_E2E_DEFAULTS_SUITE: appProfile.request.defaultsSuite,
+    PLAYHOUSE_E2E_WORKTREE_DIRECTORY: appProfile.request.worktreeDirectory })
+  app.dock?.hide()
+}
 // A test build opens a debugging port its test names, so a test can drive the copy the update
 // installer reopened, which no test launched.
 if (process.env.PLAYHOUSE_TEST_BUILD === '1') {
@@ -91,8 +108,8 @@ const preferencesFile = join(root, 'electron-preferences.json')
 /**
  * `taskSidebarCollapsed` and `terminalPanelWidth` mirror the native defaults of the same names (the
  * task sidebar hidden to its rail, the terminal panel's dragged width) but are this app's own, not
- * shared with the native app. `appearance` is the daemon's setting as last read, for what is drawn
- * before the daemon answers (gtk-theme.ts).
+ * shared with the native app. `appearance` is the core's setting as last read, for what is drawn
+ * before the core answers (gtk-theme.ts).
  */
 type Preferences = { highlightNativeAtoms: boolean; windowFrame?: SavedFrame; settingsPosition?: SavedPosition; taskSidebarCollapsed?: boolean; terminalPanelWidth?: number; appearance?: 'dark' | 'light' }
 const terminalWidth = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 100 && value <= 10_000 ? value : undefined
@@ -115,7 +132,7 @@ function savePreferences(next: Preferences) {
   writeFileSync(preferencesFile + '.new', JSON.stringify(next), { mode: 0o600 })
   renameSync(preferencesFile + '.new', preferencesFile)
 }
-// After the profile above, whose environment the daemon runs with.
+// After the profile above, whose environment the core runs with.
 pinGTKTheme(preferences.appearance ?? 'dark')
 
 // Published PDF and video artifacts stream to their preview from here (panels.artifactResponse).
@@ -127,11 +144,15 @@ app.setName('Playhouse')
 /**
  * One app per profile, as macOS runs one native Playhouse per bundle: opening it again (from the
  * Dock, Finder or a second launch) brings the running app's window to the front instead of
- * starting a second app that would watch the same daemon and repeat its work. The lock is the
+ * starting a second app that would watch the same core and repeat its work. The lock is the
  * profile's (Chromium's userData), so worktree profiles still run side by side.
  */
+const cliFixture = cliTest || !app.isPackaged && process.argv.includes('--from-cli') &&
+  process.env.PLAYHOUSE_E2E_CLI_BOOTSTRAP === '1' && !!appProfile.request.defaultsSuite
 const primary = app.requestSingleInstanceLock()
 if (!primary) app.quit()
+const ready = primary ? startCore(appProfile, resolve(bin)) : Promise.resolve()
+const core = bridge(resolve(bin), appProfile, ready)
 
 function createWindow(hash: string, options: Electron.BrowserWindowConstructorOptions) {
   const win = new BrowserWindow({
@@ -274,10 +295,9 @@ app.commandLine.appendSwitch('disable-features', 'IsolateSandboxedIframes')
  */
 const linuxPackageApplication = '/usr/lib/playhouse-electron/playhouse-electron'
 const linuxPackage = process.platform === 'linux' && packaged && realpathSync(process.execPath) === linuxPackageApplication
-  ? new LinuxPackageDesktop(join(resolve(bin), 'playhouse-cli'), appProfile.env,
-    join(appProfile.request.dataDirectory, 'Updates'), () => void updates.refresh())
+  ? new LinuxPackageDesktop()
   : undefined
-const updates = new Updates((command, args, progress) => daemon.update(command, args, progress), state => {
+const updates = new Updates((command, args, progress) => core.update(command, args, progress), state => {
   const item = Menu.getApplicationMenu()?.getMenuItemById('check-for-updates')
   if (item) item.enabled = state.release && !state.working
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send('updates', state)
@@ -299,13 +319,22 @@ function quitWhenTheInstallerAsks() {
   process.on('SIGTERM', () => app.quit())
 }
 
-if (primary) app.whenReady().then(() => {
-  // Seed prefers-color-scheme before the first renderer paints while the daemon starts.
+if (primary && suiteLaunch) {
+  process.stdin.resume()
+  process.stdin.once('end', () => app.quit())
+  void ready.then(() => process.stdout.write('PLAYHOUSE_CORE_READY\n'))
+}
+if (primary && cliFixture) {
+  app.dock?.hide()
+  process.on('SIGTERM', () => app.quit())
+}
+if (primary && !bridgeTest && !cliFixture) app.whenReady().then(() => {
+  // Seed prefers-color-scheme before the first renderer paints while the core starts.
   nativeTheme.themeSource = preferences.appearance ?? 'dark'
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
   // Nothing the window shows downloads a file: an artifact's links and media stay in its preview.
   session.defaultSession.on('will-download', event => event.preventDefault())
-  protocol.handle('playhouse-artifact', request => daemon.panels.artifactResponse(request))
+  protocol.handle('playhouse-artifact', request => core.panels.artifactResponse(request))
   function authorized(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) {
     const url = event.senderFrame?.url.split('#')[0]
     return event.senderFrame === event.sender.mainFrame && url === pageURL
@@ -318,7 +347,7 @@ if (primary) app.whenReady().then(() => {
     return taskID
   }
   const terminals = new Terminals(
-    taskID => daemon.terminalLaunch(taskID),
+    taskID => core.terminalLaunch(taskID),
     (owner, update) => {
       const contents = webContents.fromId(owner)
       if (contents && !contents.isDestroyed()) contents.send('terminal', update)
@@ -328,37 +357,37 @@ if (primary) app.whenReady().then(() => {
   app.on('will-quit', () => terminals.closeAll())
   ipcMain.handle('tasks', event => {
     authorize(event)
-    return daemon.tasks()
+    return core.tasks()
   })
   ipcMain.handle('done-tasks', (event, offset, limit) => {
     authorize(event)
-    return daemon.doneTasks(offset, limit)
+    return core.doneTasks(offset, limit)
   })
   ipcMain.handle('search-archive', (event, query, scope) => {
     authorize(event)
-    return daemon.searchArchive(query, scope)
+    return core.searchArchive(query, scope)
   })
   ipcMain.handle('new-task', event => {
     authorize(event)
-    return daemon.newTask()
+    return core.newTask()
   })
   // The board's card operations, each through the shared manager the CLI and native board use.
   ipcMain.handle('move-task', (event, taskID, status, options) => {
     authorize(event)
-    return daemon.moveTask(taskID, status, options && typeof options === 'object' ? options : {})
+    return core.moveTask(taskID, status, options && typeof options === 'object' ? options : {})
   })
   ipcMain.handle('rename-task', (event, taskID, title) => {
     authorize(event)
-    return daemon.renameTask(taskID, title)
+    return core.renameTask(taskID, title)
   })
   ipcMain.handle('delete-task', async (event, taskID) => {
     authorize(event)
-    const result = await daemon.deleteTask(taskID)
+    const result = await core.deleteTask(taskID)
     // As the native board's delete error, which names the diagnostic log that holds its details.
     if (!result.ok) return { ...result, message: `${result.message}\n\nDiagnostic log: ${join(appProfile.request.dataDirectory, 'Diagnostics.jsonl')}` }
     return result
   })
-  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the daemon's one-time
+  // PlayhouseStore.takeLifecycleResetNotice: the dirty managed worktrees the core's one-time
   // lifecycle rollout kept, which the board reports once; reading the notice removes it.
   ipcMain.handle('take-lifecycle-reset-notice', event => {
     authorize(event)
@@ -373,24 +402,24 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('start-task', (event, taskID) => {
     authorize(event)
-    return daemon.startTask(taskID)
+    return core.startTask(taskID)
   })
   ipcMain.handle('epics', event => {
     authorize(event)
-    return daemon.epics()
+    return core.epics()
   })
   ipcMain.handle('labels', event => {
     authorize(event)
-    return daemon.labels()
+    return core.labels()
   })
-  // The Monitors popover: every change goes through the daemon's MonitorManager, the CLI's.
+  // The Monitors popover: every change goes through the core's MonitorManager, the CLI's.
   ipcMain.handle('monitor', (event, operation) => {
     authorize(event)
-    return daemon.monitor(operation)
+    return core.monitor(operation)
   })
   ipcMain.handle('scheduler-agent', event => {
     authorize(event)
-    return daemon.schedulerAgent()
+    return core.schedulerAgent()
   })
   // SMAppService.openSystemSettingsLoginItems: the Login Items pane of System Settings.
   ipcMain.handle('open-login-items', async event => {
@@ -414,44 +443,44 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('scheduled-tasks', event => {
     authorize(event)
-    return daemon.scheduledTasks()
+    return core.scheduledTasks()
   })
   ipcMain.handle('task', (event, taskID) => {
     authorize(event)
-    return daemon.task(taskID)
+    return core.task(taskID)
   })
   ipcMain.handle('dependencies', (event, taskID) => {
     authorize(event)
-    return daemon.dependencies(taskID)
+    return core.dependencies(taskID)
   })
   ipcMain.handle('dependency-choices', (event, taskID, search) => {
     authorize(event)
-    return daemon.dependencyChoices(taskID, search)
+    return core.dependencyChoices(taskID, search)
   })
   ipcMain.handle('organize', (event, operation) => {
     authorize(event)
-    return daemon.organize(operation)
+    return core.organize(operation)
   })
   // The conversation's repositories, folders and pull requests and the cards' pull request controls.
   ipcMain.handle('workspace-settings', event => {
     authorize(event)
-    return daemon.workspaceSettings()
+    return core.workspaceSettings()
   })
   ipcMain.handle('suggested-repositories', (event, parent) => {
     authorize(event)
-    return daemon.suggestedRepositories(parent)
+    return core.suggestedRepositories(parent)
   })
   ipcMain.handle('recent-repositories', (event, taskID) => {
     authorize(event)
-    return daemon.recentRepositories(taskID)
+    return core.recentRepositories(taskID)
   })
   ipcMain.handle('workspace', (event, operation) => {
     authorize(event)
-    return daemon.workspace(operation)
+    return core.workspace(operation)
   })
   ipcMain.handle('pr-status', (event, taskID) => {
     authorize(event)
-    return daemon.pullRequestStatus(taskID)
+    return core.pullRequestStatus(taskID)
   })
   ipcMain.handle('git-folders', (event, paths) => {
     authorize(event)
@@ -460,7 +489,7 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('pr-modes', event => {
     authorize(event)
-    return daemon.pullRequestModes()
+    return core.pullRequestModes()
   })
   // The Suggestions from folder panel (SuggestionsFolderPrompt.chooseFolder) that the picker's Change…
   // and Settings' Choose… open, with the native panel's title, message and button.
@@ -485,11 +514,11 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('save-draft', (event, taskID, prompt) => {
     authorize(event)
-    return daemon.saveDraft(taskID, prompt)
+    return core.saveDraft(taskID, prompt)
   })
   ipcMain.handle('discard-if-empty', (event, taskID) => {
     authorize(event)
-    return daemon.discardIfEmpty(taskID)
+    return core.discardIfEmpty(taskID)
   })
   let updateStarted = false
   ipcMain.handle('window-info', (event, boardMounted) => {
@@ -498,7 +527,6 @@ if (primary) app.whenReady().then(() => {
     if (boardMounted === true && !updateStarted && [...boards].some(board => board.webContents === event.sender)) {
       updateStarted = true
       void updates.start()
-      linuxPackage?.start()
     }
     // PluginThrottle.defaultInterval: 20 seconds between pull request probes; tests shorten it.
     const cooldown = Number(process.env.PLAYHOUSE_E2E_PR_CHECK_COOLDOWN_SECONDS || NaN)
@@ -539,26 +567,26 @@ if (primary) app.whenReady().then(() => {
     if (typeof enabled !== 'boolean') throw Error('Invalid highlight')
     setHighlight(enabled)
   })
-  // The task sidebar's Changes section: the daemon's `task changes` operations, the CLI's.
+  // The task sidebar's Changes section: the core's `task changes` operations, the CLI's.
   ipcMain.handle('changes', (event, taskID) => {
     authorize(event)
-    return daemon.changes(taskID)
+    return core.changes(taskID)
   })
   ipcMain.handle('change-diff', (event, taskID, entry) => {
     authorize(event)
-    return daemon.changeDiff(taskID, entry)
+    return core.changeDiff(taskID, entry)
   })
   ipcMain.handle('change-operation', (event, operation) => {
     authorize(event)
-    return daemon.changeOperation(operation)
+    return core.changeOperation(operation)
   })
   ipcMain.handle('changes-collapsed', event => {
     authorize(event)
-    return daemon.changesCollapsed()
+    return core.changesCollapsed()
   })
   ipcMain.handle('set-changes-collapsed', (event, collapsed) => {
     authorize(event)
-    return daemon.setChangesCollapsed(collapsed)
+    return core.setChangesCollapsed(collapsed)
   })
   // Each window's workspace watches, by the token the renderer chose; a closed window's end with it.
   const workspaceWatches = new Map<number, Map<string, () => void>>()
@@ -642,7 +670,7 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('settings', async event => {
     authorize(event)
-    const settings = await daemon.settings()
+    const settings = await core.settings()
     // What the system draws for the app (help tags, menus, panels) follows the saved appearance too,
     // not the system's; the window reads the settings again whenever they change. GTK's on Linux
     // follow at the next launch (gtk-theme.ts).
@@ -657,15 +685,15 @@ if (primary) app.whenReady().then(() => {
   // Settings: its values, the system prompts and each change (validated in main/settings.ts).
   ipcMain.handle('general-settings', event => {
     authorize(event)
-    return daemon.generalSettings()
+    return core.generalSettings()
   })
   ipcMain.handle('system-prompts', event => {
     authorize(event)
-    return daemon.systemPrompts()
+    return core.systemPrompts()
   })
   ipcMain.handle('change-setting', (event, operation) => {
     authorize(event)
-    return daemon.changeSetting(operation)
+    return core.changeSetting(operation)
   })
   // The Settings window takes its tab's title and width, keeping its top left corner, as natively.
   ipcMain.handle('show-settings-tab', (event, tab) => {
@@ -704,7 +732,7 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('render-catalog', (event, name, events) => {
     authorize(event)
-    return daemon.renderCatalog(name, events)
+    return core.renderCatalog(name, events)
   })
   ipcMain.handle('load-image', (event, url) => {
     authorize(event)
@@ -714,26 +742,26 @@ if (primary) app.whenReady().then(() => {
     authorize(event)
     return preferences.highlightNativeAtoms
   })
-  // The conversation's history, read a page at a time from the daemon's store, as the native window pages it.
+  // The conversation's history, read a page at a time from the core's store, as the native window pages it.
   ipcMain.handle('history', (event, taskID, request) => {
     authorize(event)
-    return daemon.history(taskID, request && typeof request === 'object' ? request : {})
+    return core.history(taskID, request && typeof request === 'object' ? request : {})
   })
   ipcMain.handle('message-images', (event, taskID, messageIDs) => {
     authorize(event)
-    return daemon.messageImages(taskID, messageIDs)
+    return core.messageImages(taskID, messageIDs)
   })
   ipcMain.handle('cached-models', (event, taskID, provider) => {
     authorize(event)
-    return daemon.cachedModels(taskID, provider)
+    return core.cachedModels(taskID, provider)
   })
   ipcMain.handle('tool-calls', (event, taskID, group, offset) => {
     authorize(event)
-    return daemon.toolCalls(taskID, group, offset)
+    return core.toolCalls(taskID, group, offset)
   })
   ipcMain.handle('subagent-history', (event, taskID, activity) => {
     authorize(event)
-    return daemon.subagentHistory(taskID, activity)
+    return core.subagentHistory(taskID, activity)
   })
   // A reply opens any web or mail link (MarkdownDocument's opensAnyLink in the transcript), never a file or app URL.
   ipcMain.handle('open-link', (event, url) => {
@@ -745,37 +773,37 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('artifacts', (event, taskID) => {
     authorize(event)
-    return daemon.panels.artifacts(taskID)
+    return core.panels.artifacts(taskID)
   })
   ipcMain.handle('artifact-document', (event, taskID, artifactID) => {
     authorize(event)
-    return daemon.panels.artifactDocument(taskID, artifactID)
+    return core.panels.artifactDocument(taskID, artifactID)
   })
-  ipcMain.handle('comments', (event, taskID) => { authorize(event); return daemon.panels.comments(taskID) })
-  ipcMain.handle('save-comments', (event, taskID, comments, append) => { authorize(event); return daemon.panels.saveComments(taskID, comments, append) })
-  ipcMain.handle('edit-comment', (event, taskID, commentID, text) => { authorize(event); return daemon.panels.editComment(taskID, commentID, text) })
-  ipcMain.handle('side-chats', (event, taskID) => { authorize(event); return daemon.panels.sideChats(taskID) })
+  ipcMain.handle('comments', (event, taskID) => { authorize(event); return core.panels.comments(taskID) })
+  ipcMain.handle('save-comments', (event, taskID, comments, append) => { authorize(event); return core.panels.saveComments(taskID, comments, append) })
+  ipcMain.handle('edit-comment', (event, taskID, commentID, text) => { authorize(event); return core.panels.editComment(taskID, commentID, text) })
+  ipcMain.handle('side-chats', (event, taskID) => { authorize(event); return core.panels.sideChats(taskID) })
   // A side chat's reply streams to the window that asked, under the token it chose.
   ipcMain.handle('side-chat', (event, request, token) => {
     authorize(event)
     if (typeof token !== 'string' || token.length > 100) throw Error('Invalid token')
     const contents = event.sender
-    return daemon.panels.sideChat(request, text => { if (!contents.isDestroyed()) contents.send('side-chat-delta', token, text) })
+    return core.panels.sideChat(request, text => { if (!contents.isDestroyed()) contents.send('side-chat-delta', token, text) })
   })
-  ipcMain.handle('close-side-chat', (event, taskID, sideChatID) => { authorize(event); return daemon.panels.closeSideChat(taskID, sideChatID) })
-  ipcMain.handle('chat-pages', (event, limit, title) => { authorize(event); return daemon.panels.chatPages(limit, title) })
-  ipcMain.handle('chat-page-turns', event => { authorize(event); return daemon.panels.chatPageTurns() })
-  ipcMain.handle('chat-page', (event, pageID) => { authorize(event); return daemon.panels.chatPage(pageID) })
-  ipcMain.handle('chat-bubbles', event => { authorize(event); return daemon.panels.chatBubbles() })
-  ipcMain.handle('send-chat-bubble', (event, message, pages) => { authorize(event); return daemon.panels.sendChatBubble(message, pages) })
-  ipcMain.handle('close-chat-bubble', (event, bubbleID) => { authorize(event); return daemon.panels.closeChatBubble(bubbleID) })
+  ipcMain.handle('close-side-chat', (event, taskID, sideChatID) => { authorize(event); return core.panels.closeSideChat(taskID, sideChatID) })
+  ipcMain.handle('chat-pages', (event, limit, title) => { authorize(event); return core.panels.chatPages(limit, title) })
+  ipcMain.handle('chat-page-turns', event => { authorize(event); return core.panels.chatPageTurns() })
+  ipcMain.handle('chat-page', (event, pageID) => { authorize(event); return core.panels.chatPage(pageID) })
+  ipcMain.handle('chat-bubbles', event => { authorize(event); return core.panels.chatBubbles() })
+  ipcMain.handle('send-chat-bubble', (event, message, pages) => { authorize(event); return core.panels.sendChatBubble(message, pages) })
+  ipcMain.handle('close-chat-bubble', (event, bubbleID) => { authorize(event); return core.panels.closeChatBubble(bubbleID) })
   ipcMain.handle('conversation-runtime', event => {
     authorize(event)
     return latestRuntime
   })
   ipcMain.handle('standalone-chat', event => {
     authorize(event)
-    return daemon.standaloneChat()
+    return core.standaloneChat()
   })
   // A window follows the running turn of the conversation it shows: each watch is the window's,
   // named by a token the renderer picked, and ends with the window or when the renderer stops it.
@@ -795,7 +823,7 @@ if (primary) app.whenReady().then(() => {
       })
     }
     owned.get(token)?.()
-    const watch = daemon.watchConversation(taskID, update => {
+    const watch = core.watchConversation(taskID, update => {
       if (!contents.isDestroyed()) contents.send('conversation-event', token, update)
     })
     owned.set(token, watch.stop)
@@ -805,16 +833,16 @@ if (primary) app.whenReady().then(() => {
       if (!contents.isDestroyed()) contents.send('conversation-watch-ended', token, watched)
     })
   })
-  // The composer's operations and the turns it runs, each through the daemon's shared managers.
-  // A window event the daemon records under the action that caused it (diagnostics record).
+  // The composer's operations and the turns it runs, each through the core's shared managers.
+  // A window event the core records under the action that caused it (diagnostics record).
   ipcMain.handle('record-diagnostic', (event, diagnostic, actionID) => {
     authorize(event)
-    return daemon.recordDiagnostic(diagnostic, actionID)
+    return core.recordDiagnostic(diagnostic, actionID)
   })
   ipcMain.handle('conversation', (event, operation, token) => {
     authorize(event)
-    if (operation?.op !== 'slash.run' || typeof token !== 'string') return daemon.conversation(operation)
-    return daemon.conversation(operation, (id, question) => new Promise<boolean>(resolve => {
+    if (operation?.op !== 'slash.run' || typeof token !== 'string') return core.conversation(operation)
+    return core.conversation(operation, (id, question) => new Promise<boolean>(resolve => {
       const finish = (answer: boolean) => {
         clearTimeout(timer)
         ipcMain.removeListener('slash-answer', receive)
@@ -844,7 +872,7 @@ if (primary) app.whenReady().then(() => {
         turns.delete(contents)
       })
     }
-    const turn = daemon.runTurn(request, update => {
+    const turn = core.runTurn(request, update => {
       if (!contents.isDestroyed()) contents.send('turn-event', token, update)
     })
     owned.set(token, turn.stop)
@@ -892,7 +920,7 @@ if (primary) app.whenReady().then(() => {
   // so New Window has no shortcut.
   // Rebuilt whenever the plugins list or Add Plugin mode changes (plugins-ipc.ts), as the native
   // Plugins menu follows its registry.
-  const pluginHost = registerPluginIPC(daemon, authorize, {
+  const pluginHost = registerPluginIPC(core, authorize, {
     rebuildMenu: () => buildMenu(),
     boardWindow: () => {
       const focused = BrowserWindow.getFocusedWindow()
@@ -914,7 +942,7 @@ if (primary) app.whenReady().then(() => {
     })
     if (chosen.canceled || !chosen.filePaths.length) return
     try {
-      const detail = await daemon.importConversation(chosen.filePaths[0])
+      const detail = await core.importConversation(chosen.filePaths[0])
       await dialog.showMessageBox({ message: 'Conversation imported', detail })
     } catch (error) {
       dialog.showErrorBox("Couldn't import the conversation", String(error))
@@ -962,16 +990,16 @@ if (primary) app.whenReady().then(() => {
     ...(process.platform === 'darwin' ? [{ role: 'help' as const, submenu: [] }] : [])
   ])) }
   buildMenu()
-  void daemon.watch(() => {
-    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('changed')
+  void core.watch(appearance => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('changed', appearance)
   })
-  void daemon.watchRuntime(runtime => {
+  void core.watchRuntime(runtime => {
     latestRuntime = runtime
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('conversation-runtime', runtime)
   })
   // The board sidebar's Agents info section (AgentUsageModel): the saved usage is read as the app
   // launches, and a window's board waits up to 1.5 seconds for that read, as the native board does
-  // (BoardSidebarLaunch), so the agents' blocks come with its first frame; then the daemon's usage
+  // (BoardSidebarLaunch), so the agents' blocks come with its first frame; then the core's usage
   // watch pushes every change, and the app reads every account again once per launch (the
   // plugin's app.launched refresh). Every window gets each report.
   let latestUsage: AgentUsageReport | undefined
@@ -984,8 +1012,8 @@ if (primary) app.whenReady().then(() => {
     latestUsage = report
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('agent-usage', report)
   }
-  const refreshUsage = () => daemon.agentUsage(true).then(showUsage).catch(error => console.warn(String(error)))
-  void daemon.watchAgentUsage(showUsage, usageRead)
+  const refreshUsage = () => core.agentUsage(true).then(showUsage).catch(error => console.warn(String(error)))
+  void core.watchAgentUsage(showUsage, usageRead)
   void firstUsage.then(refreshUsage)
   ipcMain.handle('agent-usage', async event => {
     authorize(event)
@@ -996,7 +1024,7 @@ if (primary) app.whenReady().then(() => {
   // opens in the browser; every account is read again afterwards, whether or not it worked.
   ipcMain.handle('agent-account', async (event, action, provider) => {
     authorize(event)
-    const result = await daemon.agentAccount(action, provider)
+    const result = await core.agentAccount(action, provider)
     const url = result.ok ? result.value.loginURL : undefined
     if (url && /^https?:\/\/[^\s]+$/.test(url)) void openOnDesktop(() => shell.openExternal(url)).catch(error => console.warn(String(error)))
     void refreshUsage()
@@ -1004,24 +1032,24 @@ if (primary) app.whenReady().then(() => {
   })
   ipcMain.handle('agents-info-plugin', event => {
     authorize(event)
-    return daemon.agentsInfoPlugin()
+    return core.agentsInfoPlugin()
   })
   ipcMain.handle('set-agents-info-collapsed', (event, collapsed) => {
     authorize(event)
-    return daemon.setAgentsInfoCollapsed(collapsed)
+    return core.setAgentsInfoCollapsed(collapsed)
   })
   // Token Stats, the raw input sheet and the cards' usage indicators (usage-ipc.ts).
-  registerUsageHandlers(daemon, authorize)
+  registerUsageHandlers(core, authorize)
   // The Skills, Rules & MCP page's catalog commands (skills.ts).
-  registerSkillsHandlers(daemon.skills, authorize)
+  registerSkillsHandlers(core.skills, authorize)
   // Monitor changes have their own feed (MonitorChanges), so a run or notification rereads only
   // the Monitors list, and the list is never polled.
-  void daemon.watchMonitors(() => {
+  void core.watchMonitors(() => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send('monitors-changed')
   })
   quitWhenTheInstallerAsks()
   const firstBoard = openWindow()
-  app.on('will-quit', () => { updates.stop(); linuxPackage?.stop() })
+  app.on('will-quit', () => { updates.stop() })
   // The Dock icon reopens the board when no window is open, as the native app's does.
   app.on('activate', () => { if (!boards.size) openWindow() })
   // Opening the app again shows the board it already has: restored, in front and focused.
@@ -1034,9 +1062,9 @@ if (primary) app.whenReady().then(() => {
     if (process.platform === 'darwin') app.focus({ steal: true })
     win.focus()
   })
-  // The daemon's plugin services hear the app launch and come to the front, as the native board
+  // The core's plugin services hear the app launch and come to the front, as the native board
   // tells them (KanbanBoardView): the pull request mode follows Green and Merge tasks in Review.
-  const appEvent = (name: 'app.focus' | 'app.launched') => daemon.appEvent(name).catch(error => console.warn(String(error)))
+  const appEvent = (name: 'app.focus' | 'app.launched') => core.appEvent(name).catch(error => console.warn(String(error)))
   void appEvent('app.launched')
   let focused = false
   // Launching brings the app to the front by itself, which is app.launched's news: natively the

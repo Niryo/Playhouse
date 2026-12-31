@@ -63,8 +63,6 @@ relaunch_desktop() {
   local old="$first_app"
   kill "$old"
   poll 15 bash -c '! kill -0 "$1" 2>/dev/null' _ "$old"
-  # A daemon keeps the provider clients it made first; with provider fixtures, start a new one.
-  if [[ -n "${RESTART_DAEMON_ON_RELAUNCH:-}" ]]; then "$cli" daemon shutdown >/dev/null; fi
   env "$@" "$app" --remote-debugging-port="$port" >>"$work/electron.log" 2>&1 &
   first_app=$!
   poll 30 new_desktop "$old"
@@ -80,11 +78,12 @@ adopt_reopened_desktop() {
 installed_versions_are() {
   [[ "$(installed_version)" == "$1" ]]
   [[ "$("$cli" version | result_field version)" == "$1" ]]
-  [[ "$("$bin/playhouse-daemon" --version | python3 -c 'import json,sys; print(json.load(sys.stdin)["version"])')" == "$1" ]]
+  test -f "$lib/resources/runtime/core/worker.cjs"
+  test ! -e "$bin/playhouse-daemon"
   grep -q "\"version\" *: *\"$1\"" "$lib/release.json"
 }
-# The installed app, command-line tool and daemon, by content.
-installed_hash() { sha256sum "$lib/playhouse-electron" "$bin/playhouse-cli" "$bin/playhouse-daemon"; }
+# The installed app, command-line tool and worker, by content.
+installed_hash() { sha256sum "$lib/playhouse-electron" "$bin/playhouse-cli" "$lib/resources/runtime/core/worker.cjs"; }
 # Nothing staged for a version: neither its signed manifest nor its archive, nor a half-written one.
 nothing_staged() {
   test ! -e "$updates/packages/$1.deb"

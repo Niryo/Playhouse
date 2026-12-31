@@ -3,14 +3,15 @@
   "private": true,
   "main": "out/main/index.js",
   "scripts": {
-    "build": "electron-vite build",
+    "build": "node build-core.mjs && electron-vite build",
     "check": "tsc --noEmit && tsc --noEmit -p tests/tsconfig.json && svelte-check --tsconfig ./tsconfig.json",
     "start": "pnpm build && node start.mjs",
-    "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts src/main/window.ts && node --test bridge.test.mjs window.test.mjs profile.test.mjs",
-    "test": "pnpm test:wire && pnpm test:ui",
+    "test:core": "node build-core.mjs && esbuild renderer.test.ts --bundle --platform=node --outfile=out/renderer.test.cjs && node --test core.test.cjs policy.test.cjs out/renderer.test.cjs",
+    "test:wire": "tsc --noEmit false --outDir out/wire --module commonjs --moduleResolution node --skipLibCheck --strict --target es2022 --allowJs src/main/bridge.ts src/main/window.ts && node --test cli.test.cjs bridge.test.mjs window.test.mjs profile.test.mjs",
+    "test": "pnpm test:wire && pnpm test:core && pnpm test:ui",
     "pack": "pnpm build && electron-builder --config electron-builder.cjs --dir",
     "test:ui": "pnpm build && playwright test",
-    "postinstall": "node node-pty-helper.mjs"
+    "postinstall": "node node-pty-helper.mjs && node node_modules/electron/install.js"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -20,11 +21,14 @@
     "@types/node": "^22",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
+    "ajv": "^8.20.0",
     "electron": "45.7.0",
     "electron-builder": "^26",
     "electron-vite": "^4",
+    "esbuild": "^0.28.2",
     "monaco-editor": "0.55.1",
     "playwright": "^1.66.0",
+    "smol-toml": "^1.9.1",
     "svelte-check": "^4",
     "typescript": "^5",
     "vite": "^7"
@@ -33,14 +37,18 @@
     "@codemirror/commands": "^6.11.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.3",
+    "@jitl/quickjs-singlefile-cjs-release-sync": "^0.32.0",
     "@tanstack/svelte-query": "^6",
     "@tanstack/virtual-core": "^3.20.0",
     "bits-ui": "^2.24.0",
+    "electron-updater": "^6.8.11",
     "markdown-it": "^14.3.3",
     "node-pty": "1.1.0",
     "pdfjs-dist": "^5.7.284",
+    "quickjs-emscripten-core": "^0.32.0",
     "shiki": "^3.23.0",
-    "svelte": "^5"
+    "svelte": "^5",
+    "ws": "^8.23.3"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

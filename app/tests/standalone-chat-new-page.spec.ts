@@ -26,6 +26,8 @@ test('test_standalone_chat_new_page_skips_last_page_context', async ({ playhouse
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
   playhouse.cli('settings', 'set-default-provider', 'claude')
   playhouse.cli('settings', 'clear-parent')
+  // Measure the empty gap above the composer without a suggestion chip arriving during capture.
+  playhouse.cli('settings', 'set-prompt-suggestions', 'off')
   const app = await playhouse.launch()
   const page = await app.firstWindow()
   page.on('pageerror', error => console.error(error))

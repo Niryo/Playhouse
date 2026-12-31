@@ -10,6 +10,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -51,22 +52,45 @@ def isolated_cli(app, destination, profile, identity):
     source = app / "Contents"
     contents = destination / "Playhouse.app/Contents"
     binaries = contents / "MacOS"
-    binaries.mkdir(parents=True)
-    for name in ("playhouse-cli", "playhouse-daemon"):
-        shutil.copy2(source / "MacOS" / name, binaries / name)
     info = plistlib.loads((source / "Info.plist").read_bytes())
-    info.update(CFBundleIdentifier=identity, PlayhouseApplicationBundleIdentifier=identity,
-                CFBundleExecutable="playhouse-cli")
-    (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+    info.update(CFBundleIdentifier=identity, PlayhouseApplicationBundleIdentifier=identity)
+    runtime = Path("Resources/runtime/cli/identity.json")
+    if (source / runtime).is_file():
+        subprocess.run(["ditto", source, contents], check=True)
+        metadata = json.loads((contents / runtime).read_text())
+        metadata.update(bundleIdentifier=identity, channel="development")
+        info.update(PlayhouseReleaseChannel="development")
+        (contents / runtime).write_text(json.dumps(metadata))
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
+        subprocess.run(["codesign", "--force", "--sign", "-", contents.parent], check=True)
+    else:
+        # Upgrade from a published Swift build.
+        binaries.mkdir(parents=True)
+        for name in ("playhouse-cli", "playhouse-daemon"):
+            shutil.copy2(source / "MacOS" / name, binaries / name)
+        info.update(CFBundleExecutable="playhouse-cli")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(info))
     env = {k: v for k, v in os.environ.items() if not k.startswith("PLAYHOUSE_")}
     env["PLAYHOUSE_DATA_DIRECTORY"] = str(profile)
 
     def cli(*args):
+        stopping = args == ("daemon", "shutdown")
+        if stopping:
+            pid = cli("status")["processID"]
         result = subprocess.run([binaries / "playhouse-cli", *args], env=env, text=True,
                                 stdout=subprocess.PIPE, timeout=60)
         require(result.returncode == 0, f"{destination.name} {args[:2]} failed: {result.stdout}")
         response = json.loads(result.stdout)
         require(response["ok"], f"{destination.name} {args[:2]} failed: {response.get('error')}")
+        if stopping:
+            for _ in range(200):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                raise TimeoutError("The previous app still owns the profile")
         return response["result"]
 
     require(cli("version")["bundleIdentifier"] == identity, "CLI did not select the disposable profile")

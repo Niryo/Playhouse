@@ -46,7 +46,7 @@ installed_versions_are 0.1.11
 if grep -q 'did not quit' "$updates/last-install.json" "$updates/package-install.log" 2>/dev/null; then exit 1; fi
 poll 25 bash -c '! kill -0 "$1" 2>/dev/null' _ "$daemon_before"
 # The installer stopped the app's own daemon by asking it (macOS reads its installer log).
-daemon_log | grep -qF "playhouse-daemon[$daemon_before]: shutdown requested"
+daemon_log | grep -qF "Playhouse[$daemon_before]: shutdown requested"
 poll 25 bash -c '! kill -0 "$1" 2>/dev/null' _ "$before_app"
 adopt_reopened_desktop "$before_app" 60
 reopened_on_same_profile

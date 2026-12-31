@@ -298,7 +298,6 @@ test('test_opencode_token_map_reads_session_messages', async ({ playhouse }) => 
 
   // The written messages outlive the daemon and OpenCode's server: the native case quits the app
   // and kills the daemon, then reads the map with OpenCode gone.
-  await app.close()
   await killDaemon(playhouse)
   const gone = playhouse.cliWith({ PLAYHOUSE_E2E_OPENCODE_EXECUTABLE: 'none' }, 'task', 'token-waste', taskID)
   expect((gone.agents ?? []).length, 'The map still reads with OpenCode gone.').toBe(2)

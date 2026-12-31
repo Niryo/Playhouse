@@ -24,6 +24,7 @@ openssl req -new -newkey rsa:2048 -nodes -keyout /fixtures/server-key.pem -x509 
   -addext 'subjectAltName=IP:127.0.0.1' -addext 'extendedKeyUsage=serverAuth'
 chmod 600 /fixtures/server-key.pem
 
+cp -R /electron-inputs /work/fixture-inputs
 python3 - <<'PY'
 import base64
 import os
@@ -59,11 +60,24 @@ assert source.count(production) == 2
 assert source.count(release_api) == 1
 path.write_text(source.replace(production, "https://127.0.0.1:18443")
                 .replace(release_api, "https://127.0.0.1:18443/api/releases/latest.json"))
+core = Path("/work/fixture-inputs/app/out/runtime/core")
+path = core / "release.cjs"
+source, count = re.subn(r'const publicKey = "[^"]+"', f'const publicKey = "{key}"', path.read_text())
+assert count == 1
+path.write_text(source)
+path = core / "debian.cjs"
+source = path.read_text()
+production = "https://github.com/Niryo/Playhouse"
+release_api = "https://api.github.com/repos/Niryo/Playhouse/releases/latest"
+assert source.count(production) == source.count(release_api) == 1
+path.write_text(source.replace(production, "https://127.0.0.1:18443")
+                .replace(release_api, "https://127.0.0.1:18443/api/releases/latest.json"))
+
 PY
 
 printf 'Local Playhouse signed-update fixture.\n' >/fixture-keys/notes
 mkdir /fixture-build
-  bash /src/scripts/linux/build-electron-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture /electron-inputs
+  bash /src/scripts/linux/build-electron-deb.sh 0.1.10 "$scratch" /fixture-build stable 0.1.10 local-update-fixture /work/fixture-inputs
 
 sign_manifest() {
   openssl pkeyutl -sign -rawin -inkey /fixture-keys/signing.pem \

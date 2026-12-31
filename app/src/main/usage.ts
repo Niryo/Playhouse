@@ -5,10 +5,10 @@ import type {
 } from '../usage-types'
 
 /**
- * Token Stats, the raw input sheet and the card's usage indicators: the daemon's `task
+ * Token Stats, the raw input sheet and the card's usage indicators: the core's `task
  * token-usage`, `task token-waste`, `task raw-input`, `task raw-input-text`, `task
  * raw-input-export`, `settings get` and `conversation cpuUsage` (PlayhouseBridgeRuntime), the
- * CLI's own. Every argument the renderer supplies is checked here before it reaches the daemon.
+ * CLI's own. Every argument the renderer supplies is checked here before it reaches the core.
  */
 
 type Request = (command: string, changed: undefined, args: Record<string, unknown>, timeout?: number) => Promise<unknown>
@@ -71,7 +71,7 @@ export function usageScales(value: unknown): UsageScales {
   return { tokenUsageColorMax: positive(record.tokenUsageColorMax), cpuUsageColorMax: positive(record.cpuUsageColorMax) }
 }
 
-/** A task record's TaskTokenCounterRecord, which the daemon leaves out while the task has sent nothing. */
+/** A task record's TaskTokenCounterRecord, which the core leaves out while the task has sent nothing. */
 export function tokenCounter(value: unknown): TokenCounter | undefined {
   const record = (value ?? {}) as Record<string, unknown>
   const count = (key: string) => typeof record[key] === 'number' && Number.isSafeInteger(record[key]) ? record[key] as number : 0
@@ -100,7 +100,7 @@ const record = <T>(value: unknown, check: (value: Record<string, any>) => boolea
 }
 
 /**
- * The usage operations on the daemon connection. `homes` carries the provider session folders the
+ * The usage operations on the core connection. `homes` carries the provider session folders the
  * window reads from (the native DaemonClient's codexHome and claudeConfigDirectory), so a test
  * profile's maps read the session files its fixture turns wrote.
  */
@@ -136,7 +136,7 @@ export function usageOperations(request: Request, stream: Stream, ready: () => P
       await ready()
       return usageScales(await request('settings.get', undefined, {}))
     },
-    /** The daemon's CPU samples of every turn-active task (conversation cpuUsage --watch), resubscribing with backoff. */
+    /** The core's CPU samples of every turn-active task (conversation cpuUsage --watch), resubscribing with backoff. */
     async watchCPUUsage(changed: (usage: CPUUsage) => void) {
       let wait = 500
       for (;;) {

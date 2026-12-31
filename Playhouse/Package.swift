@@ -61,27 +61,8 @@ targets += [
         dependencies: ["PlayhouseCore"],
         path: "Tools/LinuxPackageInstaller"
     ),
-    .executableTarget(
-        name: "CodexQuestionOwnershipProbe",
-        dependencies: ["PlayhouseCore"],
-        path: "Tools/BridgeTestProbes"
-    ),
-    .executableTarget(
-        name: "PlayhouseCLI",
-        dependencies: ["PlayhouseCore"],
-        path: "CLI"
-    ),
-    .executableTarget(
-        name: "PlayhouseDaemon",
-        dependencies: ["PlayhouseCore"],
-        path: "Bridge",
-        exclude: ["SandboxCheck.h", "MacPlatformServices.swift"]
-    ),
 ]
 products += [
-    .executable(name: "playhouse-cli", targets: ["PlayhouseCLI"]),
-    .executable(name: "playhouse-codex-question-probe", targets: ["CodexQuestionOwnershipProbe"]),
-    .executable(name: "playhouse-daemon", targets: ["PlayhouseDaemon"]),
     .executable(name: "playhouse-package-installer", targets: ["LinuxPackageInstaller"]),
 ]
 #endif

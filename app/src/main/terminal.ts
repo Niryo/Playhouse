@@ -1,7 +1,7 @@
 /**
  * The task terminal's shells (TaskTerminalSession and TaskTerminalPane), run in the main process
  * through node-pty so no renderer ever holds a process: one shell per created repository worktree,
- * started from the daemon's `task terminal` launch (the account's login shell with -l, TERM and
+ * started from the core's `task terminal` launch (the account's login shell with -l, TERM and
  * PLAYHOUSE_TASK_ID set, in that worktree). The renderer draws them with xterm.js and sends keys
  * and sizes back. A window's shells outlive its terminal panel; closing the task's conversation,
  * the window or the app ends them.
@@ -43,7 +43,7 @@ export class Terminals {
     session.size = { cols: clamp(size?.cols, 80, 1000), rows: clamp(size?.rows, 24, 500) }
     try {
       const launch = await this.launch(taskID)
-      // Closed while the daemon answered (the conversation or its window went away): start nothing.
+      // Closed while the core answered (the conversation or its window went away): start nothing.
       if (this.sessions.get(key) !== session) return { panes: [] }
       session.error = undefined
       this.sync(session, launch)

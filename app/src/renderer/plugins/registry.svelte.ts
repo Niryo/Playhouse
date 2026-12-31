@@ -1,3 +1,4 @@
+import titles from '../../main/core/placements.json'
 /**
  * The window's plugins (the native PluginRegistry): every plugin `plugin list` reports, built-ins
  * first, the open plugin editor conversations and Add Plugin mode, read again whenever the plugins
@@ -94,10 +95,7 @@ export function pluginActive(id: string): boolean {
 export const iconOnly = (placement: string) => ['conversationToolbar', 'composerActions', 'taskItem'].includes(placement)
 
 /** PluginPlacement.title. */
-export const placementTitle: Record<string, string> = {
-  mainSidebar: 'Main sidebar', conversationSidebar: 'Conversation sidebar', conversationToolbar: 'Conversation sidebar toolbar',
-  composerActions: 'Chat input actions', taskItem: 'Task card', mainSidebarBottom: 'Main sidebar bottom'
-}
+export const placementTitle: Record<string, string> = titles
 
 /** PluginRecord.surfaceSize: the manifest's size, or the presentation's default. */
 export function surfaceSize(plugin: PluginRecord): { width: number; height: number } {

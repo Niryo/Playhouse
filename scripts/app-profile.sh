@@ -72,8 +72,8 @@ playhouse_load_app_profile() {
   PLAYHOUSE_PROFILE_LOG_FILE="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/Diagnostics.jsonl"
   PLAYHOUSE_PROFILE_WORKTREE_ROOT="${PLAYHOUSE_PROFILE_DATA_DIRECTORY}/task-worktrees"
   PLAYHOUSE_PROFILE_BRIDGE_ID="${PLAYHOUSE_PROFILE_BUNDLE_ID}.bridge"
-  # The built app: a macOS bundle, or on Linux the folder holding the app, CLI, daemon and their
-  # playhouse-identity.json (scripts/linux/run.sh links it to SwiftPM's binary folder).
+  # The built app is a macOS bundle or a Linux runtime directory with the CLI and
+  # playhouse-identity.json.
   if [[ "${PLAYHOUSE_PROFILE_PLATFORM}" == linux ]]; then
     PLAYHOUSE_PROFILE_APP_PATH="${PLAYHOUSE_PROFILE_DERIVED_DATA}/app"
   else
@@ -170,10 +170,10 @@ playhouse_resolve_launch_data_directory() {
   return 2
 }
 
-# Agent sessions also inherit the starting app's bridge daemon through
+# Agent sessions also inherit the starting app's socket through
 # PLAYHOUSE_BRIDGE_SERVICE_NAME and PLAYHOUSE_BRIDGE_SOCKET_PATH, and `open -n`
 # hands the launched app the caller's whole environment. A window launched with
-# them would send this worktree's data directory to that other app's daemon, and
+# them would send this worktree's data directory to that other app's worker, and
 # every bridge request would fail with "cannot open another app's task store".
 # Clear any bridge override that does not name this worktree's own bridge.
 playhouse_clear_inherited_bridge_overrides() {
@@ -192,7 +192,7 @@ playhouse_clear_inherited_bridge_overrides() {
   fi
 }
 
-# Return only GUI and bridge daemon processes launched from the selected worktree's app.
+# Match this checkout only, including old native processes left by an upgrade.
 playhouse_profile_processes() {
   local app_bundle="${PLAYHOUSE_PROFILE_APP_PATH}"
   local process_name process_id process_command process_prefix
@@ -203,12 +203,17 @@ playhouse_profile_processes() {
   else
     runtime="$PLAYHOUSE_PROFILE_ROOT/app/node_modules/.cache/dev-$PLAYHOUSE_PROFILE_BUNDLE_ID/Playhouse.app/Contents/MacOS/Electron"
   fi
-  if [[ -x "$runtime" ]]; then
-    local resolved
+  local cli_runtime="$PLAYHOUSE_PROFILE_ROOT/app/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+  if [[ "$PLAYHOUSE_PROFILE_PLATFORM" == linux ]]; then cli_runtime="$runtime"; fi
+  if [[ -x "$runtime" || -x "$cli_runtime" ]]; then
+    local resolved cli_resolved
+    cli_resolved="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$cli_runtime")"
     resolved="$(python3 -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$runtime")"
     while IFS= read -r process_id; do
       process_command="$(ps -ww -p "$process_id" -o command= 2>/dev/null || true)"
-      if [[ "$process_command" == "$resolved ." || "$process_command" == "$runtime ." ]]; then
+      if [[ "$process_command" == "$resolved ." || "$process_command" == "$runtime ." ||
+            "$process_command" == "$cli_resolved $PLAYHOUSE_PROFILE_ROOT/app --from-cli" ||
+            "$process_command" == "$cli_runtime $PLAYHOUSE_PROFILE_ROOT/app --from-cli" ]]; then
         printf '%s\n' "$process_id"
       fi
     done < <(pgrep -ix electron || true)
@@ -246,7 +251,7 @@ playhouse_profile_processes() {
   done
 }
 
-# Stop this worktree's app and bridge daemon, politely first.
+# Stop this worktree's app and any legacy processes, politely first.
 playhouse_stop_profile_processes() {
   local reason="$1"
   local running_pids process_id attempt

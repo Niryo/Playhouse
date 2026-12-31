@@ -119,12 +119,13 @@
     // The click that ends a drag selecting text reopens nothing: the pill shows for the selection.
     if (window.getSelection()?.isCollapsed === false) return
     const { clientX: x, clientY: y } = event
+    // Only reopen highlights that already existed at the time of the click.
+    const entry = painted.find(item => rangeContainsPoint(item.range, x, y))
+    if (!entry) return
     const opened = comments.selection
     setTimeout(() => {
       // Something opened in the meantime (the pill's choice, another click), or a word got selected.
       if (comments.selection !== opened || window.getSelection()?.isCollapsed === false) return
-      const entry = painted.find(item => rangeContainsPoint(item.range, x, y))
-      if (!entry) return
       const comment = comments.all.filter(item => sameSource(item, entry.source)).at(-1)
       const chat = comments.sideChatOn(entry.source)
       // A side chat still waiting for its first answer reopens on its run.

@@ -5,10 +5,10 @@ import type {
 
 /**
  * The board sidebar's Agents info section (the built-in AgentsInfoPlugin and the native window's
- * AgentUsageModel): the daemon's `usage.get`, its `usage.subscribe` watch, which pushes every change
+ * AgentUsageModel): the core's `usage.get`, its `usage.subscribe` watch, which pushes every change
  * to the usage store and refreshes both accounts periodically while it is open, `usage.login` and
  * `usage.switch-account`, the CLI's own, and the plugin's `collapsed` state, shared with the native
- * app. What the daemon reports is checked here before a window sees it.
+ * app. What the core reports is checked here before a window sees it.
  */
 
 type Request = (command: string, changed: undefined, args: Record<string, unknown>, timeout?: number) => Promise<unknown>
@@ -87,8 +87,8 @@ export function agentsOperations(request: Request, stream: Stream, ready: () => 
     /** The usage store's report; `refresh` reads every agent's account and usage first. */
     agentUsage: read,
     /**
-     * Follows the usage store as AgentUsageModel.start does: reads the saved report (a daemon that
-     * restarted knows nothing until a read loads it), then follows the watch, which the daemon also
+     * Follows the usage store as AgentUsageModel.start does: reads the saved report (a core that
+     * restarted knows nothing until a read loads it), then follows the watch, which the core also
      * refreshes on its interval while it is open, and reconnects with backoff when it drops.
      * `firstRead` hears when the first connection's read is done, so the launch can wait for it.
      */

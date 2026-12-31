@@ -357,15 +357,16 @@ test('test_agents_info_shows_provider_usage_and_accounts', async ({ playhouse })
   await expect(bottom, 'The relaunched sidebar has Agents info when it first appears.').toHaveAttribute('data-shown-sections', /(^|,)agents-info(,|$)/)
   await expect(bottom, 'The saved usage is shown when the sidebar first appears.').toHaveAttribute('data-usage-shown', 'true')
   await expect(element('agents-info-codex'), "The relaunched sidebar shows Codex's block.").toBeVisible({ timeout: 10_000 })
-  // A freshly started daemon answers usage get from the saved usage.
-  playhouse.cli('daemon', 'shutdown')
+  // A freshly started app answers usage get from the saved usage.
+  await app.close()
   const saved = playhouse.cli<{ providers: { provider: string; account?: string; snapshot?: unknown }[] }>('usage', 'get')
-  expect(saved.providers.find(usage => usage.provider === 'codex')?.account, 'A fresh daemon reads the saved Codex account.').toBe('codex-second@example.com')
-  expect(saved.providers.find(usage => usage.provider === 'codex')?.snapshot, 'A fresh daemon reads the saved Codex usage.').toBeTruthy()
-  // The open window follows the new daemon: its usage watch reconnects, and the periodic refresh
-  // brings a change made elsewhere.
+  expect(saved.providers.find(usage => usage.provider === 'codex')?.account, 'A fresh app reads the saved Codex account.').toBe('codex-second@example.com')
+  expect(saved.providers.find(usage => usage.provider === 'codex')?.snapshot, 'A fresh app reads the saved Codex usage.').toBeTruthy()
+  // The window and core restart together. Check that the new watch follows external changes.
+  ;({ app, page } = await open(playhouse))
+  await expect(element('agents-info-codex-window-primary')).toBeVisible()
   writeFileSync(codexAccount, JSON.stringify({ loggedIn: true, email: 'codex-second@example.com', used: [9, 20] }))
-  await expect.poll(() => text(page, 'agents-info-codex-window-primary'), { timeout: 45_000, message: 'The window should follow the restarted daemon.' })
+  await expect.poll(() => text(page, 'agents-info-codex-window-primary'), { timeout: 45_000, message: 'The restarted window should refresh usage.' })
     .toContain('9%')
 
   // Minimizing hides the blocks and rests the title at the bottom of the sidebar; the choice is sticky.

@@ -1,3 +1,4 @@
+import { createConnection } from 'node:net'
 import { test as base, expect, _electron, type ElectronApplication, type Locator, type Page } from '@playwright/test'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -20,10 +21,8 @@ function parkSystemCursor() {
 /**
  * Isolated real-store Electron profiles for the Playwright parity suite.
  *
- * Each test gets its own DEBUG test identity (dev-bin.mjs), Swift data directory, preferences,
- * managed worktree root and bridge socket (profile.mjs), so it reaches the real GRDB store
- * through the real playhouse-daemon, exactly as the native UI cases do through runCLI. The CLI
- * and Electron share that daemon. Git fixtures are committed repositories inside the profile.
+ * Each profile owns an Electron instance, CLI launcher, SQLite store, preferences,
+ * worktrees and socket. Git fixtures are committed repositories inside the profile.
  */
 
 export const electronRoot = resolve(__dirname, '../..')
@@ -47,7 +46,7 @@ export type RunningCLI = {
 
 export class Playhouse {
   readonly apps: ElectronApplication[] = []
-  private daemonUsed = false
+  private profileUsed = false
   constructor(
     readonly root: string,
     readonly bin: string,
@@ -61,7 +60,7 @@ export class Playhouse {
   ) {}
 
   private run(args: string[], extraEnvironment: NodeJS.ProcessEnv = {}) {
-    this.daemonUsed = true
+    this.profileUsed = true
     const result = spawnSync(join(this.bin, 'playhouse-cli'), args, {
       env: { ...this.env, ...extraEnvironment }, encoding: 'utf8', timeout: 60_000, maxBuffer: 64 * 1024 * 1024
     })
@@ -78,7 +77,7 @@ export class Playhouse {
 
   /** Runs a CLI command that prints plain text (help), returning its output. */
   cliText(...args: string[]): string {
-    this.daemonUsed = true
+    this.profileUsed = true
     const result = spawnSync(join(this.bin, 'playhouse-cli'), args, { env: this.env, encoding: 'utf8', timeout: 60_000 })
     const text = result.stdout + result.stderr
     expect(result.status, `CLI ${args.join(' ')} exited unexpectedly: ${text}`).toBe(0)
@@ -118,7 +117,7 @@ export class Playhouse {
    * Process; `finish()` waits for it and returns its last JSON line.
    */
   startCLI(environment: NodeJS.ProcessEnv, ...args: string[]): RunningCLI {
-    this.daemonUsed = true
+    this.profileUsed = true
     const child = spawn(join(this.bin, 'playhouse-cli'), args, { env: { ...this.env, ...environment }, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = ''
     child.stdout.on('data', chunk => { stdout += chunk })
@@ -191,12 +190,9 @@ export class Playhouse {
     return this.claudeTurns(executable).map(turn => turn.userText).filter((text): text is string => typeof text === 'string')
   }
 
-  /**
-   * A path as the daemon reports it. Foundation's standardized file URLs drop the /private of an
-   * existing /private/tmp or /private/var path, which this profile's resolved root starts with.
-   */
+  /** Electron keeps the canonical /private prefix on macOS. Preserve symlink paths supplied by the fixture. */
   stored(path: string): string {
-    return path.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, '')
+    return process.platform === 'darwin' ? path.replace(/^\/(tmp|var|etc)(?=\/|$)/, '/private/$1') : path
   }
 
   /** The daemon's correlated diagnostics (Diagnostics.jsonl in the data directory). */
@@ -265,8 +261,8 @@ export class Playhouse {
    * request in `numbers` unmerged; as makeGitHubStateFixture, it must come before the daemon starts.
    */
   ghFixture(numbers: number[]): { state: string } {
-    expect(this.daemonUsed, 'The gh fixture is set up before the daemon starts.').toBe(false)
-    const directory = join(this.root, 'fixtures', 'gh-fixture')
+    expect(this.profileUsed, 'The gh fixture is set up before the daemon starts.').toBe(false)
+    const directory = join(this.dataDirectory, 'fixtures', 'gh-fixture')
     mkdirSync(join(directory, 'started'), { recursive: true })
     const gh = join(directory, 'gh')
     copyFileSync(join(repositoryRoot, 'scripts/fixtures/gh-fixture.sh'), gh)
@@ -315,6 +311,7 @@ export class Playhouse {
    * The prompt's own case passes `asksForFolder`.
    */
   async launch(options: { asksForFolder?: boolean } = {}): Promise<ElectronApplication> {
+    await this.closeBootstrap()
     parkSystemCursor()
     const app = await _electron.launch({
       args: ['.'], cwd: electronRoot, env: {
@@ -322,7 +319,7 @@ export class Playhouse {
         ...(options.asksForFolder ? {} : { PLAYHOUSE_E2E_SKIP_LAUNCH_FOLDER_PROMPT: '1' })
       } as Record<string, string>
     })
-    this.daemonUsed = true
+    this.profileUsed = true
     this.apps.push(app)
     // The renderer's warnings and errors go to the test's output, so a failure says why.
     app.on('window', page => page.on('console', message => {
@@ -333,10 +330,30 @@ export class Playhouse {
     return app
   }
 
+  // A CLI call can precede Playwright, for example when a test seeds the store.
+  // Only stop the isolated Electron instance started for this test's setup.
+  async closeBootstrap() {
+    // Checking status via the CLI would start a new app on a stale socket.
+    if (!existsSync(this.socket)) return
+    const listening = await new Promise<boolean>(resolve => {
+      const probe = createConnection(this.socket)
+      probe.once('error', () => resolve(false))
+      probe.once('connect', () => { probe.destroy(); resolve(true) })
+    })
+    if (!listening) return
+    const status = this.cli<{ fixtureBootstrap?: boolean; processID: number }>('status')
+    if (!status.fixtureBootstrap) return
+    process.kill(status.processID, 'SIGTERM')
+    await expect.poll(() => {
+      try { process.kill(status.processID, 0); return false }
+      catch (error) { return (error as NodeJS.ErrnoException).code === 'ESRCH' && !existsSync(this.socket) }
+    }, { timeout: 15000 }).toBe(true)
+  }
+
   async close() {
     for (const app of this.apps.splice(0)) await app.close().catch(() => {})
     for (const child of this.running.splice(0)) if (child.exitCode === null) child.kill()
-    if (this.daemonUsed) this.run(['daemon', 'shutdown'])
+    await this.closeBootstrap()
     // Remove only a profile this harness created and marked.
     if (readFileSync(join(this.root, OWNER), 'utf8') === OWNER_CONTENTS) rmSync(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     // Checked after the cleanup, so a failure leaves no daemon or profile behind.
@@ -375,8 +392,7 @@ export async function openProfile(): Promise<Playhouse> {
   // dev-bin.mjs and profile.mjs are ES modules shared with the app's main process.
   const { development } = await import('../../dev-bin.mjs')
   const { profile } = await import('../../profile.mjs')
-  if (!process.env.PLAYHOUSE_BIN) throw Error('Set PLAYHOUSE_BIN to the directory with playhouse-cli and playhouse-daemon')
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ph-electron-')))
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'ph-electron-')))
   writeFileSync(join(root, OWNER), OWNER_CONTENTS)
   const tools = development(root)
   // profile() also creates the data directory, which Swift needs to exist before the first CLI call.
@@ -384,7 +400,7 @@ export async function openProfile(): Promise<Playhouse> {
   // A system-wide TZ would change the dates the captures show.
   // The window is titled with the worktree label the native UI cases launch with.
   const env: NodeJS.ProcessEnv = {
-    ...base, CODEX_HOME: join(request.dataDirectory, 'codex-home'), TZ: process.env.TZ || 'UTC',
+    ...base, PLAYHOUSE_E2E_CLI_BOOTSTRAP: '1', CODEX_HOME: join(request.dataDirectory, 'codex-home'), TZ: process.env.TZ || 'UTC',
     PLAYHOUSE_WORKTREE_LABEL: windowLabel, PLAYHOUSE_WINDOW_TITLE: '',
     // As the native runners do: status sounds still play and are recorded, at volume 0, so a
     // machine without an audio device (the Linux container) records them as played.

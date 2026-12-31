@@ -582,9 +582,8 @@ class BridgeTestHelpers02:
                 if waiting_send is not None:
                     stdout, _ = waiting_send.communicate(timeout=20)
                     self.assert_failure(json.loads([line for line in stdout.splitlines() if line.strip()][-1]), "task_deleting")
-                    queue_file = self.data_directory / "queued-conversation-messages.json"
-                    queued = json.loads(queue_file.read_text(encoding="utf-8")) if queue_file.is_file() else {}
-                    self.assertNotIn(task_id.upper(), queued, "Deleting the task removes its queued follow-ups.")
+                    self.assertFalse((self.conversation_state(task_id) or {}).get("queuedMessages"),
+                                     "Deleting the task removes its queued follow-ups.")
                     if provider == "codex":
                         held_turns = Path(str(executable) + ".held-turns").read_text(encoding="utf-8").split()
                         self.assertEqual(len(held_turns), 1, "Neither the queued follow-up nor the waiting send starts a turn.")

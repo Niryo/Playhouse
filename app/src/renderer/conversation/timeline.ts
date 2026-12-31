@@ -222,7 +222,10 @@ export type Timeline = {
 
 export function buildTimeline(input: TimelineInput): Timeline {
   const turnID = latestTurnID(input.messages)
-  const progressIDs = input.recoveredTurn && input.recoveredTurn === turnID ? new Set<string>() : progressMessageIDs(input.messages, turnID, input.responding)
+  // A relaunched Electron window has no prior connection to compare with.
+  const latest = input.messages.at(-1)
+  const recovered = turnID && (input.recoveredTurn === turnID || (latest?.turnID === turnID && latest.reattached))
+  const progressIDs = recovered ? new Set<string>() : progressMessageIDs(input.messages, turnID, input.responding)
   const shown = progressIDs.size ? input.messages.filter(message => !progressIDs.has(message.id)) : input.messages
   const progress = progressIDs.size ? input.messages.filter(message => progressIDs.has(message.id)) : []
   const continuing = input.continuingIDs ?? new Set<string>()
@@ -262,6 +265,10 @@ export function buildTimeline(input: TimelineInput): Timeline {
   const recalls: ConversationActivity[] = []
   const place = (activity: ConversationActivity, latest: boolean) => {
     if (seen.has(activity.id)) return
+    // A provider-started Goal has no new user prompt. Its terminal calls can
+    // be in both lists even though the latest user turn is an earlier one.
+    // An unanchored history copy cannot render here. Let the live list place it.
+    if (!latest && !activity.afterMessageID && isTimelineToolCall(activity)) return
     seen.add(activity.id)
     if (activity.isContextCompaction) {
       const target = compactionAnchor(activity, input.messages)

@@ -199,6 +199,12 @@
     if (!pane) return
     atEnd = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16
     if (ownScroll >= 0 && Math.abs(pane.scrollTop - ownScroll) <= 2) { ownScroll = -1; return }
+    // Measuring a burst of replies adjusts the virtual offset several times.
+    // Until the reader intervenes those scroll events belong to layout.
+    if (pinned === 'bottom' && followingSend && !readerScrolled && !atEnd) {
+      void tick().then(settle)
+      return
+    }
     // The reader took over: from here the virtualizer follows the bottom or keeps the row they read.
     if (pinned && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 16) pinned = undefined
     else if (pinned === 'latestTurn' && ownScroll < 0) pinned = undefined
@@ -269,9 +275,23 @@
    * them: laying it out scrolls too, and a short window ends near its start.
    */
   let readerScrolled = false
+  let followingSend = $state(false)
+  $effect(() => {
+    if (!followingSend || store.localSends > 0) return
+    // Let the final virtual rows measure before yielding to programmatic
+    // navigation, including accessibility and scrollIntoView requests.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        if (!readerScrolled) settle()
+        followingSend = false
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  })
   function readerInput() {
     growth++
     readerScrolled = true
+    followingSend = false
   }
   function wheeled(event: WheelEvent) {
     readerInput()
@@ -365,6 +385,8 @@
     const sent = store.sentQuestions
     if (sent === presentedQuestions) return
     presentedQuestions = sent
+    followingSend = true
+    readerScrolled = false
     pinned = 'bottom'
     void tick().then(settle)
   })

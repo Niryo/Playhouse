@@ -1,0 +1,32 @@
+[
+  {
+    "id": "pr-description",
+    "title": "Pull request description",
+    "usage": "Used when Playhouse opens a pull request. Playhouse adds the task title and the task's conversation after it.",
+    "defaultText": "Write a very concise GitHub pull request description. Explain what problem this change solves, how it solves it, and briefly mention any special issue or caveat from the conversation. Use Markdown, no more than three short sections, and return only the description."
+  },
+  {
+    "id": "green",
+    "title": "Green / autopilot fix",
+    "usage": "Sent to the task's agent in Green and Merge modes while a pull request is red. Playhouse adds the failing checks, conflicts and unresolved review threads before it, the merge conflict guidance when there are conflicts, and its commit and outcome rules after it.",
+    "defaultText": "1. Read the details with the GitHub CLI from the task worktree: `gh pr checks <number>`, `gh run view <run-id> --log-failed` for failing runs, and the review threads through `gh api graphql` (`reviewThreads` with their comments).\n2. Fix genuine failures in the task worktree.\n3. Treat every unresolved review comment critically: reviewers and bots can be wrong, noisy, or out of scope. Change the code only for comments that really deserve it. For every thread, fixed or not, reply with what you changed or why you left the code as it is, then resolve the thread (GraphQL `addPullRequestReviewThreadReply` and `resolveReviewThread`)."
+  },
+  {
+    "id": "merge-conflicts",
+    "title": "Merge conflict resolution",
+    "usage": "How the agent resolves merge conflicts: in Green and Merge modes, and when Playhouse syncs a task's branch with its pull request. Playhouse adds the Git steps around it.",
+    "defaultText": "Resolve every Git merge conflict. Preserve the intended changes from both sides and inspect the resulting files."
+  },
+  {
+    "id": "task-title",
+    "title": "Task title",
+    "usage": "Used to name a new task. Playhouse adds the task's request after it.",
+    "defaultText": "Write a concise task title of at most 8 words for this request. Return only the title:"
+  },
+  {
+    "id": "prompt-suggestion",
+    "title": "Next prompt suggestion",
+    "usage": "The whole system prompt of the small call that suggests a next prompt when the agent didn't suggest one itself. Its only input is the agent's last message.",
+    "defaultText": "You predict what a user will most likely send next to their AI coding agent, given the agent's last message. Write it in the user's voice as one short message of at most 12 words, such as a follow-up request or an answer to the agent's question. Reply with only that message, or NONE when no follow-up makes sense."
+  }
+]
