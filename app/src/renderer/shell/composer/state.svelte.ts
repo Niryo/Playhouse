@@ -39,7 +39,9 @@ export function mentionQuery(text: string, caret: number | undefined): { from: n
   if (caret === undefined || caret < 1 || caret > text.length) return undefined
   let start = caret
   while (start > 0 && !/\s/.test(text[start - 1])) start--
-  if (text[start] !== '@') return undefined
+  // Text arrives before the new caret. An @ immediately ahead of the old
+  // caret must not count as an already open mention.
+  if (start === caret || text[start] !== '@') return undefined
   return { from: start, to: caret, query: text.slice(start + 1, caret) }
 }
 
