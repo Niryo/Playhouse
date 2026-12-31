@@ -17,7 +17,7 @@ Playhouse.render(h(Page));
 `
 
 const CASE = 'test_plugin_page_chat_and_todos_change_width'
-// case-contract: test_plugin_page_chat_and_todos_change_width | A mainSidebar page plugin shows the chat of a task whose agent keeps many todos, some of them done: `plugin render` records showChat for it and reports it in props.chat, while `task todo list` counts its done todos across fresh CLI reads. In the window, dragging the edge between the page and the chat changes both widths at once, keeps at least 360 points for each, and leaves props.chat as it is. The width is shared by the main chat and every task's chat, stays when the full task opens and closes, when the page closes and opens again and after a relaunch, and a narrower window narrows only what shows. The todo list has no manual controls. It shrinks with available chat space, disappears completely in the narrowest pane and returns when space allows. A tall list scrolls independently. In the full task, widening an artifact shrinks and then slides away the list, freeing its inset, and narrowing the artifact restores it.
+// case-contract: test_plugin_page_chat_and_todos_change_width | A mainSidebar page plugin shows the chat of a task whose agent keeps many todos, some of them done: `plugin render` records showChat for it and reports it in props.chat, while `task todo list` counts its done todos across fresh CLI reads. In the window, dragging the edge between the page and the chat changes both widths at once, keeps at least 360 points for each, and leaves props.chat as it is. The width is shared by the main chat and every task's chat, stays when the full task opens and closes, when the page closes and opens again and after a relaunch, and a narrower window narrows only what shows. The todo list has no manual controls. It shrinks with available chat space, disappears completely in the narrowest pane and returns when space allows. A tall list scrolls independently. In the full task, widening an artifact shrinks and then slides away the list, keeping the message column at its original width until the list is gone, and narrowing the artifact restores it.
 test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui-todos')
@@ -113,12 +113,23 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   await el('plugin-page-chat-expand').click()
   await expect(el('task-view-title')).toBeVisible()
   await expect.poll(listWidth).toBe(260)
+  const resize = (by: number) => app.evaluate(({ BrowserWindow }, change) => {
+    const window = BrowserWindow.getAllWindows()[0], [width, height] = window.getSize()
+    window.setSize(width + change, height)
+  }, by)
+  const columnWidth = () => el('conversation-history').locator('.column[data-count]').evaluate(node => node.clientWidth)
+  const original = await columnWidth()
   playhouse.cli('conversation', 'artifact', 'begin', task, '--title', 'Overview', '--format', 'html')
   await expect(el('artifact-resize')).toBeVisible()
   const historyWidth = async () => (await box('conversation-history')).width
+  await expect(el('conversation-todos')).toHaveCount(0)
   await attachScreenshot(page, CASE, 'artifact-open')
-  await drag('artifact-resize', 440 - await historyWidth())
+  await resize(500)
+  await expect.poll(listWidth).toBe(260)
+  await expect.poll(columnWidth).toBe(820)
+  await drag('artifact-resize', 1004 - await historyWidth())
   await expect.poll(listWidth).toBeCloseTo(188, -1)
+  await expect.poll(columnWidth).toBe(820)
   await expectMessagesClear('Todos shrink beside the artifact.')
   await attachScreenshot(page, CASE, 'artifact-todos-narrow')
   const start = (await reply().boundingBox())!.x
@@ -136,12 +147,18 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   expect(await slide, 'The list slides left before removal.').toBe(true)
   await expect(el('conversation-todos-expand')).toHaveCount(0)
   await expect.poll(async () => (await reply().boundingBox())!.x).toBeLessThan(start - 100)
+  await expect.poll(columnWidth).toBe(820)
   await attachScreenshot(page, CASE, 'artifact-todos-hidden')
-  await drag('artifact-resize', 240)
+  await drag('artifact-resize', -150)
+  await expect.poll(columnWidth).toBeLessThan(820)
+  await expect(el('conversation-todos')).toHaveCount(0)
+  await drag('artifact-resize', 390)
   await expect.poll(listWidth).toBe(260)
   await attachScreenshot(page, CASE, 'artifact-todos-restored')
   await expectMessagesClear('Todos return beside the artifact.')
   await el('hide-artifacts').click()
+  await resize(-500)
+  await expect.poll(columnWidth).toBe(original)
   await el('back-to-board-button').click()
   await expect.poll(chatWidth).toBe(paneWidth)
   await app.close()
@@ -150,7 +167,7 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   await openPage()
   await expect.poll(chatWidth).toBe(paneWidth)
   await expect(el('artifact-pane')).toBeVisible()
-  await expect.poll(async () => await listWidth() - Math.min(260, await historyWidth() - 252)).toBe(0)
+  await expect(el("conversation-todos")).toHaveCount(0)
   await el('plugin-surface-close').click()
   await expect(el('plugin-page-chat')).toHaveCount(0)
   await openPage()
@@ -158,10 +175,6 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
   expect(await chatWidth(), 'The page opens again with the same width.').toBe(paneWidth)
 
   // A narrower window narrows only what shows.
-  const resize = (by: number) => app.evaluate(({ BrowserWindow }, change) => {
-    const window = BrowserWindow.getAllWindows()[0], [width, height] = window.getSize()
-    window.setSize(width + change, height)
-  }, by)
   await resize(-150)
   await expect.poll(chatWidth, { message: 'A narrower window narrows the chat.' }).toBeLessThan(paneWidth)
   await resize(150)

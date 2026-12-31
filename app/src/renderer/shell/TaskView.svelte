@@ -107,9 +107,6 @@
   const additionalFolders = $derived((task?.workspaceRoots ?? []).filter(root => !task?.worktrees.some(record => standardPath(record.worktreePath) === standardPath(root))))
   // The todo list's room beside the transcript: the rows move right only as far as they must.
   let historyWidth = $state(0)
-  // svelte-ignore state_referenced_locally
-  const todoWidth = $derived(task?.todos.length ? shownTodosWidth(historyWidth) : 0)
-  const todoInset = $derived(todoWidth ? transcriptInset(todosClearance(todoWidth), historyWidth) : 0)
 
   const headerLinks = $derived(task ? headerPullRequestLinksTree(unplacedPullRequests(task)) : undefined)
   const hasHeaderLinks = $derived(task ? unplacedPullRequests(task).length > 0 : false)
@@ -409,10 +406,10 @@
     {#if task}
       <!-- A sidebar or composer entry's modal, sidebar or page plugin, over the conversation (pluginPresentation). -->
       <PluginPresentation bind:plugin={openConversationPlugin} taskID={task.id} props={pluginProps} actions={pluginActions}>
-        <ArtifactsPanel taskID={task.id}>{@render conversationBody()}</ArtifactsPanel>
+        <ArtifactsPanel taskID={task.id} children={conversationBody} />
       </PluginPresentation>
     {:else}
-      {@render conversationBody()}
+      {@render conversationBody(0)}
     {/if}
     </div>
     {#if diffShown && selectedChange && task}
@@ -443,7 +440,9 @@
   {/if}
 </div>
 
-{#snippet conversationBody()}
+{#snippet conversationBody(available: number)}
+  {@const todoWidth = task?.todos.length ? shownTodosWidth(historyWidth, available) : 0}
+  {@const todoInset = todoWidth ? transcriptInset(todosClearance(todoWidth), historyWidth) : 0}
   {#if additionalFolders.length}
     <!-- safetyNotice: the roots that aren't repository worktrees, read as their full paths. -->
     <div class="working-folders"><div class="working-folders-line" role="group" data-testid="working-folders-summary"

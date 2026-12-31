@@ -19,7 +19,7 @@
   import ArtifactPreview from './ArtifactPreview.svelte'
   import { artifactHandleTree, artifactHeaderTree, artifactStatusTree, defaultPaneWidth, paneGeometry, showArtifactsTree, type ArtifactActions } from './artifacts'
 
-  let { taskID, children }: { taskID: string; children: Snippet } = $props()
+  let { taskID, children }: { taskID: string; children: Snippet<[number]> } = $props()
 
   let artifacts = $state.raw<Artifact[]>([])
   let presented = $state(false)
@@ -98,7 +98,7 @@
 <div class="split" class:resizing bind:clientWidth={available}>
   <div class="body" aria-hidden={showing && geometry.compact ? 'true' : undefined}>
     {#if artifacts.length && !presented}<Tree tree={show.tree} builder={show.builder} />{/if}
-    {@render children()}
+    {@render children(available)}
   </div>
   {#if showing}
     <div class="sidebar" class:compact={geometry.compact} transition:slide>

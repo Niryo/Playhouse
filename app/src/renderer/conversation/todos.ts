@@ -16,8 +16,12 @@ export const transcriptMaxWidth = 820
 export const transcriptPadding = 28
 
 /** Release the entire inset once the list would be too narrow to read. */
-export function shownTodosWidth(transcriptWidth: number): number {
-  const room = transcriptWidth - todosLeading - todosGap - transcriptPadding - minimumMessageWidth
+export function shownTodosWidth(transcriptWidth: number, available: number): number {
+  // Keep the column the unsplit conversation would have, including its side padding.
+  const fullInset = todosClearance(todosWidth) - transcriptPadding
+  const column = Math.max(minimumMessageWidth + 2 * transcriptPadding,
+    Math.min(transcriptMaxWidth, available - fullInset))
+  const room = transcriptWidth - column + transcriptPadding - todosLeading - todosGap
   return room < minimumTodosWidth ? 0 : Math.min(todosWidth, room)
 }
 /** How far right of the transcript's edge its rows must start to clear the list. */
