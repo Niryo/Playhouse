@@ -1,5 +1,5 @@
 // Build the renderer, app-owned runtime and CLI together before signing.
-const { writeFileSync, mkdirSync } = require('node:fs')
+const { copyFileSync, writeFileSync, mkdirSync } = require('node:fs')
 const { join, resolve } = require('node:path')
 const from = resolve('.')
 const filter = ['playhouse-cli']
@@ -40,6 +40,9 @@ module.exports = {
   afterPack: ({ electronPlatformName, appOutDir }) => {
     const resources = electronPlatformName === 'darwin' ? join(appOutDir, 'Playhouse.app/Contents/Resources') : join(appOutDir, 'resources')
     if(electronPlatformName==='darwin') {
+      // The installed Swift updater requires both signed binaries and runs
+      // playhouse-daemon --version before it will commit the replacement.
+      if (primary) copyFileSync(join(resources, '../MacOS/playhouse-cli'), join(resources, '../MacOS/playhouse-daemon'))
       const directory=join(resources,'../Library/LaunchAgents')
       mkdirSync(directory,{recursive:true})
       const label=appId+'.scheduler'

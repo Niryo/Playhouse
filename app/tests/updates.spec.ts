@@ -357,7 +357,7 @@ test('test_update_download_reports_progress_and_cancels', { annotation: { type: 
 })
 
 const INSTALL = 'test_update_install_replaces_app_cli_and_daemon'
-// case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task. the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
+// case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task and edits its draft. The staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
 test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, updates }) => {
   test.setTimeout(15 * 60_000)
   const saved = playhouse.cli('task', 'create', '--title', 'Before upgrade', '--prompt', 'Keep this draft')
@@ -449,6 +449,11 @@ test('test_update_install_replaces_app_cli_and_daemon', async ({ playhouse, upda
   await page.waitForTimeout(5_000)
   await expect(notice(page), "A notice older than a day isn't shown.").toHaveCount(0)
   await attachScreenshot(page, INSTALL, 'board-without-a-notice-a-day-after-the-install')
+  await openTask(page, 'Before upgrade', { promptCleared: false })
+  const composer = page.getByTestId('message-composer')
+  await expect(composer).toHaveText('Keep this draft')
+  await composer.fill('Edited after upgrade')
+  await expect.poll(() => playhouse.cli('task', 'get', saved.id).savedPrompt).toBe('Edited after upgrade')
 })
 
 const OLDER = 'test_update_notice_keeps_notes_from_older_installer'

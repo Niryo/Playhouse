@@ -263,7 +263,7 @@ class BridgeTestCases27:
         self.assertEqual((self.bundle_version(staged), self.bundle_version(installed)), ("0.2.0", "0.1.0"))
         self.assertIsNone(self.assert_success(self.call_cli("update", "status", extra_environment=environment)[0]).get("lastInstall"))
 
-    # case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task. the staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
+    # case-contract: test_update_install_replaces_app_cli_and_daemon | Downloading a checked release reports progress and stages it beside the installed app, ready to restart. Installing swaps the whole bundle in place, so the app, CLI and embedded worker are updated together. The separate test app remains open until restarted, and a new process reads the saved task and edits its draft. The staged and previous copies are cleaned up; the app is told it was updated, with the release notes, until the notice is opened, which saves it as seen, or a day has passed; the offer is gone, and checking the same feed again reports it up to date.
     def test_update_install_replaces_app_cli_and_daemon(self):
         saved = self.assert_success(self.call_cli("task", "create", "--title", "Before upgrade", "--prompt", "Keep this draft")[0])
         fixture, environment = self.make_update_fixture()
@@ -304,6 +304,8 @@ class BridgeTestCases27:
 
         task = self.assert_success(self.call_cli("task", "get", saved["id"])[0])
         self.assertEqual((task["title"], task["savedPrompt"]), ("Before upgrade", "Keep this draft"))
+        self.assert_success(self.call_cli("task", "prompt", saved["id"], "--text", "Edited after upgrade", "--status", "Backlog")[0])
+        self.assertEqual(self.assert_success(self.call_cli("task", "get", saved["id"])[0])["savedPrompt"], "Edited after upgrade")
         first = self.assert_success(self.call_cli("update", "launched", extra_environment=environment)[0])
         self.assertEqual(first["lastInstall"]["status"], "installed")
         self.assertEqual(first["lastInstall"]["notes"], "Faster boards and a new update button.")

@@ -24,7 +24,9 @@ static napi_value preferences(napi_env env, napi_callback_info info) {
             napi_throw_error(env, NULL, "Invalid preferences request");
             return NULL;
         }
-        NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName:suite];
+        // initWithSuiteName: rejects the current application's own domain.
+        NSUserDefaults *defaults = [suite isEqualToString:NSBundle.mainBundle.bundleIdentifier]
+            ? NSUserDefaults.standardUserDefaults : [[NSUserDefaults alloc] initWithSuiteName:suite];
         for (NSString *key in request[@"set"]) {
             id value = request[@"set"][key];
             if (value == NSNull.null) [defaults removeObjectForKey:key];
