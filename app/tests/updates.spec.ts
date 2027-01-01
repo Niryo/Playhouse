@@ -88,7 +88,8 @@ const CHECK = 'test_update_check_offers_signed_release_on_release_builds'
 test('test_update_check_offers_signed_release_on_release_builds', { annotation: { type: 'app-focus' } }, async ({ playhouse, updates }) => {
   test.setTimeout(20 * 60_000)
   let { app, page } = await launch(playhouse)
-  await page.waitForTimeout(3_000)
+  // launch waits for the board. Verify the terminal update state before checking absence.
+  expect(updateStatus(playhouse).phase).toBe('development')
   await expect(pill(page), 'A development build never offers an update.').toHaveCount(0)
   let settings = await openUpdateSettings(app, page)
   await expect(summary(settings)).toHaveText('This is a development build. It updates from source, not from releases.')
@@ -200,7 +201,8 @@ test('test_update_check_offers_signed_release_on_release_builds', { annotation: 
   expect(updateStatus(playhouse, intel.environment).available).toBeUndefined()
   await attachSettings(app, settings.page(), CHECK, 'settings-up-to-date-when-the-release-is-intel-only')
   await closeSettings(app, settings.page())
-  await page.waitForTimeout(2_000)
+  // The completed check above reports no offer and closeSettings waits for closure.
+  await expect(page.getByTestId('board-title')).toBeVisible()
   await expect(pill(page), 'An Intel-only release is never offered.').toHaveCount(0)
   writeFileSync(join(playhouse.dataDirectory, 'Updates/state.json'), '{}')
   const future = await updates.make({ root: 'update-fixture-future-macos', release: { 'minimum-system': '99.0' } })
@@ -229,7 +231,6 @@ test('test_update_check_offers_signed_release_on_release_builds', { annotation: 
     expect((await checkForUpdatesItem(app))?.enabled, "An app that can't replace itself can't check for updates.").toBe(false)
     await closeSettings(app, settings.page())
     await expect(page.getByTestId('board-title')).toBeVisible({ timeout: 10_000 })
-    await page.waitForTimeout(3_000)
     await expect(pill(page), "An app that can't replace itself shows no update button.").toHaveCount(0)
     await attachScreenshot(page, CHECK, 'board-without-an-update-button-when-playhouse-cant-replace-itself')
   } finally {

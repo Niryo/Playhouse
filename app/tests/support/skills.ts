@@ -11,6 +11,22 @@ import { expect, type Playhouse } from './playhouse'
  * the catalog the CLI reports, and opening the page, its tabs, hints, menus and dialogs.
  */
 
+/** The modal animates and catalog updates replace controls. Measure one complete frame. */
+export async function modalFrames(page: Page, ids: string[]) {
+  for (const id of ids) await expect(page.getByTestId(id)).toBeVisible()
+  let frames: { x: number; y: number; width: number; height: number }[] = []
+  await expect.poll(async () => {
+    frames = await page.evaluate(names => names.flatMap(name => {
+      const nodes = document.querySelectorAll<HTMLElement>(`[data-testid="${CSS.escape(name)}"]`)
+      if (nodes.length !== 1 || !nodes[0].checkVisibility()) return []
+      const { x, y, width, height } = nodes[0].getBoundingClientRect()
+      return width && height ? [{ x, y, width, height }] : []
+    }), ids)
+    return frames.length
+  }, { message: `All modal controls have layout together: ${ids.join(', ')}` }).toBe(ids.length)
+  return frames
+}
+
 export const skillManifest = (name: string, description: string, body = 'Follow these steps.') =>
   `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`
 

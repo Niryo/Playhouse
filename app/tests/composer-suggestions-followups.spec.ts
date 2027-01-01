@@ -124,16 +124,13 @@ async function waitForSuggestionChip(page: Page, text: string, timeout = 40_000)
   return chip
 }
 
-/**
- * trailingAccentPixels: pixels drawn in the accent (blue) color in the trailing quarter of a
- * capture's interior, clear of its border.
- */
-async function trailingAccentPixels(locator: Locator): Promise<number> {
+// Sample the icon itself. The send button fills the available width.
+async function accentPixels(locator: Locator): Promise<number> {
   const bitmap = decodePNG(await locator.screenshot({ animations: 'disabled' }))
   const { width, height } = bitmap
   let count = 0
-  for (let x = Math.floor(width * 7 / 10); x < Math.floor(width * 95 / 100); x++) {
-    for (let y = Math.floor(height / 5); y < Math.floor(height * 4 / 5); y++) {
+  for (let x = 0; x < width; x++) {
+    for (let y = 0; y < height; y++) {
       const [r, , b] = pixel(bitmap, x, y)
       if ((b - r) / 255 > 0.3) count++
     }
@@ -476,9 +473,11 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   expect(storedSetting(), 'Suggestions are on by default.').toBe(true)
   const taskID = await openTaskAndSend(playhouse, page, 'Dismissed suggestion', 'claude', 'Tell me a very short dog story.')
   const chip = await waitForSuggestionChip(page, nativePromptSuggestion)
-  // The arrow is checked where it is drawn: the only accent-colored mark at the chip's end
-  // (its text is primary and its fill and border are faint accent tints).
-  await expect.poll(() => trailingAccentPixels(chip), { timeout: 5_000, message: 'The chip ends in a send arrow.' }).toBeGreaterThan(10)
+  const arrow = chip.getByTestId('prompt-suggestion-send-icon')
+  await expect(arrow).toBeVisible()
+  const textBox = (await chip.getByTestId('prompt-suggestion-text').boundingBox())!
+  expect((await arrow.boundingBox())!.x).toBeGreaterThanOrEqual(textBox.x + textBox.width)
+  await expect.poll(() => accentPixels(arrow), { timeout: 5_000, message: 'The chip ends in a send arrow.' }).toBeGreaterThan(10)
   await expect(page.getByTestId('prompt-suggestion-dismiss'), 'The chip has no dismiss button: clicking it sends.').toHaveCount(0)
   await attachElementScreenshot(chip, DISABLED, 'Suggestion chip with its send arrow')
   playhouse.cli('conversation', 'suggestion', taskID, '--dismiss')

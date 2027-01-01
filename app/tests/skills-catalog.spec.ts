@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { expect, sizeWindow, test } from './support/playhouse'
 import {
-  byName, codexHome, createSkillsTask, jumpToSection, makeSkillRepository, openSkillsPage, realPath, replaceText, restPointerOffList, revealHint,
+  byName, codexHome, createSkillsTask, jumpToSection, makeSkillRepository, modalFrames, openSkillsPage, realPath, replaceText, restPointerOffList, revealHint,
   skillCatalog, skillManifest, skillsHome, writeFile, writeSkill
 } from './support/skills'
 import { openTask } from './support/transcript'
@@ -87,9 +87,9 @@ test('test_skills_catalog_lists_repo_global_and_builtin_skills', async ({ playho
   }, { message: 'The Skills page settles as a narrow modal card, centered over the task.' }).toBe(true)
   expect((await box(element('skills-page'))).height, 'The modal is nearly as tall as the window.').toBeGreaterThan(Math.min(760, window.height * 0.7))
   // assertSkillsModalLayout: the header's icon, tabs and close button, then the search beside New Skill, then the anchors.
-  const frames = []
-  for (const id of ['skills-title', 'skills-back-button', 'skills-kind-picker', 'skills-search', 'new-skill-button', 'skills-tab-picker', 'skills-page']) frames.push(await box(element(id)))
-  const [title, close, tabs, field, newButton, anchors, card] = frames
+  const [title, close, tabs, field, newButton, anchors, card] = await modalFrames(page, [
+    'skills-title', 'skills-back-button', 'skills-kind-picker', 'skills-search', 'new-skill-button', 'skills-tab-picker', 'skills-page'
+  ])
   const midY = (frame: { y: number; height: number }) => frame.y + frame.height / 2
   expect(Math.abs(midY(close) - midY(title)), 'The close button sits level with the icon in the header.').toBeLessThanOrEqual(4)
   expect(Math.abs(midY(tabs) - midY(title)), "The tabs sit in the header, beside its icon.").toBeLessThanOrEqual(4)

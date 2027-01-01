@@ -645,7 +645,11 @@ async function checkRememberedRepositories(playhouse: Playhouse, fixture: Reposi
   await expect(recentHeader, 'Before typing, the picker should list recent repositories.').toBeVisible({ timeout: 5_000 })
   await expect(recentPrimary).toBeVisible()
   await expect(recentAlternate).toBeVisible()
-  expect((await box(recentPrimary)).width).toBeCloseTo((await box(el('conversation-repository-list'))).width, 0)
+  // Read both widths in one frame so the popover's opening scale applies equally.
+  await expect.poll(() => recentPrimary.evaluate(row => {
+    const list = row.closest('[data-testid="conversation-repository-list"]')!
+    return row.getBoundingClientRect().width - list.getBoundingClientRect().width
+  })).toBeCloseTo(0, 0)
   await attachElementScreenshot(el('conversation-repository-picker'), REMEMBERS, 'recent-row-width')
   expect((await box(recentPrimary)).y, 'Recent repositories should be ordered newest first.').toBeLessThan((await box(recentAlternate)).y)
   await expect(el('conversation-repository-recent-secondary'), 'An attached repository is not offered again.').toHaveCount(0)

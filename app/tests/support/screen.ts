@@ -104,7 +104,6 @@ export async function bringToFront(app: ElectronApplication) {
   systemUI('front', await appPID(app))
 }
 
-let finderPID = 0
 /**
  * activateOtherAppThenReturn: Finder comes to the front and then the app does again, as a person
  * switches apps. Quick enough to repeat within a probe's cooldown, unlike minimizing the window
@@ -115,11 +114,7 @@ export async function activateOtherAppThenReturn(app: ElectronApplication): Prom
     await refocusApp(app)
     return true
   }
-  finderPID ||= automation<number>(`ObjC.import('AppKit')
-    const apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier('com.apple.finder')
-    JSON.stringify(apps.count ? apps.objectAtIndex(0).processIdentifier : 0)`)
-  if (!finderPID) throw Error('Finder is not running.')
-  systemUI('front', finderPID)
+  systemUI('front-finder', 0)
   const deadline = Date.now() + 5_000
   const focused = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow() !== null)
   while (await focused()) {

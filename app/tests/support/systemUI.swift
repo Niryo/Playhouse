@@ -88,6 +88,23 @@ func find(_ parent: AXUIElement, depth: Int = 0, _ test: (AXUIElement) -> Bool) 
     static func run(_ arguments: [String]) throws -> Any {
         guard arguments.count >= 2, let pid = pid_t(arguments[1]) else { throw Failure(text: "Usage: system-ui <command> <pid>") }
         let rest = Array(arguments.dropFirst(2))
+        if arguments[0] == "front-finder" {
+            // A rapid switch can race the previous activation. Request focus only
+            // while Finder is not frontmost, within the usual AX deadline.
+            return try until("Finder in front") { () -> Bool? in
+                guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+                    throw Failure(text: "Finder is not running.")
+                }
+                let target = AXUIElementCreateApplication(finder.processIdentifier)
+                AXUIElementSetMessagingTimeout(target, 5)
+                if value(target, kAXFrontmostAttribute) as? Bool == true { return true }
+                let result = AXUIElementSetAttributeValue(target, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                guard result == .success || result == .cannotComplete else {
+                    throw Failure(text: "Finder activation failed (AX error \(result.rawValue)).")
+                }
+                return nil
+            }
+        }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 5)
 

@@ -69,7 +69,7 @@ async function waitForStatus(playhouse: Playhouse, taskID: string, status: strin
 const SWITCHING = 'test_claude_questions_can_be_answered_after_switching_conversations'
 
 // case-contract: test_claude_questions_can_be_answered_after_switching_conversations | Claude AskUserQuestion requests are delivered through the control path and move the task to Waiting Response while pending; the question's Markdown, including a long paragraph, header, and option descriptions reach the client unchanged, and the UI renders the question inline with its Markdown formatted at the reply text size and its long paragraph wrapped in full across several lines without truncation, its header, and each option's description, preserves it across conversation switching, and sends a later answer to Claude before the turn ends in Waiting Response.
-test('test_claude_questions_can_be_answered_after_switching_conversations', async ({ playhouse }) => {
+test('test_claude_questions_can_be_answered_after_switching_conversations', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(180_000)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-question')
   const primary = playhouse.repository('primary')
