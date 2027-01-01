@@ -600,5 +600,4 @@
   }
   .parallel:disabled { opacity: 0.45; }
   .resize { position: absolute; top: 0; bottom: 0; right: -8px; width: 9px; z-index: 3; cursor: col-resize; touch-action: none; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

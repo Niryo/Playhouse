@@ -597,5 +597,4 @@
   .history { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; justify-content: center;
     font-size: 14px; font-weight: 500; color: var(--ph-color-secondary); }
   .composer-rule { height: 1px; flex-shrink: 0; background: color-mix(in srgb, var(--ph-color-primary) 7%, transparent); }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

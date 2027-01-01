@@ -109,7 +109,6 @@
     background: none; color: var(--ph-color-primary); font: 13px var(--ph-font-system); cursor: default; -webkit-app-region: no-drag;
   }
   .title-bar :global(.command:hover), .title-bar :global(.command[data-state='open']) { background: var(--ph-hover-fill); }
-  .title-bar :global(.command:focus-visible) { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .settings { font-size: 12px; }
   .window-buttons { display: inline-flex; gap: 10px; margin-left: 6px; -webkit-app-region: no-drag; }
   .window-button {
@@ -118,6 +117,5 @@
   }
   .window-button:hover { background: var(--ph-control-fill-hover); }
   .window-button:active { background: var(--ph-control-fill-pressed); }
-  .window-button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .minimize { width: 8px; height: 1.5px; margin-top: 4px; border-radius: 1px; background: currentColor; }
 </style>

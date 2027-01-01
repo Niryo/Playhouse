@@ -152,7 +152,6 @@
     font-size: 10px; font-weight: 500; color: var(--ph-color-secondary); background: color-mix(in srgb, var(--ph-color-primary) 6%, transparent);
   }
   .recall:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
-  .recall:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .block { line-height: normal; display: flex; flex-direction: column; gap: 16px; }
   .turn-tokens-row { display: flex; }
   /* TokenCounterButton: the hover capsule pads the hit area past the small text and overhangs it, so the row doesn't grow. */
@@ -161,7 +160,6 @@
     font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
   }
   .turn-tokens:hover { background: var(--ph-hover-fill); }
-  .turn-tokens:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .omitted { font-size: 12px; color: var(--ph-color-secondary); }
   .boundary { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
   .goal-achieved { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-size: 15px; color: var(--ph-color-secondary); }

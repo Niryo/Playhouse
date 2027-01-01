@@ -19,9 +19,8 @@
 <style>
   .field {
     box-sizing: border-box; width: 100%; margin: 0; padding: 4px 7px; border: 1px solid var(--ph-color-separator); border-radius: 6px;
-    background: var(--ph-control-fill); color: var(--ph-color-primary); font: 13px var(--ph-font-monospaced); outline: none;
+    background: var(--ph-control-fill); color: var(--ph-color-primary); font: 13px var(--ph-font-monospaced);
   }
-  .field:focus { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .field[readonly] { color: var(--ph-color-secondary); }
   .area { min-height: 84px; resize: none; font-size: 12px; }
 </style>

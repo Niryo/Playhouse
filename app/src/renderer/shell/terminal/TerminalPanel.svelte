@@ -158,5 +158,4 @@
     background: color-mix(in srgb, var(--ph-color-window) 85%, transparent); backdrop-filter: blur(20px);
   }
   .exit-status { font-size: 11px; font-weight: 500; color: var(--ph-color-primary); }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

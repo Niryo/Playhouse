@@ -107,9 +107,8 @@
     background: var(--ph-control-field); box-shadow: 0 0 0 1px var(--ph-control-field-border); cursor: text;
     transition: box-shadow var(--ph-duration-fast) var(--ph-ease-standard);
   }
-  .field:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ph-control-accent) 55%, transparent), 0 0 0 3.5px var(--ph-focus-ring-color); }
   input, textarea {
-    flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; border: none; outline: none; background: transparent;
+    flex: 1 1 auto; min-width: 0; width: 100%; margin: 0; border: none; background: transparent;
     color: var(--ph-color-primary); font: inherit; letter-spacing: inherit; line-height: 16px;
     padding: 4px 6px; box-sizing: border-box; user-select: text; -webkit-user-select: text;
   }
@@ -123,9 +122,7 @@
   }
   .multiline { background: light-dark(#fff, rgb(0 0 0 / 0.22)); }
   .plain { background: none; box-shadow: none; border-radius: 0; }
-  .plain:focus-within { box-shadow: none; }
   .plain input, .plain textarea { padding: 0; }
   .plain input::placeholder, .plain textarea::placeholder { color: color-mix(in srgb, var(--ph-color-primary) 88%, transparent); }
   .plain textarea { min-height: calc(var(--min-lines) * round(up, 1.193em, 1px)); max-height: calc(var(--max-lines) * round(up, 1.193em, 1px)); }
-  input:focus-visible, textarea:focus-visible { outline: none; }
 </style>

@@ -552,11 +552,5 @@
     all: unset; position: absolute; top: -6px; right: -6px; display: inline-flex; color: rgb(0 0 0 / 0.7); cursor: default;
     border-radius: 50%; background: white;
   }
-  .discard-comments:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   :global(html[data-platform="darwin"]) .box :global([data-testid="pause-response-button"] [data-icon="stop.fill"]) { translate: 0.5px 0; }
-  /* The native picker shows focus even when opened with the pointer. */
-  :global(html[data-platform="darwin"] [data-testid$="model-picker-popover"] button:focus) {
-    outline: var(--ph-focus-ring-width) solid color-mix(in srgb, var(--ph-color-accent) 65%, transparent);
-    border-radius: 2px; outline-offset: 0;
-  }
 </style>

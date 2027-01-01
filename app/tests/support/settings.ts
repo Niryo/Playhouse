@@ -158,8 +158,13 @@ export async function showSettingsSurfaces(app: ElectronApplication, page: Page,
   expect(accentShare(decodePNG(await toggle.screenshot({ scale: 'css' }))), 'The on Sounds switch is drawn in the accent color.').toBeGreaterThan(0.02)
   await settle(settings)
   if (mac) {
-    // The reference display has Keyboard navigation on, so the native reference shows this ring.
-    await expect(themeButton(settings), 'Settings opens with the Theme pop-up focused.').toBeFocused()
+    await expect(themeButton(settings)).toBeFocused()
+    await expect(themeButton(settings)).toHaveCSS('outline-style', 'none')
+    await settings.keyboard.press('Tab')
+    await expect(themeButton(settings)).not.toBeFocused()
+    await settings.keyboard.press('Shift+Tab')
+    await expect(themeButton(settings)).toHaveCSS('outline-style', 'solid')
+    await expect(themeButton(settings), 'Shift+Tab returns to Theme.').toBeFocused()
     await expectNativeBackdrop(app, settings, theme)
   }
   await capture('settings')

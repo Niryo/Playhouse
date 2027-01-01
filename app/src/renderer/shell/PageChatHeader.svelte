@@ -39,5 +39,4 @@
   .text:hover { background: var(--ph-control-fill-hover); }
   .close { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; background: none; }
   .close:hover { background: var(--ph-hover-fill); }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

@@ -262,7 +262,6 @@
     color: light-dark(#0066eb, #0d87ff); background: light-dark(#ffffff, rgb(255 255 255 / 0.01));
     box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(190 255 255 / 0.1)), inset 0 0 0 1px light-dark(transparent, rgb(190 255 255 / 0.08)), 0 4px 18px rgb(0 0 0 / 0.06);
   }
-  .tab:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .page {
     position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--ph-color-window);
     box-shadow: 0 0 16px rgb(0 0 0 / 0.25);
@@ -274,6 +273,5 @@
     background: none; color: var(--ph-color-primary); cursor: default;
   }
   .back:hover { background: var(--ph-hover-fill); }
-  .back:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 </style>

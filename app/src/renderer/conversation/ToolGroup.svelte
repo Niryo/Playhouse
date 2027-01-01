@@ -67,7 +67,6 @@
     font-size: 11px; font-weight: 500; color: var(--ph-color-secondary); cursor: pointer;
   }
   .disclosure :global(.icon) { font-weight: 600; }
-  .disclosure:focus-visible, .more:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .calls { display: flex; flex-direction: column; gap: 8px; }
   .note { font-size: 11px; color: var(--ph-color-secondary); }
   .more { all: unset; align-self: flex-start; font-size: 11px; color: var(--ph-color-accent); cursor: pointer; }

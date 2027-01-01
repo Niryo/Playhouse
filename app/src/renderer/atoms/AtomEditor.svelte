@@ -98,12 +98,11 @@
 <style>
   .editor { position: relative; display: flex; min-width: 0; box-sizing: border-box; }
   textarea {
-    flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 4px 5px; border: none; outline: none;
+    flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 4px 5px; border: none;
     background: transparent; color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: round(up, 1.193em, 1px);
     resize: none; field-sizing: content; min-height: 28px; max-height: calc(12 * round(up, 1.193em, 1px) + 8px); overflow-y: auto;
     user-select: text; -webkit-user-select: text; caret-color: var(--ph-control-accent);
   }
-  textarea:focus-visible { outline: none; }
   .placeholder {
     position: absolute; top: 4px; left: 5px; right: 5px; pointer-events: none; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
     color: var(--ph-color-tertiary); font: 15px var(--ph-font-system); line-height: round(up, 1.193em, 1px);
