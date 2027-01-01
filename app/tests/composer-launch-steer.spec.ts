@@ -652,12 +652,26 @@ async function assertSteerFollowsEarlierWork(page: Page, steer: string, earlierA
   // The transcript can scroll between Playwright calls. Compare both edges in one frame.
   const earlier = earlierAnswer ? transcriptMessage(page, earlierAnswer) : undefined
   if (earlier) await expect(earlier, `The answer given before the steer is shown ${state}.`).toBeAttached({ timeout: 10_000 })
-  const handles = await Promise.all([work, bubble, later, ...(earlier ? [earlier] : [])].map(row => row.elementHandle()))
-  const [activity, message, reply, prior] = await page.evaluate(rows => rows.map(row => {
-    if (!row.isConnected || !row.getClientRects().length) throw new Error('Transcript row detached before measurement')
-    const { top, bottom } = row.getBoundingClientRect()
-    return { top, bottom }
-  }), handles)
+  // Streaming can replace a row between lookup and measurement. Reacquire only
+  // detached or unlaid-out rows, then assert ordering on the first complete frame.
+  const rows = [work, bubble, later, ...(earlier ? [earlier] : [])]
+  let frame: { top: number; bottom: number }[] = []
+  await expect.poll(async () => {
+    const handles = await Promise.all(rows.map(row => row.elementHandle({ timeout: 10_000 })))
+    try {
+      frame = await page.evaluate(elements => {
+        if (elements.some(row => !row.isConnected || !row.getClientRects().length)) return []
+        return elements.map(row => {
+          const { top, bottom } = row.getBoundingClientRect()
+          return { top, bottom }
+        })
+      }, handles)
+      return frame.length
+    } finally {
+      await Promise.all(handles.map(handle => handle.dispose()))
+    }
+  }, { timeout: 10_000, message: `All transcript rows have layout together ${state}.` }).toBe(rows.length)
+  const [activity, message, reply, prior] = frame
   expect(activity.bottom, `The work the turn did before the steer stays above the steered message ${state}.`).toBeLessThanOrEqual(message.top)
   if (earlierAnswer) {
     expect(prior.bottom, `The answer given before the steer stays above it ${state}.`).toBeLessThanOrEqual(message.top)

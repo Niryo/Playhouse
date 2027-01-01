@@ -69,10 +69,10 @@ function TaskItem(props) {
     // The card tracks the pointer itself: a hover handler on its content would take its clicks.
     onHover: task.canStart ? function (isHovering) { hovering[1](isHovering === true || isHovering === "true"); } : undefined
   },
-    h(Stack, { axis: "v", spacing: 10, align: "leading" },
+    h(Stack, { axis: "v", spacing: 10, align: "leading", fillWidth: true },
       h(Stack, { axis: "h", spacing: 6, testID: "task-title-" + id, passThrough: true },
         task.titleSpinner ? h(Spinner) : null,
-        h(Text, { size: 13, weight: "semibold", color: "text", tracking: 0.35, lineSpacing: 2, wrap: true }, task.title)),
+        h(Text, { size: 13, weight: "regular", color: "text", tracking: 0.35, lineSpacing: 2, wrap: true }, task.title)),
       progress ? h(Stack, {
         axis: "h", spacing: 6, align: "top", group: true,
         testID: "task-progress-report-" + id,
@@ -89,7 +89,7 @@ function TaskItem(props) {
         testID: "task-status-message-" + id, fillWidth: true, passThrough: true
       }, task.statusMessage) : null,
       // One row of clock, time and counter, as in TaskItemView.
-      h(Stack, { axis: "h", spacing: 6 },
+      h(Stack, { axis: "h", spacing: 6, fillWidth: true, frameAlign: "leading" },
         h(Icon, { name: "clock", size: 10, color: "tertiary", passThrough: true }),
         task.isWorking ? h(WorkingTime, { task: task }) : h(Text, { size: 10, color: "tertiary", testID: "task-created-time-" + id, passThrough: true }, idleTime(task)),
         task.tokens ? h(Button, {
@@ -99,7 +99,7 @@ function TaskItem(props) {
           onPress: on.showTokenStats
         }, h(Text, { size: 10, weight: "medium", design: "monospaced", color: task.tokens.color, numeric: true }, task.tokens.compact)) : null,
         // A Backlog task that hasn't started shows its Send arrow on the right while hovered.
-        task.canStart ? h(Spacer, { minLength: 8 }) : null,
+        task.canStart ? h(Spacer, { minLength: 0 }) : null,
         task.canStart ? h(SendButton, { id: id, hovering: hovering[0], onPress: on.start }) : null)));
 }
 

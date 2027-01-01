@@ -144,8 +144,8 @@ function Picker(props) {
         // The keyboard's row shows its buttons without the pointer, and its highlighted button.
         var target = highlighted ? model.keyboardTarget : null;
         // The inset keeps the buttons clear of the list's overlay scroller.
-        return h(Overlay, { key: repository.path, align: "trailing", offsetX: -16, revealOnHover: target == null },
-          h(Button, { testID: id, help: "Add " + repository.name + " alongside the selected repositories", onPress: function () { on.select(repository.path); } },
+        return h(Overlay, { key: repository.path, fillWidth: true, align: "trailing", offsetX: -16, revealOnHover: target == null },
+          h(Button, { fillWidth: true, testID: id, help: "Add " + repository.name + " alongside the selected repositories", onPress: function () { on.select(repository.path); } },
             h(Panel, { fill: "accent", fillOpacity: highlighted ? 0.16 : 0, cornerRadius: 5, fillWidth: true, padding: 7 },
               // The spacer keeps the text clear of the buttons the hover reveals.
               h(Stack, { axis: "h", spacing: 0 },

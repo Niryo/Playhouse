@@ -6,7 +6,7 @@ import {
   choosePopUp, clickRuleMenuItem, expectToggle, hintDetail, isListed, openPanel, openRuleActions, openRulesPage, repoRuleID, rowBadge, rowProviders,
   ruleCatalog, rulesByID, rulesClaudeConfig, rulesManaged, ruleToggle
 } from './support/rules'
-import { clickDialogButton, codexHome, createSkillsTask, jumpToSection, makeSkillRepository, realPath, skillsHome, writeFile } from './support/skills'
+import { clickDialogButton, codexHome, createSkillsTask, jumpToSection, makeSkillRepository, modalFrames, realPath, skillsHome, writeFile } from './support/skills'
 import { openTask } from './support/transcript'
 
 /**
@@ -138,12 +138,11 @@ test('test_rules_create_update_and_delete_on_disk', async ({ playhouse }) => {
   await page.keyboard.type('Typed into a read-only file.')
   await expect(managedEditor, "The managed CLAUDE.md can't be edited.").toHaveValue('# Company policy\n')
   await expect(page.getByTestId('rule-editor-panel').getByText('Your organization manages this file, so it is read-only.')).toBeVisible()
-  const pathBox = (await page.getByTestId('rule-editor-location').boundingBox())!
-  const tabBox = (await page.getByTestId('rule-editor-tab-picker').boundingBox())!
+  const [pathBox, tabBox, documentBox, editorPanel] = await modalFrames(page, [
+    'rule-editor-location', 'rule-editor-tab-picker', 'rule-editor', 'rule-editor-panel'
+  ])
   expect(pathBox.x + pathBox.width).toBeLessThanOrEqual(tabBox.x)
   expect(await page.getByTestId('rule-editor-location').evaluate(path => path.scrollWidth <= path.clientWidth)).toBe(true)
-  const documentBox = (await page.getByTestId('rule-editor').boundingBox())!
-  const editorPanel = (await page.getByTestId('rule-editor-panel').boundingBox())!
   expect(documentBox.width).toBeGreaterThan(editorPanel.width * 0.75)
   expect(documentBox.height).toBeGreaterThan(editorPanel.height * 0.45)
   // A managed path can occupy many lines. Measure unused space below its last line.
