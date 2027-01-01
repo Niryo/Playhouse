@@ -62,16 +62,14 @@
   {#if block.disclosure}<Disclosure {store} {now} />{/if}
   {#each placeholdersBefore as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
   {#if separator && block.message}
-    <!-- standaloneChatPageSeparator: rule, title, Recall unless it is the newest page, rule. -->
-    <div class="page-separator" data-row-id={`chat-page-separator-${separator.page.id}-${block.message.id}`}>
+    <!-- standaloneChatPageSeparator: rule, title, Recall, rule. -->
+    <div class="page-separator" data-row-id={`chat-page-separator-${separator.id}-${block.message.id}`}>
       <span class="page-rule"></span>
-      <span class="page-title" data-testid="chat-page-separator" role="heading" aria-level="3" aria-label={separator.page.title}>{separator.page.title}</span>
-      {#if separator.canRecall}
-        <button type="button" class="recall" data-testid={`chat-page-recall-${separator.page.id}`} aria-label="Recall this conversation"
-          title="Reference this conversation: your next message will recall it for the agent" onclick={() => pages?.recall(separator.page)}>
-          <PHIcon name="arrow.uturn.backward" size={8} />Recall
-        </button>
-      {/if}
+      <span class="page-title" data-testid="chat-page-separator" role="heading" aria-level="3" aria-label={separator.title}>{separator.title}</span>
+      <button type="button" class="recall" data-testid={`chat-page-recall-${separator.id}`} aria-label="Recall this conversation"
+        title="Reference this conversation: your next message will recall it for the agent" onclick={() => pages?.recall(separator)}>
+        <PHIcon name="arrow.uturn.backward" size={8} />Recall
+      </button>
       <span class="page-rule"></span>
     </div>
   {/if}
