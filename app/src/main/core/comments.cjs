@@ -53,7 +53,7 @@ module.exports.presentation=function(message) {
   if(message.role==='assistant') return {text:text.replace(/<\/?proposed_plan>/g,'').trim()}
   const automaticSender=message.automaticSender??(message.internal?'Automatic message from Playhouse':undefined)
   if(automaticSender) return {text:text.replace(/^(?:Playhouse internal outcome nudge: *|Claude Code automatic notice:\n)/,'').trim(),automaticSender}
-  text=text.replace(/<playhouse-mentions>[\s\S]*?<\/playhouse-mentions>/,'').trim()
+  text=require('./mentions.cjs').typed(text)
   const envelope=text.search(/<playhouse-(?:comment|annotation)-context>|# Response (?:comments|annotations):\nThe following JSON contains comments on selected conversation text, in array order\./)
   if(envelope>=0) {
     const match=/<response-(comments|annotations)>([\s\S]*?)<\/response-\1>/.exec(text.slice(envelope))

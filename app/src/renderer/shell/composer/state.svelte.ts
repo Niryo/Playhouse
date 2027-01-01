@@ -173,11 +173,11 @@ export class ComposerState {
 
   mentions = $state.raw<MentionCatalog | undefined>()
   mentionSelection = $state(0)
-  private dismissedMention: number | undefined
+  private dismissedMention = $state<number | undefined>()
   slash = $state.raw<SlashMenu | undefined>()
   slashSelection = $state(0)
   private slashRead = 0
-  private dismissedSlash: number | undefined
+  private dismissedSlash = $state<number | undefined>()
   private listCommands = new SvelteSet<string>()
   private sendPressedAt = 0
   private sendsInFlight = 0
@@ -394,9 +394,10 @@ export class ComposerState {
 
   /** The reader edited the text: a save follows once they pause (scheduleDraftAutosave). */
   typed(text: string, readOnly: boolean) {
-    // Escape dismisses the current token. Deleting its slash frees that
-    // position for a new command, even at the start of an empty draft.
+    // Escape dismisses the current token. Deleting its slash or @ frees that
+    // position for a new one, even at the start of an empty draft.
     if (this.dismissedSlash !== undefined && text[this.dismissedSlash] !== '/') this.dismissedSlash = undefined
+    if (this.dismissedMention !== undefined && text[this.dismissedMention] !== '@') this.dismissedMention = undefined
     this.draft = text
     clearTimeout(this.autosave)
     this.autosave = undefined
@@ -836,7 +837,6 @@ export class ComposerState {
     this.sendsInFlight++
     this.error = ''
     this.suggestion = undefined
-    this.focused = false
     let revision: number | undefined
     if (restorable !== undefined) {
       await this.writes
@@ -1330,6 +1330,21 @@ export class ComposerState {
   get mentionItems(): MentionItem[] {
     const match = this.mentionMatch
     return match ? mentionSuggestions(this.mentions, match.query) : []
+  }
+
+  /** When a press on a disabled row of an open menu last started. */
+  private menuPressedAt = -Infinity
+
+  /** A press in an open menu: a disabled row gets no mousedown that would keep the focus in the editor. */
+  menuPressed(target: EventTarget | null) {
+    if ((target as Element | null)?.closest('button:disabled')) this.menuPressedAt = performance.now()
+  }
+
+  /** The editor gained or lost the focus; a press on a menu's disabled row doesn't close the menu. */
+  focusMoved(focused: boolean) {
+    if (!focused && performance.now() - this.menuPressedAt < 500) { this.focusRequest++; return }
+    this.focused = focused
+    if (focused) this.caretMoved(this.caret)
   }
 
   /** The caret moved or the text changed: reads the catalogs a newly typed `@` or `/` needs. */

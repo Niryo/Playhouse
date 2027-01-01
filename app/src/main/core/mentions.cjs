@@ -7,8 +7,11 @@ const {record,requireTask}=require('./tasks.cjs')
 const quote=s=>String.fromCharCode(96)+s+String.fromCharCode(96)
 async function list(runtime,args) {
   const id=uuid(args.taskID)
-  const task=record(requireTask(runtime.store,id))
-  const {home,codex,repositories}=skills.roots(runtime,args)
+  const chat=runtime.store.get('standalone_chats',id)
+  const task=record(chat??requireTask(runtime.store,id))
+  // A chat has no repositories of its own: it offers the global catalogs, like the Skills page without a task.
+  const scope=chat?{...args,taskID:undefined}:args
+  const {home,codex,repositories}=skills.roots(runtime,scope)
   const items=[],handles=new Set()
   function add(kind,key,title,detail,reference) {
     const name=title.replace(/[^\p{L}\p{N}_-]+/gu,'-').replace(/^-|-$/g,'')
@@ -18,7 +21,7 @@ async function list(runtime,args) {
     handles.add(handle)
     items.push({kind,id:kind+':'+key,title,handle,detail:detail??'',reference})
   }
-  const [library,servers]=await Promise.all([skills.catalog(runtime,args),mcp.load(runtime,args)])
+  const [library,servers]=await Promise.all([skills.catalog(runtime,scope),mcp.load(runtime,scope)])
   for (const s of skills.flatten(library)) if (s.enabled&&!s.issue&&s.folderPath)
     add('skill',s.id,s.name,s.description,'the skill '+quote(s.name)+' at '+quote(join(s.folderPath,'SKILL.md')))
   for (const s of mcp.flatten(servers.index)) if (s.enabled&&!s.issue)
@@ -58,7 +61,7 @@ async function list(runtime,args) {
 async function expand(runtime,args) {
   const text=args.message
   const matches=[...text.matchAll(/(?:^|[^\p{L}\p{N}_@])@([\p{L}\p{N}_-]+)/gu)]
-  if (!matches.length||text.includes('<playhouse-mentions>')||runtime.store.get('standalone_chats',args.taskID)) return {text}
+  if (!matches.length||text.includes('<playhouse-mentions>')) return {text}
   const {items,recentIDs}=await list(runtime,args)
   const handles=new Map(items.map(i=>[i.handle,i]))
   const found=[...new Set(matches.map(m=>handles.get(m[1])).filter(Boolean))]
@@ -67,4 +70,6 @@ async function expand(runtime,args) {
   return {text:text.trimEnd()+'\n\n<playhouse-mentions>\n'+lines.join('\n')+'\n</playhouse-mentions>',
     remember:()=>runtime.settings.save({recentMentions:[...new Set([...found.map(i=>i.id),...recentIDs])].slice(0,10)})}
 }
-module.exports={list,expand}
+/** The text as the user typed it, without the block expand appended. */
+const typed=text=>text.replace(/<playhouse-mentions>[\s\S]*?<\/playhouse-mentions>/,'').trim()
+module.exports={list,expand,typed}

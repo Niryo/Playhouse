@@ -473,7 +473,7 @@ async function runDispatch(runtime,args,environment,sender,saved,recovery,contin
         }
       }
       else {
-        require('./chat.cjs').prepare(runtime,task,args,config,turn)
+        require('./chat.cjs').prepare(runtime,task,{...args,message:expanded.text},config,turn)
         filing.begin(runtime,id,turn)
       }
     }

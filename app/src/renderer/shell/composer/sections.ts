@@ -208,10 +208,10 @@ const mentionIcons: Record<MentionItem['kind'], string> = { skill: 'sparkles', m
 const kindTitles: Record<MentionItem['kind'], string> = { skill: 'Skill', mcp: 'MCP server', agent: 'Agent', repository: 'Repository', task: 'Task' }
 const sectionTitles: Record<MentionItem['kind'], string> = { skill: 'Skills', mcp: 'MCP servers', agent: 'Agents', repository: 'Repositories', task: 'Tasks' }
 
-/** ComposerSuggestionMenu.Panel: the floating panel both menus share. */
-function menuPanel(b: TreeBuilder, testID: string, label: string, title: string, rows: PluginNode[]): PluginNode {
+/** ComposerSuggestionMenu.Panel: the floating panel both menus share, 460 points wide or as wide as its container. */
+function menuPanel(b: TreeBuilder, testID: string, label: string, title: string, rows: PluginNode[], fillWidth = false): PluginNode {
   return b.node('Stack', {
-    spacing: 0, align: 'leading', width: 460, padding: 8, fill: 'panel', fillOpacity: 1, cornerRadius: 18, stroke: 'primary', strokeOpacity: 0.1,
+    spacing: 0, align: 'leading', ...(fillWidth ? { fillWidth } : { width: 460 }), padding: 8, fill: 'panel', fillOpacity: 1, cornerRadius: 18, stroke: 'primary', strokeOpacity: 0.1,
     shadow: 16, shadowOpacity: 0.22, shadowY: 6, testID, label, value: title, group: true
   }, [b.node('Scroll', { maxHeight: 360 }, [b.node('Stack', { spacing: 0, align: 'leading', fillWidth: true }, rows)])])
 }
@@ -232,7 +232,7 @@ function menuRow(b: TreeBuilder, props: Record<string, unknown>, icon: string, t
 }
 
 /** The `@` menu (ComposerMentionMenu): recent or matching mentions, grouped by kind while browsing everything. */
-export function mentionMenu(b: TreeBuilder, query: string, items: MentionItem[], loaded: boolean, hasRecent: boolean, selection: number, choose: (item: MentionItem) => void): PluginNode {
+export function mentionMenu(b: TreeBuilder, query: string, items: MentionItem[], loaded: boolean, hasRecent: boolean, selection: number, choose: (item: MentionItem) => void, fillWidth = false): PluginNode {
   const title = query ? `Mention matching “${query}”` : hasRecent ? 'Recent mentions' : 'Mention a skill, MCP server, agent, repository or task'
   const rows: PluginNode[] = []
   const browsing = !query && !hasRecent
@@ -247,7 +247,7 @@ export function mentionMenu(b: TreeBuilder, query: string, items: MentionItem[],
       help: item.detail ? `@${item.handle} · ${item.detail}` : `@${item.handle}`
     }, mentionIcons[item.kind], item.title, item.detail, index === selection, false, () => choose(item)))
   })
-  return menuPanel(b, 'mention-menu', 'Mentions', title, rows)
+  return menuPanel(b, 'mention-menu', 'Mentions', title, rows, fillWidth)
 }
 
 /**
