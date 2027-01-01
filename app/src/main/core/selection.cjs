@@ -26,6 +26,23 @@ function selectedModel(settings, provider, row, store) {
   return selected || choices.find(model => model.isDefault)?.id || defaults[provider]
 }
 
+// Shows where the chosen provider takes over: a divider after the last saved message.
+function recordSwitch(transcript, id, provider, page) {
+  if (!transcript.hasHistory(id)) return
+  const state = transcript.state(id)
+  const last = page.messages.at(-1)
+  if (state.segments.at(-1)?.pendingBoundary) {
+    state.segments.pop()
+    page.providerBoundaries.pop()
+  }
+  if (last && last.provider !== provider) {
+    const divider = {id:randomUUID(),provider,afterMessageID:last.id}
+    page.providerBoundaries.push(divider)
+    state.segments.push({ pendingBoundary:divider, id: randomUUID(), provider, startedAt: seconds(), codexTurnIDs: [], codexTurnModelIDs: {}, handoffDelivered: false })
+  }
+  transcript.save(id, state)
+}
+
 function select({ store, settings, transcript, turns }, command, args, page) {
   const id = uuid(args.taskID)
   const chat = store.get('standalone_chats', id)
@@ -42,21 +59,12 @@ function select({ store, settings, transcript, turns }, command, args, page) {
       if (args.provider === provider) return task
       if (task.status === 'Done') invalid('Done tasks are closed. Create a new task to use another provider.')
       if (transcript.state(id).queuedMessages?.length) fail('invalid_transition','Resolve queued follow-ups before switching providers.')
-      if (turns.has(id) || transcript.state(id).pendingUserInputRequest) fail('invalid_transition', 'Wait for the current turn to finish before switching providers.')
-      if (provider !== args.provider && transcript.hasHistory(id)) {
-        const state = transcript.state(id)
-        const last = page.messages.at(-1)
-        if (state.segments.at(-1)?.pendingBoundary) {
-          state.segments.pop()
-          page.providerBoundaries.pop()
-        }
-        if (last && last.provider !== args.provider) {
-          const divider = {id:randomUUID(),provider:args.provider,afterMessageID:last.id}
-          page.providerBoundaries.push(divider)
-          state.segments.push({ pendingBoundary:divider, id: randomUUID(), provider: args.provider, startedAt: seconds(), codexTurnIDs: [], codexTurnModelIDs: {}, handoffDelivered: false })
-        }
-        transcript.save(id, state)
-      }
+      // The standalone chat can switch while it answers: the running turn keeps its provider, and
+      // the choice applies to its parallel pages and its next turn.
+      const switchesMidTurn = chat && !chat.parallelOfChatID && !chat.authoredPluginID
+      if (turns.has(id) && !switchesMidTurn || transcript.state(id).pendingUserInputRequest) fail('invalid_transition', 'Wait for the current turn to finish before switching providers.')
+      // Mid-turn the divider waits for the running turn's messages (turns.cjs records it then).
+      if (!turns.has(id)) recordSwitch(transcript, id, args.provider, page)
       changes.conversationProviderRawValue = args.provider
       if (args.remembersDefault !== false) settings.save({ defaultProvider: args.provider })
       break
@@ -99,4 +107,4 @@ function select({ store, settings, transcript, turns }, command, args, page) {
   store.write(tx => tx.update(table, id, changes))
   return record({ ...row, ...changes })
 }
-module.exports = { select, selectedModel }
+module.exports = { select, selectedModel, recordSwitch }

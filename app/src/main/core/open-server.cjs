@@ -95,7 +95,7 @@ function recover(runtime) {
       }
       for (const [session,manifest] of Object.entries(server.turns)) {
         const args={...manifest.input,taskID:manifest.taskID,__opencodeExecutable:server.executable}
-        require('./turns.cjs').resume(runtime,args,{file,dead,manifest:{...manifest,session}}).catch(()=>runtime.log('opencode.resume.failed',{taskID:args.taskID}))
+        require('./turns.cjs').resume(runtime,args,{file,dead,manifest:{...manifest,provider:'opencode',session}}).catch(()=>runtime.log('opencode.resume.failed',{taskID:args.taskID}))
       }
       if (dead&&!Object.keys(server.turns).length) fs.rmSync(file,{force:true})
     } catch {runtime.log('opencode.manifest.failed',{})}

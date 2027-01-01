@@ -247,7 +247,7 @@ function recover(runtime) {
       }
       const resumed = []
       for (const [taskID, run] of Object.entries(server.runs ?? {})) {
-        const manifest = { ...run, server, taskID }
+        const manifest = { ...run, provider:'codex', server, taskID }
         const args = { ...run.input, taskID, __codexHome:server.keyParts[1] }
         if (profile.test) {
           const fixture = server.keyParts[0]
