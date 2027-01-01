@@ -124,6 +124,8 @@ export class TranscriptStore {
   private seenGoalTurnEnds?: number
   private seenGoalState = 0
   private reads = 0
+  /** The newest page's latest read, which a read it overtook waits for. */
+  private newestRead?: { read: number; shown: Promise<void> }
   /** The read whose task record is shown: an opening read that answers late never replaces a newer one's. */
   private taskRead = 0
   /** The watch waits for a turn another process holds (awaiting_turn). */
@@ -356,22 +358,33 @@ export class TranscriptStore {
    * Only an open reconciles the task with the read (historyOnOpen): a reconcile while a turn is
    * between processes (a reservation just released, a tick about to follow it) would end it.
    */
-  async refresh(opening = false) {
+  refresh(opening = false): Promise<void> {
     // An earlier page shown on its own isn't joined by the newest page: Latest reads it again.
-    if (this.laterCount > 0) return
-    // Reads can overlap (a turn ending while another starts); only the latest one applies.
+    if (this.laterCount > 0) return Promise.resolve()
     const read = ++this.reads
+    const shown = this.readNewest(read, opening)
+    this.newestRead = { read, shown }
+    return shown
+  }
+
+  /**
+   * Reads can overlap (a turn ending while another starts); only the latest one applies. One that
+   * was overtaken ends with the read that overtook it, so its caller finds the newest page shown.
+   */
+  private async readNewest(read: number, opening: boolean) {
     const result = await window.playhouse.history(this.taskID, { limit: pageSize, includeTask: opening })
-    if (this.disposed || !result.ok) return
+    if (this.disposed) return
     if (read !== this.reads) {
       // Only the opening read brings the reconciled task (a draft saved elsewhere, its provider):
       // a read that overtook it has the newer messages but no task.
-      if (opening && result.value.task && read > this.taskRead) {
+      if (opening && result.ok && result.value.task && read > this.taskRead) {
         this.taskRead = read
         this.task = result.value.task
       }
+      if (this.newestRead && this.newestRead.read > read) await this.newestRead.shown
       return
     }
+    if (!result.ok) return
     if (result.value.task) this.taskRead = read
     this.apply(result.value, 'latest')
     if (!this.watching) this.follow()
@@ -537,7 +550,7 @@ export class TranscriptStore {
       const pending = unrecorded && !live.some(message => message.role === 'user' && message.text === unrecorded)
         ? [this.messages.find(message => message.id === submittedPromptID && message.text === unrecorded) ?? liveMessage(submittedPromptID, 'user', unrecorded)]
         : []
-      this.messages = uniqueMessages([...(keepsOlder ? this.messages.slice(0, start) : []), ...page.messages, ...pending, ...live], mode)
+      this.messages = uniqueMessages([...(keepsOlder ? this.messages.slice(0, start) : []), ...this.joinLive([...page.messages, ...pending], live)], mode)
       this.timelineActivities = keepsOlder ? mergeActivities(this.timelineActivities, page.timelineActivities) : page.timelineActivities
       this.toolCallCounts = keepsOlder ? { ...this.toolCallCounts, ...page.toolCallCounts } : page.toolCallCounts
       this.boundaries = keepsOlder ? mergeByID(this.boundaries, page.providerBoundaries) : page.providerBoundaries
@@ -555,10 +568,31 @@ export class TranscriptStore {
   /** Streamed messages the newest page doesn't have yet (they are not recorded until they settle). */
   private liveTail(page: ConversationMessage[]): ConversationMessage[] {
     const recorded = new Set(page.map(message => message.id))
-    const index = this.messages.findIndex(message => recorded.has(message.id))
-    const tail = this.messages.slice(index < 0 ? 0 : index)
-    return tail.filter(message => !recorded.has(message.id) && this.streamed.has(message.id) && message.text &&
+    let start = Math.max(0, this.messages.findIndex(message => recorded.has(message.id)))
+    // The turn's prompt changes ID as it is recorded, so the first message known here can be a reply
+    // that came after a steer: what this window streamed directly above it is still live.
+    if (this.messages[start]?.id !== page[0]?.id) while (start > 0 && this.streamed.has(this.messages[start - 1].id)) start--
+    return this.messages.slice(start).filter(message => !recorded.has(message.id) && this.streamed.has(message.id) && message.text &&
       !page.some(recordedMessage => recordedMessage.role === message.role && mentionDisplayText(recordedMessage.text) === mentionDisplayText(message.text)))
+  }
+
+  /**
+   * The page with the live messages where they were shown: a steer the provider has yet to take
+   * stays above a recorded reply that came after it, and what no recorded message follows goes last.
+   */
+  private joinLive(page: ConversationMessage[], live: ConversationMessage[]): ConversationMessage[] {
+    if (!live.length) return page
+    const recorded = new Set(page.map(message => message.id)), unrecorded = new Set(live.map(message => message.id))
+    const above = new Map<string, ConversationMessage[]>()
+    let waiting: ConversationMessage[] = []
+    for (const message of this.messages) {
+      if (unrecorded.has(message.id)) waiting.push(message)
+      else if (waiting.length && recorded.has(message.id)) {
+        above.set(message.id, waiting)
+        waiting = []
+      }
+    }
+    return [...page.flatMap(message => [...(above.get(message.id) ?? []), message]), ...waiting]
   }
 
   /**

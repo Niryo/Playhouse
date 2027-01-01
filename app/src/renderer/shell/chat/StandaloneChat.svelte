@@ -552,6 +552,8 @@
   }
   .new-page:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
   .composer-area { display: flex; flex-direction: column; gap: 8px; padding: 16px 28px 24px; flex-shrink: 0; }
+  /* The suggestion hugs its text, so its send arrow ends it, and wraps when the chat is narrower. */
+  .composer-area :global([data-testid="prompt-suggestion-chip"]) { flex-shrink: 1; min-width: 0; }
   .new-page-separator { display: flex; align-items: center; gap: 8px; }
   .new-page-separator .rule { background: color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
   .new-page-title { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); }

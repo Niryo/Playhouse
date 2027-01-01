@@ -251,6 +251,18 @@ guest_gpu_restarted_since_boot() {
 	' >/dev/null 2>&1
 }
 
+# Each Electron launch leaves a video decoder client of its exited GPU process in the guest kernel,
+# which holds about 1,000. From then on every Electron quit waits 15 seconds for its GPU process, until
+# the VM reboots. A full run adds about 550, so a reused VM without room for one is rebooted first.
+guest_lacks_gpu_client_room() {
+	local clients
+	clients="$(tart exec "$vm_name" /bin/bash -c '
+		/usr/sbin/ioreg -r -w0 -c AppleVideoToolboxParavirtualizationUserClient | /usr/bin/grep -c "IOUserClientCreator.*Electron Helper"
+	' 2>/dev/null)" || true
+	printf 'GPU clients left by Electron launches since the VM booted: %s\n' "${clients:-unknown}"
+	[[ "$clients" =~ ^[0-9]+$ ]] && (( clients > 300 ))
+}
+
 # The VM lock is held, so no other run is using the VM being restarted.
 restart_vm() {
 	vm_attached=0
@@ -286,6 +298,9 @@ raise SystemExit(1)
 		restart_vm
 	elif guest_gpu_restarted_since_boot; then
 		printf 'Running Tart VM %s has restarted its GPU since boot (a .gpuRestart report in /Library/Logs/DiagnosticReports), which leaves WebKit hanging; restarting it.\n' "$vm_name"
+		restart_vm
+	elif guest_lacks_gpu_client_room; then
+		printf 'Running Tart VM %s is running out of the GPU clients Electron launches leave behind, which would stall every quit; restarting it.\n' "$vm_name"
 		restart_vm
 	fi
 else

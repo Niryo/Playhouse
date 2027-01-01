@@ -245,7 +245,7 @@ test('test_skills_select_many_and_delete_together', async ({ playhouse }) => {
 })
 
 // case-contract: test_skills_fix_with_agent_starts_task_for_repo_and_global_skills | A conflicting or invalid skill offers a Fix button on its row (and in the selection bar while selecting), and several selected skills can be fixed in one task. Fixing creates a task, on the source task's provider, whose saved prompt teaches the agent the skill format and lists each skill with its problem: repository skills by repository-relative path, to be fixed in the new task's own worktree of the source repository and committed and pushed like any code change, and global skills by absolute path, to be fixed in place with nothing to commit; the global skill folders are opened to the agent as context folders, and fixing only global skills needs no repository. The view switches to the new task's conversation, which sends that prompt as its own composer draft, leaving the composer empty and no unsent draft behind, so the turn runs in the new task's worktree with the global folders reachable. A skill with no problem, a built-in skill, an unknown skill, and a request without a task are rejected without opening a task.
-test('test_skills_fix_with_agent_starts_task_for_repo_and_global_skills', async ({ playhouse }) => {
+test('test_skills_fix_with_agent_starts_task_for_repo_and_global_skills', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(400_000)
   const CASE = 'test_skills_fix_with_agent_starts_task_for_repo_and_global_skills'
   const repository = makeSkillRepository(playhouse, 'skills-fix-repo', {

@@ -338,6 +338,8 @@ test('test_update_download_reports_progress_and_cancels', { annotation: { type: 
 
   // Retrying once the feed is back downloads the release; a half-written message then holds the restart.
   writeFileSync(update.manifest, signed)
+  // This download runs to its end, so it needn't last as long as the one inspected and canceled above.
+  writeFileSync(join(update.feed, '.seconds'), '8')
   const drafted = playhouse.cli('task', 'create', '--title', 'Update download waits for a draft', '--prompt', fixtureTaskPrompt,
     '--root', playhouse.repository('primary'))
   expect(playhouse.cli('task', 'draft', drafted.id, '--text', 'Half-written message').hasUnsentDraft).toBe(true)

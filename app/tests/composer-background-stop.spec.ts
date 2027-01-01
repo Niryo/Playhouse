@@ -84,9 +84,11 @@ test('test_claude_confirms_stop_of_background_process', async ({ playhouse }) =>
     await expect(stopAll).toHaveAttribute('data-testid', 'stop-background-work-button')
     await expect(keepRunning).toBeFocused()
     await expect(confirmation).toHaveCSS('text-align', 'start')
-    // Pointer activation sets focus. Keyboard navigation also shows the focus ring.
+    // Opened with the pointer, the safe choice has the focus without a ring; moving with the keyboard draws it.
+    await expect(keepRunning).toHaveCSS('outline-style', 'none')
     await page.keyboard.press('Shift+Tab')
     await expect(stopAll).toBeFocused()
+    await expect(stopAll).toHaveCSS('outline-style', 'solid')
     await page.keyboard.press('Tab')
     await expect(keepRunning).toBeFocused()
     await expect(keepRunning).toHaveCSS('outline-style', 'solid')

@@ -102,7 +102,7 @@ export function queuedPanel(b: TreeBuilder, messages: QueuedMessage[], editing: 
 export function suggestionChip(b: TreeBuilder, text: string, send: () => void, edit: () => void): PluginNode {
   return b.node('Panel', { fill: 'accent', fillOpacity: 0.1, cornerRadius: 13, stroke: 'accent', strokeOpacity: 0.25, padding: 0 }, [
     b.node('Stack', { axis: 'h', spacing: 0 }, [
-      b.node('Button', { style: 'plain', fillWidth: true, testID: 'prompt-suggestion-chip', label: `Send suggested prompt: ${text}`, help: 'Send this as your next message' }, [
+      b.node('Button', { style: 'plain', testID: 'prompt-suggestion-chip', label: `Send suggested prompt: ${text}`, help: 'Send this as your next message' }, [
         b.node('Stack', { axis: 'h', spacing: 7, paddingY: 7, paddingLeading: 12, paddingTrailing: 10 }, [
           b.node('Icon', { name: 'sparkles', size: 12, weight: 'medium', color: 'accent' }),
           b.node('Text', { text, size: 13, weight: 'medium', color: 'primary', lineLimit: 2, testID: 'prompt-suggestion-text' }),

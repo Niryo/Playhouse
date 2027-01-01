@@ -29,6 +29,8 @@ import { historyTexts, taskRecord } from './support/transcript-turns'
 const nativePromptSuggestion = 'Run the fixture tests next'
 const inlinePromptSuggestion = 'Add a regression test for this'
 const generatedPromptSuggestion = 'Show me the generated diff'
+/** Wider than the composer's column, so its chip takes two lines. */
+const longPromptSuggestion = 'Investigate why the new instances failed their health checks after the rollout, compare them with the ones that passed, and suggest the smallest change that would let the next rollout finish.'
 const promptSuggestionDraft = 'My own follow-up'
 const promptSuggestionComment = 'Unsent note'
 /** PlayhouseUITests.dependentTaskPrompt. */
@@ -124,7 +126,7 @@ async function waitForSuggestionChip(page: Page, text: string, timeout = 40_000)
   return chip
 }
 
-// Sample the icon itself. The send button fills the available width.
+// Sample the icon itself, so the chip's own accent tint isn't counted.
 async function accentPixels(locator: Locator): Promise<number> {
   const bitmap = decodePNG(await locator.screenshot({ animations: 'disabled' }))
   const { width, height } = bitmap
@@ -464,7 +466,7 @@ test('test_prompt_suggestion_generated_fallback_minimal_context', async ({ playh
 })
 
 const DISABLED = 'test_prompt_suggestion_disabled_dismiss_and_failures'
-// case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip ends in a send arrow and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
+// case-contract: test_prompt_suggestion_disabled_dismiss_and_failures | `settings get` reports prompt suggestions on by default, and `settings set-prompt-suggestions off` turns them off: a Claude turn then launches without --prompt-suggestions, a Codex thread's instructions carry no suggestion rule, no fallback call runs and no suggestion is shown; turning them on again restores them. `conversation suggestion --dismiss` clears a suggestion, after which `--send` fails with no_suggestion; an unknown task is rejected. A fallback call that fails (on Claude an error result, on Codex a failed turn) leaves no suggestion and records a diagnostic, and an OpenCode task never gets a suggestion. In the visible UI the chip hugs a short suggestion, ending in its send arrow, wraps a long one onto two lines within the composer's column, and has no dismiss button, and a CLI dismiss removes the shown chip, and the Settings toggle turns suggestions off (no chip after the next turn) and back on (the chip returns after the next turn). Reopening an unanswered conversation recovers a missing suggestion as generated without a send. Recovery respects dismissal and the off switch.
 test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse }) => {
   test.setTimeout(420_000)
   playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = playhouse.claudeFixture('claude-fixture-ui-suggestions-off')
@@ -540,6 +542,27 @@ test('test_prompt_suggestion_disabled_dismiss_and_failures', async ({ playhouse 
   await sendFromComposer(page, 'One more story.')
   const returned = await waitForSuggestionChip(page, nativePromptSuggestion)
   await attachElementScreenshot(returned, DISABLED, 'The chip returns after turning suggestions back on')
+  // The chip hugs a short suggestion and wraps a long one inside the composer's column.
+  const chipPanel = returned.locator('xpath=ancestor::*[@data-atom="Panel"][1]')
+  const lines = () => page.getByTestId('prompt-suggestion-text').evaluate(element => Math.round(element.clientHeight / parseFloat(getComputedStyle(element).lineHeight)))
+  const frame = async (locator: Locator) => (await locator.boundingBox())!
+  const composerFrame = await frame(page.getByTestId('chat-composer'))
+  // The column's 28-point side padding.
+  const column = { x: composerFrame.x + 28, width: composerFrame.width - 56 }
+  expect((await frame(chipPanel)).width, 'A short suggestion takes only the width it needs.').toBeLessThan(column.width / 2)
+  expect(await lines()).toBe(1)
+  const longSuggestion = `${playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE}.suggestion`
+  writeFileSync(longSuggestion, longPromptSuggestion)
+  await sendFromComposer(page, 'A longer story.')
+  await waitForSuggestionChip(page, longPromptSuggestion)
+  expect(await lines(), 'A long suggestion wraps onto two lines.').toBe(2)
+  const [panel, sendArrow, edit] = [await frame(chipPanel), await frame(page.getByTestId('prompt-suggestion-send-icon')), await frame(page.getByTestId('prompt-suggestion-edit-button'))]
+  expect(panel.x).toBeGreaterThanOrEqual(column.x - 1)
+  expect(panel.x + panel.width, 'The wrapped chip stays within the composer.').toBeLessThanOrEqual(column.x + column.width + 1)
+  expect(sendArrow.x + sendArrow.width, 'The send arrow ends the suggestion, before the edit button.').toBeLessThanOrEqual(edit.x)
+  expect(edit.x + edit.width).toBeLessThanOrEqual(panel.x + panel.width + 1)
+  await attachElementScreenshot(chipPanel, DISABLED, 'A long suggestion wraps within the composer')
+  rmSync(longSuggestion)
 
   // A fresh view recovers too: an answer left without a suggestion, then a relaunch, so the
   // conversation opens through its first load rather than a kept-alive panel.

@@ -232,7 +232,7 @@ class BridgeTestCases23:
             "Codex should have received one turn only.",
         )
 
-    # case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, and the turn's work stays above the bubble while it waits, while Claude Code holds it unanswered, and after its answer renders below it.
+    # case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, Thinking stays below the bubble while it waits and while Claude Code holds it unanswered, and the turn's work stays above it once its answer renders below.
     def test_claude_steer_during_turn_launch_reaches_started_turn(self):
         task = self.create_task("Claude steer during launch", provider="claude")
         executable = self.install_provider_fixture("claude", "claude-fixture-launch-steer")

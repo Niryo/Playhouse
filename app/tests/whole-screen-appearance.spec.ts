@@ -655,17 +655,26 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   const rowFrame = await screenFrame(app, chatRow)
   const window = await contentBounds(app)
   const hover = { x: Math.round(rowFrame.x + rowFrame.width * 0.5), y: Math.round(rowFrame.y + rowFrame.height / 2) }
-  const hintArea: Rect = { x: window.x, y: hover.y, width: 520, height: 90 }
-  for (const fraction of [0.35, 0.45]) movePointer(Math.round(rowFrame.x + rowFrame.width * fraction), hover.y)
-  movePointer(hover.x, hover.y)
+  // Soon after another hint, AppKit shows this one at once, so on macOS the capture without it is taken
+  // before the pointer arrives, from below the row, whose hover fill would differ. X11's hint can overlap the row.
+  const hintTop = linux ? hover.y : Math.ceil(rowFrame.y + rowFrame.height)
+  const hintArea: Rect = { x: window.x, y: hintTop, width: 520, height: hover.y + 90 - hintTop }
+  const hoverRow = () => {
+    for (const fraction of [0.35, 0.45]) movePointer(Math.round(rowFrame.x + rowFrame.width * fraction), hover.y)
+    movePointer(hover.x, hover.y)
+  }
+  if (linux) hoverRow()
+  else movePointer(4, 4)
   await page.waitForTimeout(400)
   const beforeHint = captureScreen(hintArea)
+  if (!linux) hoverRow()
   let hintBox: Rect | undefined
   await expect.poll(() => (hintBox = changedBox(beforeHint, captureScreen(hintArea), 16)) !== undefined,
     { timeout: 10_000, intervals: [300], message: "The Chat row's hover hint shows." }).toBe(true)
   await page.waitForTimeout(300)
   hintBox = helpTagBox(beforeHint, captureScreen(hintArea))!
   const tooltip: Rect = { x: hintArea.x + hintBox.x, y: hintArea.y + hintBox.y, width: hintBox.width, height: hintBox.height }
+  if (!linux) expect(tooltip.y, 'The capture holds the whole help tag.').toBeGreaterThan(hintTop)
   const hoverSpan = [rowFrame.x + rowFrame.width * 0.35, rowFrame.x + rowFrame.width * 0.65]
   expect(tooltip.x >= window.x && tooltip.y >= hover.y && tooltip.y <= hover.y + 32
     && tooltip.x >= Math.min(hover.x, hoverSpan[0]) - 32 && tooltip.x <= Math.max(hover.x, hoverSpan[1]) + 4,

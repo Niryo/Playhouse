@@ -195,3 +195,19 @@ export async function expectInlineQuestionForm(page: Page, below?: string) {
     return !!formBox && !!messageBox && formBox.y >= messageBox.y + messageBox.height - 1
   }, { timeout: 5_000, message: `The question form should follow "${below}" in the transcript.` }).toBe(true)
 }
+
+/**
+ * rowEdges: the transcript rows' top and bottom, all read in one frame, as the transcript can scroll
+ * between Playwright calls. A streamed row can be replaced by its settled one between finding and
+ * measuring it; only then are they measured again.
+ */
+export async function rowEdges(page: Page, rows: Locator[], state: string) {
+  let edges: { top: number; bottom: number }[] | undefined
+  await expect.poll(async () => {
+    const handles = await Promise.all(rows.map(row => row.elementHandle()))
+    edges = await page.evaluate(found => found.every(row => row?.isConnected && row.getClientRects().length)
+      ? found.map(row => { const { top, bottom } = row!.getBoundingClientRect(); return { top, bottom } }) : undefined, handles)
+    return edges !== undefined
+  }, { timeout: 10_000, message: `The transcript's rows stay attached to be measured ${state}.` }).toBe(true)
+  return edges!
+}

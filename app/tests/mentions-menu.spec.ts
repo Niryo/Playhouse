@@ -22,16 +22,15 @@ const composer = (page: Page) => page.getByTestId('message-composer')
 const composerValue = async (page: Page) => (await composer(page).getAttribute('data-accessibility-value')) ?? ''
 const menu = (page: Page) => page.getByTestId('mention-menu')
 
-/** The menu's rows, top to bottom, by handle. */
-async function menuRows(page: Page): Promise<string[]> {
-  const rows = page.locator('[data-testid^="mention-item-"]')
-  const entries: { handle: string; y: number }[] = []
-  for (const row of await rows.all()) {
-    const box = await row.boundingBox()
-    const id = await row.getAttribute('data-testid')
-    if (box && id) entries.push({ handle: id.slice('mention-item-'.length), y: box.y })
-  }
-  return entries.sort((a, b) => a.y - b.y).map(entry => entry.handle)
+/**
+ * The menu's rows, top to bottom, by handle. All are read in one frame: opening the menu shows the
+ * mentions read before, then the fresh list, and waiting for a row counted in the longer one would hang.
+ */
+function menuRows(page: Page): Promise<string[]> {
+  return page.locator('[data-testid^="mention-item-"]').evaluateAll(rows => rows
+    .filter(row => row.getClientRects().length)
+    .map(row => ({ handle: row.getAttribute('data-testid')!.slice('mention-item-'.length), y: row.getBoundingClientRect().y }))
+    .sort((a, b) => a.y - b.y).map(entry => entry.handle))
 }
 
 /** The highlighted row's handle: the one row marked selected to accessibility. */

@@ -53,8 +53,15 @@ test('test_plugin_page_chat_and_todos_change_width', async ({ playhouse }) => {
     await expect(el('plugin-page-chat').getByTestId('message-composer')).toBeVisible({ timeout: 15_000 })
   }
   async function expectMessagesClear(message: string) {
-    await expect.poll(async () => (await reply().boundingBox())!.x - ((await box('conversation-todos')).x + await listWidth()), { message }).toBeGreaterThanOrEqual(0)
-    expect((await reply().boundingBox())!.width, 'The messages keep a usable column.').toBeGreaterThanOrEqual(90)
+    // A reply replaced while it is measured has no box; measure again.
+    let width = 0
+    await expect.poll(async () => {
+      const [replyBox, list] = await Promise.all([reply().boundingBox(), el('conversation-todos').boundingBox()])
+      if (!replyBox || !list) return -Infinity
+      width = replyBox.width
+      return replyBox.x - (list.x + list.width)
+    }, { message }).toBeGreaterThanOrEqual(0)
+    expect(width, 'The messages keep a usable column.').toBeGreaterThanOrEqual(90)
   }
 
   await openPage()

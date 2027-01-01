@@ -1073,7 +1073,7 @@ test('test_start_implementing_sends_composer_draft', async ({ playhouse }) => {
 
 const MODES = 'test_conversation_mode_rejects_unknown_mode_without_starting_a_turn'
 
-// case-contract: test_conversation_mode_rejects_unknown_mode_without_starting_a_turn | The composer keeps the committed model and effort stable while the picker is open, then updates when it is dismissed. Its popover lists provider models and includes an accessible discrete effort slider with Low, Medium, High, and Extra High choices, constrained by model-reported effort support when available; the visible opaque white knob has no focus border, the 6-point track is visibly thick, and the slider responds to dragging and keyboard arrows. A saved selection belongs to its conversation, persists through fresh CLI/XPC reads and reopening, and stays isolated between providers; legacy per-conversation selections remain available, while a provider-wide preference supplies the default for conversations without a selection. Effort persists per conversation. Malformed model IDs and unsupported efforts are rejected without replacing prior choices. The UI opens a second conversation, changes its model independently, and restores the first conversation's selection; unsupported modes and malformed model IDs are rejected before creating history.
+// case-contract: test_conversation_mode_rejects_unknown_mode_without_starting_a_turn | The composer keeps the committed model and effort stable while the picker is open, then updates when it is dismissed. Its popover lists provider models and includes an accessible discrete effort slider with Low, Medium, High, and Extra High choices, constrained by model-reported effort support when available; the visible opaque white knob has no focus border, the 6-point track is visibly thick, and the slider responds to dragging and keyboard arrows. A saved selection belongs to its conversation, persists through fresh CLI/XPC reads and reopening, and stays isolated between providers; legacy per-conversation selections remain available, while a provider-wide preference supplies the default for conversations without a selection. Effort persists per conversation, and a picker opened before the saved effort loads follows it, so closing it untouched saves nothing else. Malformed model IDs and unsupported efforts are rejected without replacing prior choices. The UI opens a second conversation, changes its model independently, and restores the first conversation's selection; unsupported modes and malformed model IDs are rejected before creating history.
 test('test_conversation_mode_rejects_unknown_mode_without_starting_a_turn', async ({ playhouse }) => {
   test.setTimeout(240_000)
   playhouse.env.PLAYHOUSE_E2E_CODEX_EXECUTABLE = playhouse.codexFixture('ui')
@@ -1231,6 +1231,22 @@ test('test_conversation_mode_rejects_unknown_mode_without_starting_a_turn', asyn
   await expect.poll(selectedEffort, { timeout: 5_000, message: 'Reopening the task should restore its effort selection.' }).toBe('High')
   await modelPicker.click()
   await expect(effortSlider).toBeHidden({ timeout: 5_000 })
+
+  // Opened as soon as it mounts, before the saved effort is read, the picker still follows it, so closing doesn't save the default.
+  await returnToBoard(page)
+  await page.evaluate(() => {
+    const observer = new MutationObserver(() => {
+      const picker = document.querySelector<HTMLElement>('[data-testid="model-picker-menu"]')
+      if (picker) { observer.disconnect(); picker.click() }
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+  await openTask(page, 'Conversation modes')
+  await expect.poll(selectedEffort, { timeout: 5_000, message: 'A picker opened before the saved effort loads should follow it.' }).toBe('High')
+  await modelPicker.click()
+  await expect(effortSlider).toBeHidden({ timeout: 5_000 })
+  await expect.poll(label, { timeout: 5_000 }).toContain('effort: High')
+  expect(savedEffort(), 'Closing an untouched picker should keep the saved effort.').toBe('high')
   await modelPicker.click()
   await chooseModelOption(alternateID)
   await modelPicker.click()

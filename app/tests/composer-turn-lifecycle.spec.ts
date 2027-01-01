@@ -348,7 +348,10 @@ test('test_codex_agent_image_published_during_active_turn', async ({ playhouse }
     const [imageFrame, followupFrame] = await Promise.all([renderedFrame(visibleImage), renderedFrame(visibleFollowup)])
     expect(imageFrame && followupFrame && imageFrame.y < followupFrame.y, 'The rendered generated image should appear before the later user turn.').toBe(true)
 
-    const messages: any[] = playhouse.cli('conversation', 'history', taskID).messages ?? []
+    // The window shows the follow-up when it is sent, before the daemon records it.
+    let messages: any[] = []
+    await expect.poll(() => (messages = playhouse.cli('conversation', 'history', taskID).messages ?? [])
+      .some((message: any) => message.role === 'user' && message.text === followupText), { timeout: 10_000, message: 'The later user turn is recorded.' }).toBe(true)
     const imageIndex = messages.findIndex(message => message.id === imageID)
     const answerIndex = messages.findIndex(message => message.text === 'Answers received: Blue / fixture-secret.')
     const followupIndex = messages.findIndex(message => message.role === 'user' && message.text === followupText)

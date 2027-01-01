@@ -142,6 +142,8 @@ export class ComposerState {
   models = $state.raw<ModelOption[]>([])
   modelID = $state<string | undefined>()
   effort = $state<Effort>('medium')
+  /** Whether `effort` is the task's own, read or chosen here, rather than the default shown until then. */
+  private effortKnown = false
   pickerOpen = $state(false)
   pickerModel = $state<string | undefined>()
   pickerEffort = $state<Effort>('medium')
@@ -284,7 +286,7 @@ export class ComposerState {
     ])
     if (this.disposed) return
     if (model.ok && model.value && this.modelID === undefined) this.modelID = model.value
-    if (effort.ok && effort.value) this.effort = effort.value
+    if (effort.ok && effort.value) this.showSavedEffort(effort.value)
     if (context.ok) this.optimizedContext = context.value === 'optimized'
     void this.refreshQueue()
     void this.loadSuggestion()
@@ -294,6 +296,13 @@ export class ComposerState {
       if (!this.disposed && openingProvider === this.provider && this.provider === 'opencode' &&
           this.installedProviders.includes(this.provider) && !this.selectedModel) void this.refreshNames()
     })
+  }
+
+  /** The picker can open before the saved effort is read; unless changed there, it follows, or closing it would save the default. */
+  private showSavedEffort(effort: Effort) {
+    if (this.pickerEffort === this.effort) this.pickerEffort = effort
+    this.effort = effort
+    this.effortKnown = true
   }
 
   private async refreshNames() {
@@ -593,7 +602,7 @@ export class ComposerState {
     ])
     if (this.disposed || provider !== this.provider) return
     if (model.ok) this.modelID = model.value ?? undefined
-    if (effort.ok && effort.value) this.effort = effort.value
+    if (effort.ok && effort.value) this.showSavedEffort(effort.value)
     void call<ModelOption[]>({ op: 'models.cached', taskID: this.taskID, provider }).then(cached => {
       if (provider === this.provider && cached.ok && cached.value.length && !this.models.length) this.models = cached.value
     })
@@ -707,6 +716,7 @@ export class ComposerState {
       const result = await call({ op: 'effort.set', taskID: this.taskID, effort })
       if (!result.ok) { this.error = result.message; return }
       this.effort = effort
+      this.effortKnown = true
     }
   }
 
@@ -844,7 +854,8 @@ export class ComposerState {
       if (saved.ok) revision = saved.value?.draftRevision
       this.submittedDraftRevision = revision
     }
-    await call({ op: 'effort.set', taskID: this.taskID, effort: this.effort })
+    // A send before the saved effort is read runs with it; saving the default here would replace it.
+    if (this.effortKnown) await call({ op: 'effort.set', taskID: this.taskID, effort: this.effort })
     const stopsAtStart = this.stopsRequested
     const generation = this.sendGeneration
     const actionID = this.sendAction

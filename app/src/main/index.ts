@@ -331,6 +331,9 @@ if (primary && cliFixture) {
 if (primary && !bridgeTest && !cliFixture) app.whenReady().then(() => {
   // Seed prefers-color-scheme before the first renderer paints while the core starts.
   nativeTheme.themeSource = preferences.appearance ?? 'dark'
+  // Chromium's own resolver, on by default on macOS only, asks the network's DNS server directly,
+  // which macOS can answer with its local network prompt. The system's resolver raises none.
+  if (process.platform === 'darwin') app.configureHostResolver({ enableBuiltInResolver: false })
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, reply) => reply(false))
   // Nothing the window shows downloads a file: an artifact's links and media stay in its preview.
   session.defaultSession.on('will-download', event => event.preventDefault())

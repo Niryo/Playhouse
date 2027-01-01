@@ -6,7 +6,7 @@ import { attachElementScreenshot, attachScreenshot, expectTaskIn } from './suppo
 import { expectConversationFillsPanel } from './support/conversationLayout'
 import { captureDirectory, expect, fixtureTaskPrompt, test, type Playhouse, type RunningCLI } from './support/playhouse'
 import { repositoryFixture } from './support/repositories'
-import { clickStop, openTask, revealWholeTranscript, scrollView, transcriptRow, wheel } from './support/transcript'
+import { clickStop, openTask, revealWholeTranscript, rowEdges, scrollView, transcriptRow, wheel } from './support/transcript'
 import { transcriptContains, transcriptMessage, until, noTurnIsRunning } from './support/transcript-live'
 import { agentManifest, killDaemon, waitForStatus } from './support/transcript-resume'
 import { expandActivityDetails, expandLatestWorkedFor, scrollTranscriptUntilExists, waitForFile } from './support/transcript-tools'
@@ -229,12 +229,11 @@ async function settledFrames(locators: Locator[], timeout = 10_000) {
 }
 
 /**
- * assertWorkStaysAboveSteer: the work a turn did before a steer stays above the steer. A running
- * turn with no work yet shows its Thinking row in its place.
+ * assertWorkStaysAboveSteer: the work a turn did before a steer stays above the steer.
  */
 async function assertWorkStaysAboveSteer(page: Page, steer: string, state: string) {
   const bubble = transcriptMessage(page, steer)
-  const work = page.locator('[data-testid="codex-activity-disclosure"], [data-testid="codex-activity-thinking"]').first()
+  const work = page.getByTestId('codex-activity-disclosure').first()
   await expect(bubble, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   await expect(work, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   // A row the running turn replaces while it is measured has no frame.
@@ -927,7 +926,8 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
     expect(await transcriptContains(page, 'Background check finished.'), 'The report is not shown before the agent finishes.').toBe(false)
     const agentText = agentWindow.getByTestId('assistant-message-msg_bg_sub_1-0')
     await expect(agentText, "The agent's text renders as its own message.").toBeVisible()
-    expect((await box(agentToolCall)).y, "The agent's tool call sits after the text it followed.").toBeGreaterThanOrEqual(maxY(await box(agentText)) - 1)
+    const [toolCall, followed] = await rowEdges(page, [agentToolCall, agentText], "in the running agent's window")
+    expect(toolCall.top, "The agent's tool call sits after the text it followed.").toBeGreaterThanOrEqual(followed.bottom - 1)
     // The agent's shell call collapses to its command; expanding shows its purpose, input and output.
     await expect(agentWindow.getByTestId('conversation-tool-call-command-toolu_bg_sub_read'), 'The collapsed agent tool call shows the start of its command.')
       .toContainText('cat README.md')
@@ -945,7 +945,8 @@ test('test_claude_background_agent_keeps_turn_open_until_resolved', async ({ pla
     await expect(agentWindow, 'The agent window stays open while it updates.').toBeVisible()
     await expect(el(page, 'assistant-message-toolu_background_agent-report'),
       'The report the agent already wrote as its last text is shown once, not added again.').toHaveCount(0)
-    expect(maxY(await box(agentToolCall)), "The report follows the agent's earlier work.").toBeLessThanOrEqual((await box(agentReport)).y + 1)
+    const [earlierWork, reported] = await rowEdges(page, [agentToolCall, agentReport], "once the agent's report shows")
+    expect(earlierWork.bottom, "The report follows the agent's earlier work.").toBeLessThanOrEqual(reported.top + 1)
     await attachScreenshot(page, CASE, 'Claude background agent window updated with its report')
     await el(page, 'subagent-back-button').click()
     await expect(agentWindow).toHaveCount(0, { timeout: 5_000 })
@@ -1366,16 +1367,16 @@ test('test_codex_nudged_turn_work_stays_in_conversation', async ({ playhouse }) 
     await assertWorkStaysAboveSteer(page, steer, 'while the steered nudge turn runs')
     const liveCommentary = transcriptMessage(page, commentary)
     await expect(liveCommentary, 'The work streamed after the steer shows while the turn runs.').toBeAttached({ timeout: 10_000 })
-    expect(maxY(await box(transcriptMessage(page, steer))), 'Commentary sent with the acknowledgement renders below the steer while the turn runs.')
-      .toBeLessThanOrEqual((await box(liveCommentary)).y)
+    const [steered, streamed] = await rowEdges(page, [transcriptMessage(page, steer), liveCommentary], 'while the steered nudge turn streams')
+    expect(steered.bottom, 'Commentary sent with the acknowledgement renders below the steer while the turn runs.').toBeLessThanOrEqual(streamed.top)
     // The earlier turn's answer already settled as a final answer; the work item streamed after the
     // steer must not take its place above the steer, nor repeat it.
     const heldMessages = historyMessages(playhouse, nudgedTaskID, codexEnvironment)
     const earlierAnswer = String(heldMessages.find(message => message.role === 'assistant')?.text ?? '')
     expect(earlierAnswer, 'The earlier turn recorded an answer.').not.toBe('')
     await expect(transcriptMessage(page, earlierAnswer), 'The earlier answer stays shown while the steered turn runs.').toBeAttached({ timeout: 10_000 })
-    expect(maxY(await box(transcriptMessage(page, earlierAnswer))), 'The earlier answer stays above the steer while the turn runs.')
-      .toBeLessThanOrEqual((await box(transcriptMessage(page, steer))).y)
+    const [answered, steeredBelow] = await rowEdges(page, [transcriptMessage(page, earlierAnswer), transcriptMessage(page, steer)], 'while the steered nudge turn runs')
+    expect(answered.bottom, 'The earlier answer stays above the steer while the turn runs.').toBeLessThanOrEqual(steeredBelow.top)
     expect(await assistantBubbles(page, earlierAnswer).count(), 'The earlier answer is shown once while the steered turn runs.').toBe(1)
     await attachScreenshot(page, CASE, 'Codex nudged turn: commentary streams below the steer')
     writeFileSync(executable + '.nudged-final-release', 'Finish the nudged turn.\n')
