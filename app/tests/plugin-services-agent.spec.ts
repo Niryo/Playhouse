@@ -42,7 +42,7 @@ async function closePopover(page: Page) {
 }
 
 const CASE = 'test_plugin_agent_run_finishes_and_recovers'
-// case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable).
+// case-contract: test_plugin_agent_run_finishes_and_recovers | agent.run (CLI agent run, Playhouse.agent.run from the popover, which fills pluginID from props and passes its model, allowed tools, JSON schema and context) starts a non-persisted Claude Code run in the daemon with the given prompt, model, allowed tools and JSON schema and returns its runID at once; agent runs lists it as running, and nothing is heard while it runs. As many further runs held at once as the machine has CPUs, from another plugin, all start and are listed running, and the bridge still answers other requests at once while they run. When it ends, only that plugin's background half hears agent.finished with {runID, status, result, error, context}, never another plugin that listens for agent.finished: done with the schema's structured output as result, which the plugin's handler uses to create a board task, failed with Claude Code's error or after the run timeout, or cancelled after agent cancel (an unknown run is not_found); the run then leaves agent runs. A run cut off by its daemon dying, which it outlives, is reported failed with the error "interrupted" by the next daemon, with its context intact, and its orphaned Claude Code process is stopped; deleting a plugin stops its runs with no event. agent.run is refused for a plugin that doesn't list agent.finished or a missing prompt (invalid_argument), an unknown plugin (not_found) and a disabled plugin (unavailable). In the window, another plugin being enabled or disabled leaves an open popover running.
 test('test_plugin_agent_run_finishes_and_recovers', async ({ playhouse }) => {
   test.setTimeout(600_000)
   const executable = playhouse.claudeFixture('claude-fixture-ui-agent')
@@ -98,6 +98,18 @@ test('test_plugin_agent_run_finishes_and_recovers', async ({ playhouse }) => {
   // The popover's button starts the run; its background half creates the task when it ends.
   writeFileSync(hold, '')
   const { entry, create } = await openPopover(page)
+  // Another plugin's button coming and going rebuilds the sidebar's entries under the open popover.
+  const mounted = (await create.elementHandle())!
+  const assertStaysOpen = async (state: string) =>
+    expect(await mounted.evaluate(button => button.isConnected), `The open popover keeps running ${state}.`).toBe(true)
+  await expect(el('plugin-entry-deaf-plugin'), 'The disabled plugin has no button.').toHaveCount(0, { timeout: 10_000 })
+  await assertStaysOpen("once the disabled plugin's button is gone")
+  playhouse.cli('plugin', 'enable', '--id', 'deaf-plugin')
+  await expect(el('plugin-entry-deaf-plugin'), 'The enabled plugin has its button again.').toBeVisible({ timeout: 10_000 })
+  await assertStaysOpen('when another plugin is enabled')
+  playhouse.cli('plugin', 'disable', '--id', 'deaf-plugin')
+  await expect(el('plugin-entry-deaf-plugin')).toHaveCount(0, { timeout: 10_000 })
+  await assertStaysOpen('when another plugin is disabled')
   await create.click()
   const job = el('dm-job')
   await expect.poll(() => pluginText(job), { timeout: 15_000, message: 'agent.run answers at once with its runID.' }).toBe('running')

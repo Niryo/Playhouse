@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test'
 import { attachElementScreenshot, attachScreenshot, card } from './support/board'
 import { expect, test } from './support/playhouse'
 import { attachSettings, closeSettings, fieldInput, openSettings, replaceFieldText, settingsPage } from './support/settings'
-import { clickStop, conversationExecute, conversationRows, openTask, returnToBoard } from './support/transcript'
+import { clickStop, conversationExecute, conversationRows, openTask, returnToBoard, rowEdges } from './support/transcript'
 import { fixtureHistory, transcriptMessage, visibleText } from './support/transcript-live'
 import { sqlQuote } from './support/transcript-history'
 import { touch, waitForFile } from './support/transcript-tools'
@@ -401,7 +401,8 @@ test('test_claude_compaction_shows_one_row', async ({ playhouse }) => {
   await expect.poll(async () => (await elapsedSeconds()) ?? 0, { timeout: 10_000, message: 'The timer advances before the restart.' }).toBeGreaterThanOrEqual(4)
   const before = page.locator('[data-testid^="assistant-message-"]').filter({ hasText: 'Before restart.' })
   await expect(before).toBeVisible()
-  expect((await before.boundingBox())!.y).toBeLessThan((await spinningRows.first().boundingBox())!.y)
+  const [text, compacting] = await rowEdges(page, [before, spinningRows.first()], 'while compacting')
+  expect(text.top, 'What Claude wrote before compacting stays above the row.').toBeLessThan(compacting.top)
   await expect(page.getByTestId('codex-activity-thinking').locator('[data-atom="Spinner"]')).toBeVisible()
   await attachScreenshot(page, ONE_ROW, 'compaction-rows-3-compacting-before-restart')
   await attachElementScreenshot(spinningRows.first(), ONE_ROW, 'compaction-rows-3-compacting-row')

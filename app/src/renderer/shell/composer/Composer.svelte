@@ -541,6 +541,8 @@
   .box :global([data-testid="composer-toolbar"] > *) { flex-shrink: 0; max-width: 100%; }
   .box :global([data-testid="composer-toolbar"] > :last-child) { margin-left: auto; }
   .box :global([data-testid="composer-toolbar"] [data-atom="Text"]) { overflow-wrap: normal; word-break: normal; min-width: min-content; }
+  /* The suggestion hugs its text, so its send arrow ends it, and wraps when the column is narrower. */
+  .column :global([data-testid="prompt-suggestion-chip"]) { flex-shrink: 1; min-width: 0; }
   .menu { position: absolute; bottom: 100%; left: 14px; padding-bottom: 8px; z-index: 5; }
   .comment-chips { display: flex; gap: 8px; }
   .comment-chip {

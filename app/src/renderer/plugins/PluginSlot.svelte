@@ -64,9 +64,11 @@
 
   const built = $derived.by(() => {
     const b = new TreeBuilder()
+    // Keyed by plugin: another plugin's entry coming or going must not remount an open popover,
+    // which would stop its plugin in the middle of what the user asked of it.
     const entry = (plugin: PluginRecord): PluginNode => {
       const selected = popover === plugin.id || plugin.id === openPluginID
-      const button = b.node('Button', { testID: `plugin-entry-${plugin.id}`, label: plugin.name, help: plugin.name, fillWidth: icons ? undefined : true }, [
+      const button = b.keyed(`entry:${plugin.id}`, 'Button', { testID: `plugin-entry-${plugin.id}`, label: plugin.name, help: plugin.name, fillWidth: icons ? undefined : true }, [
         icons
           ? b.node('Icon', { name: plugin.icon, size: 12, weight: 'medium', color: selected ? 'accent' : 'secondary', width: 26, height: 24 })
           : b.node('Stack', { align: 'leading', fill: 'accent', fillOpacity: selected ? 0.14 : 0, cornerRadius: 8, fillWidth: true, paddingX: 12, paddingY: 9 }, [
@@ -79,10 +81,10 @@
       }, ['onPress'])
       if (plugin.presentation !== 'popover') return button
       const size = surfaceSize(plugin)
-      return b.node('Popover', {
+      return b.keyed(`popover:${plugin.id}`, 'Popover', {
         isPresented: popover === plugin.id, arrowEdge: placement === 'composerActions' ? 'top' : 'trailing', width: size.width, inset: 0, spacing: 0,
         fillWidth: icons ? undefined : true
-      }, [button, b.slot('surface')],
+      }, [button, ...(popover === plugin.id ? [b.slot('surface', true)] : [])],
       event => { if (event === 'onDismiss' && !confirmation) closePopover() }, ['onDismiss'])
     }
     const children = plugins.map(entry)

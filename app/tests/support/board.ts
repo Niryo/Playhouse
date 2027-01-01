@@ -36,11 +36,19 @@ export async function expectTaskIn(page: Page, title: string, status: string) {
   await expect(card(column, title), `${title} is not in ${status}.`).toBeVisible({ timeout: 8_000 })
 }
 
+/**
+ * Waits for transitions to finish. Spinners never do, nor does a running task's CPU meter: each
+ * one-second sample starts its 1.2-second transition again while the load changes.
+ */
+async function waitForTransitions(page: Page) {
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState !== 'running' ||
+    animation.effect?.getTiming().iterations === Infinity || (animation.effect as KeyframeEffect | null)?.target?.matches('.meter-fill')))
+}
+
 /** The window captured once transitions finish, for the case's evidence. */
 export async function attachScreenshot(page: Page, caseID: string, name: string) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-  await page.waitForFunction(() => document.getAnimations()
-    .every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity))
+  await waitForTransitions(page)
   await page.screenshot({ path: join(captureDirectory(caseID), `${name}.png`) })
 }
 
@@ -49,8 +57,7 @@ export async function attachScreenshot(page: Page, caseID: string, name: string)
  * body grown by `margin` on every side, kept inside the window.
  */
 export async function attachPopoverScreenshot(page: Page, popover: Locator, caseID: string, name: string, margin = 44) {
-  await page.waitForFunction(() => document.getAnimations()
-    .every(animation => animation.playState !== 'running' || animation.effect?.getTiming().iterations === Infinity))
+  await waitForTransitions(page)
   const frame = (await popover.boundingBox())!
   const size = page.viewportSize() ?? await page.evaluate(() => ({ width: innerWidth, height: innerHeight }))
   const x = Math.max(0, frame.x - margin), y = Math.max(0, frame.y - margin)

@@ -173,8 +173,9 @@ test('test_claude_auto_branch_uses_generated_title_and_fallback', async ({ playh
     expect(record.conversationProvider).toBe('claude')
     await expect(page.getByTestId('conversation-scroll-view').getByText(prompt, { exact: true }).first()).toBeVisible({ timeout: 10_000 })
     await expect(page.getByTestId('task-view-title'), 'The open task shows its saved title.').toHaveText(expectedTitle, { timeout: 10_000 })
-    const messages = playhouse.cli('conversation', 'history', taskID).messages as Row[]
-    expect(messages.some(message => message.role === 'user' && message.text === prompt)).toBe(true)
+    // Until Claude's session starts, history reports the prompt as unrecorded instead of as a message.
+    await expect.poll(() => (playhouse.cli('conversation', 'history', taskID).messages as Row[])
+      .some(message => message.role === 'user' && message.text === prompt), { timeout: 10_000, message: 'History records the prompt as a user message.' }).toBe(true)
     const generated = playhouse.cli('task', 'title', taskID, '--prompt', prompt)
     if (variant === 'title-success') {
       expect(generated.title).toBe(expectedTitle)

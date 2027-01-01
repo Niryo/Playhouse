@@ -136,11 +136,15 @@ test('test_debug_highlight_native_atoms_outlines_atoms', { annotation: { type: '
     }).toBe(theme)
     expect(await windowColor(), `The ${theme} window color comes from the tokens.`).toBe(color)
   }
-  const token = (name: string) => catalog.evaluate(value => getComputedStyle(document.documentElement).getPropertyValue(value).trim(), name)
+  // The build may write the same duration as 200ms or .2s, so compare its length.
+  const milliseconds = (name: string) => catalog.evaluate(value => {
+    const duration = getComputedStyle(document.documentElement).getPropertyValue(value).trim()
+    return parseFloat(duration) * (duration.endsWith('ms') ? 1 : 1_000)
+  }, name)
   await catalog.emulateMedia({ reducedMotion: 'reduce' })
-  expect(await token('--ph-duration-base'), 'Reduce Motion stops the token transitions.').toBe('0ms')
+  expect(await milliseconds('--ph-duration-base'), 'Reduce Motion stops the token transitions.').toBe(0)
   await catalog.emulateMedia({ reducedMotion: 'no-preference' })
-  expect(await token('--ph-duration-base')).toBe('200ms')
+  expect(await milliseconds('--ph-duration-base')).toBe(200)
   await selectAtom(catalog, 'Icon')
   const hammer = catalog.locator('[data-testid="icon-hammer"] [data-icon="hammer"], [data-icon="hammer"][data-testid="icon-hammer"]').first()
   await expect(hammer).toBeVisible()

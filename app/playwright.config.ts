@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 // Each test opens its own isolated profile and real daemon, so cases run in parallel safely.
@@ -17,12 +18,20 @@ const macOSOnly = process.platform === 'darwin' ? [] : ['updates.spec.ts', 'upda
 // scripts/test-live-ui.sh runs them.
 const live = process.env.PLAYHOUSE_RUN_LIVE_INTEGRATION === '1' ? [] : ['live-providers.spec.ts']
 const ignored = [...live, ...(selected.some(name => name.startsWith('bench_')) ? [] : benchmarks), ...macOSOnly]
+// Cases annotated app-focus run alone (tests/support/focusLock.ts). Spread among the others, each one
+// first idles every worker until the cases already running end, so they run one after another once
+// the rest are done. A case this misses still takes the lock; it only waits longer for it.
+const testDir = join(__dirname, 'tests')
+const focusCases = readdirSync(testDir).filter(name => name.endsWith('.spec.ts')).flatMap(name =>
+  [...readFileSync(join(testDir, name), 'utf8').matchAll(/^test\('(\w+)', \{ annotation: \{ type: 'app-focus' \} \}/gm)].map(match => match[1]))
+const focus = new RegExp(`\\b(${focusCases.join('|')})$`)
 export default defineConfig({
-  testDir: 'tests',
+  testDir,
   testMatch: '**/*.spec.ts',
   testIgnore: ignored.map(name => `**/${name}`),
   timeout: 180_000,
   workers: Number(process.env.PLAYHOUSE_ELECTRON_WORKERS || 2),
+  projects: [{ name: 'shared', grepInvert: focus }, { name: 'app-focus', grep: focus, workers: 1 }],
   forbidOnly: true,
   retries: 0,
   outputDir: join(artifacts, 'playwright-output'),

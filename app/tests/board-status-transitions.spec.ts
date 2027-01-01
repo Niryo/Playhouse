@@ -45,18 +45,24 @@ test('test_task_status_transitions_and_rejects_unknown_status', async ({ playhou
   // The ring around the button: a pulse would swell out into it.
   const ring = { x: addBox.x - 10, y: addBox.y - 10, width: addBox.width + 20, height: addBox.height + 20 }
   const frames: number[][] = []
-  // Another worker can take focus. macOS changes the accent color when that happens.
-  const inactive = () => page.evaluate(() => document.documentElement.hasAttribute('data-inactive'))
-  let previous = await inactive()
+  // Another worker can take focus. macOS changes the accent color when that happens, and Chromium
+  // redraws the button's edge a device pixel over once that color's transition ends, so only frames
+  // outside it compare. Any other animation, such as a pulse, still counts as movement.
+  const look = () => addTask.evaluate(button => ({
+    inactive: document.documentElement.hasAttribute('data-inactive'),
+    recoloring: button.getAnimations().some(animation => animation instanceof CSSTransition && animation.transitionProperty === 'background-color')
+  }))
+  let previous = await look()
   for (let attempt = 0; frames.length < 5 && attempt < 30; attempt++) {
+    const before = await look()
     const frame = await luminance(page, ring)
-    const current = await inactive()
-    if (current === previous) frames.push(frame)
-    else frames.length = 0
-    previous = current
+    const after = await look()
+    if (before.inactive !== previous.inactive || before.recoloring || after.recoloring || after.inactive !== before.inactive) frames.length = 0
+    else frames.push(frame)
+    previous = after
     await page.waitForTimeout(230)
   }
-  expect(frames, 'Compare five consecutive frames with the same window focus.').toHaveLength(5)
+  expect(frames, 'Compare five consecutive frames with the same window focus and no accent transition.').toHaveLength(5)
   const emptyChange = Math.max(...frames.slice(1).map((frame, index) => largestLuminanceChange(frames[index], frame)))
   await attachScreenshot(page, CASE, 'empty-board-new-task-in-backlog-empty-state')
   await attachElementScreenshot(emptyBacklog, CASE, 'empty-backlog-without-pulsing-ring')

@@ -4,7 +4,8 @@
 Used by the bridge and UI update tests with scripts/make-update-fixture.py
 --base-url, so a download goes through the app's real network path and reports
 real progress. Archives (.zip) are sent in small pieces spread over --seconds, so
-a test can watch the download and cancel it. A missing file answers 404.
+a test can watch the download and cancel it; a `.seconds` file in the feed changes
+that for the downloads that start after it is written. A missing file answers 404.
 
 Prints {"port": N} on one line once it listens, then serves until killed.
 """
@@ -27,12 +28,14 @@ class FeedHandler(http.server.SimpleHTTPRequestHandler):
             return super().copyfile(source, outputfile)
         data = source.read()
         pieces = 60
+        override = Path(self.directory) / ".seconds"
+        seconds = float(override.read_text()) if override.exists() else self.seconds
         size = max(1, -(-len(data) // pieces))
         try:
             for start in range(0, len(data), size):
                 outputfile.write(data[start:start + size])
                 outputfile.flush()
-                time.sleep(self.seconds / pieces)
+                time.sleep(seconds / pieces)
         except (BrokenPipeError, ConnectionResetError):
             # The app canceled the download.
             pass

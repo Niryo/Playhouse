@@ -182,6 +182,8 @@
   let atEnd = false
   /** The transcript's and the pane's height when it last settled: only a change moves the end. */
   let settledEnd = 0
+  /** The pane's height when its resize was last handled. */
+  let handledHeight = 0
   function keepEnd() {
     if (!pane || pinned || !atEnd) return
     const target = pane.scrollHeight - pane.clientHeight
@@ -197,7 +199,10 @@
 
   function scrolled() {
     if (!pane) return
-    atEnd = pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 16
+    // A pending scroll event arrives before a pane that just shrank reports its resize. Judged by the
+    // new height alone, a reader at the end would look like they left it.
+    const bottom = pane.scrollHeight - 16
+    atEnd = pane.scrollTop + pane.clientHeight >= bottom || (atEnd && pane.scrollTop + handledHeight >= bottom)
     if (ownScroll >= 0 && Math.abs(pane.scrollTop - ownScroll) <= 2) { ownScroll = -1; return }
     // Measuring a burst of replies adjusts the virtual offset several times.
     // Until the reader intervenes those scroll events belong to layout.
@@ -206,7 +211,7 @@
       return
     }
     // The reader took over: from here the virtualizer follows the bottom or keeps the row they read.
-    if (pinned && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 16) pinned = undefined
+    if (pinned && !atEnd) pinned = undefined
     else if (pinned === 'latestTurn' && ownScroll < 0) pinned = undefined
     // Older pages load as the reader scrolls up, never while the opening position is still settling.
     if (!pinned && pane.scrollTop < pane.clientHeight * 2 && store.earlierCount > 0) void store.loadOlder()
@@ -319,12 +324,12 @@
     // The pane shrinks when the composer grows (a provider notice, a taller draft) and grows with
     // the window: a reader at the end stays there, as native keeps its bottom anchor.
     if (!pane) return
-    let height = pane.clientHeight
+    handledHeight = pane.clientHeight
     const observer = new ResizeObserver(() => {
-      const before = height
-      height = pane?.clientHeight ?? height
-      if (height < before) keepEnd()
-      else if (height > before && atEnd) void followGrowth()
+      const before = handledHeight
+      handledHeight = pane?.clientHeight ?? handledHeight
+      if (handledHeight < before) keepEnd()
+      else if (handledHeight > before && atEnd) void followGrowth()
     })
     observer.observe(pane)
     return () => observer.disconnect()

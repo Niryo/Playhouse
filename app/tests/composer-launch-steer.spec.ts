@@ -1,13 +1,13 @@
-import type { ElectronApplication, Locator, Page } from '@playwright/test'
+import type { ElectronApplication, Page } from '@playwright/test'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { attachElementScreenshot, attachScreenshot } from './support/board'
 import { holdLock, taskOperationLock, type HeldLock } from './support/locks'
 import { expect, fixtureTaskPrompt, test, type Playhouse } from './support/playhouse'
-import { clickStop, openTask, returnToBoard, scrollView } from './support/transcript'
+import { clickStop, openTask, returnToBoard, rowEdges, scrollView } from './support/transcript'
 import { scrollTranscriptUntilExists } from './support/transcript-history'
 import { fixtureHistory, noTurnIsRunning, transcriptContains, transcriptMessage, until, visibleText, waitForStableFrame } from './support/transcript-live'
 import { createOpenCodeTask, historyTexts, jsonLines, openCodeServerTurns, openTaskFromAnywhere, useOpenCodeFixture, waitForOpenCodeTurn, waitForStatus } from './support/transcript-opencode'
-import { exists, expandActivityDetails, waitForFile } from './support/transcript-tools'
+import { exists, expandLatestWorkedFor, waitForFile } from './support/transcript-tools'
 import { taskRecord } from './support/transcript-turns'
 
 /**
@@ -74,20 +74,6 @@ const userBubbles = (page: Page, text: string) =>
 const assistantBubbles = (page: Page, text: string) =>
   page.locator(`[data-testid^="assistant-message-"][aria-label=${JSON.stringify(text)}]`)
 
-/**
- * The rendered frame of the first match. A streamed row can be redrawn between finding it and reading
- * its frame, so a missing frame is read again; NaNs, which fail every comparison, if it stays missing.
- */
-async function box(locator: Locator) {
-  for (let attempt = 0; attempt < 20; attempt++) {
-    const frame = await locator.first().boundingBox()
-    if (frame) return frame
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  return { x: NaN, y: NaN, width: NaN, height: NaN }
-}
-const maxY = (frame: { y: number; height: number }) => frame.y + frame.height
-
 /** queue-list rows, or undefined when the read fails (the native `?? 1` keeps a failed read from passing). */
 function queueRows(playhouse: Playhouse, taskID: string): Record<string, any>[] | undefined {
   try { return playhouse.cli<Record<string, any>[]>('conversation', 'queue-list', taskID) ?? undefined } catch { return undefined }
@@ -110,7 +96,7 @@ async function openApp(playhouse: Playhouse): Promise<{ app: ElectronApplication
 
 // MARK: Launch fixtures (prepareLaunchFixture, clearLaunchMarkers, createLaunchTask)
 
-const launchMarkers = ['thread-start-pause', 'thread-start-ready', 'thread-start-release', 'turn-start-pause', 'turn-start-ready', 'turn-start-release',
+const launchMarkers = ['thread-start-pause', 'thread-start-ready', 'thread-start-release', 'turn-start-pause', 'turn-start-ready', 'turn-start-release', 'turn-response-pause', 'turn-response-ready',
   'launch-pause', 'launch-ready', 'launch-release', 'interrupt-ready', 'interrupt-received', 'interrupt-release',
   'steer-ready', 'steer-answer-pause', 'steer-answer-ready', 'steer-answer-release', 'resolve-ready', 'resolve-continue', 'reject-next-steer', 'steers-received', 'held-turns',
   'serial-first-turn', 'serial-second-turn-started']
@@ -448,14 +434,19 @@ test('test_codex_stop_reaches_message_waiting_behind_stopping_turn', async ({ pl
 
 // MARK: Codex steer during launch
 
-/** assertSteersPrecede: each steer's bubble renders above the commentary's. */
+/** assertSteersPrecede: each steer's bubble renders above the commentary's, in the order they were sent. */
 async function assertSteersPrecede(page: Page, commentary: string, steers: string[], state: string) {
   const written = transcriptMessage(page, commentary)
   await expect(written, `The turn's commentary is shown ${state}.`).toBeAttached({ timeout: 10_000 })
   for (const steer of steers) {
     const bubble = transcriptMessage(page, steer)
     await expect(bubble, `The steer ${JSON.stringify(steer)} is shown ${state}.`).toBeAttached({ timeout: 10_000 })
-    expect(maxY(await box(bubble)), `The steer ${JSON.stringify(steer)} renders above the commentary ${state}.`).toBeLessThanOrEqual((await box(written)).y)
+    const [steered, commented] = await rowEdges(page, [bubble, written], state)
+    expect(steered.bottom, `The steer ${JSON.stringify(steer)} renders above the commentary ${state}.`).toBeLessThanOrEqual(commented.top)
+  }
+  const sent = await rowEdges(page, steers.map(steer => transcriptMessage(page, steer)), state)
+  for (let index = 1; index < sent.length; index++) {
+    expect(sent[index - 1].bottom, `The steers keep the order they were sent in ${state}.`).toBeLessThanOrEqual(sent[index].top)
   }
 }
 
@@ -506,14 +497,25 @@ test('test_codex_steer_during_turn_launch_reaches_started_turn', async ({ playho
     expect(launchMarkerExists(executable, 'resolve-ready'), 'Codex has not started the turn, so it cannot have the follow-up yet.').toBe(false)
     await attachScreenshot(page, CASE, 'Codex launch: the steered follow-up shows before Codex has it')
 
-    // A follow-up queued during the launch and left in the queue.
+    // Codex starts the thread and writes its commentary, but its turn/start answer is held, so it
+    // can take neither steer yet.
+    writeLaunchMarker(executable, 'turn-response-pause')
+    rmSync(`${executable}.thread-start-pause`, { force: true })
+    writeLaunchMarker(executable, 'thread-start-release')
+    await waitForFile(`${executable}.turn-response-ready`, 15_000, "Codex should be held before answering the turn's start.")
+    await expect(transcriptMessage(page, commentary)).toBeAttached({ timeout: 10_000 })
+
+    // A follow-up queued during the launch and left in the queue. Queueing it has the window read
+    // the history, which has the prompt and the commentary but neither steer.
     await typeInComposer(page, laterText)
     await page.getByTestId('composer-queue-message-button').click()
     const laterID = await queuedID(playhouse, taskID, laterText, 'Queue should save a second follow-up while Codex is still starting the conversation.')
     await expect(page.getByTestId(`queued-message-text-${laterID}`)).toBeVisible({ timeout: 2_000 })
-
-    rmSync(`${executable}.thread-start-pause`, { force: true })
-    writeLaunchMarker(executable, 'thread-start-release')
+    await expect(page.locator('[data-testid^="user-message-"]').first(), 'The window read the recorded prompt.')
+      .not.toHaveAttribute('data-testid', /^user-message-local-/, { timeout: 10_000 })
+    expect(launchMarkerExists(executable, 'resolve-ready'), 'Codex can still take neither steer.').toBe(false)
+    await assertSteersPrecede(page, commentary, [steerText, rowText], 'while Codex has yet to take them')
+    rmSync(`${executable}.turn-response-pause`, { force: true })
     await waitForFile(`${executable}.resolve-ready`, 15_000, 'The steered turn should be active.')
     await expect.poll(() => { try { return readFileSync(`${executable}.steers-received`, 'utf8') } catch { return '' } },
       { timeout: 15_000, message: 'Codex should take both steers in the turn that was starting.' }).toBe('2')
@@ -560,6 +562,7 @@ test('test_codex_steer_during_turn_launch_reaches_started_turn', async ({ playho
     expect(await page.getByTestId(`queued-message-text-${rowID}`).count()).toBe(0)
     await attachScreenshot(page, CASE, 'Codex launch: both steers stayed in the finished turn')
   } finally {
+    rmSync(`${executable}.turn-response-pause`, { force: true })
     for (const suffix of ['thread-start-release', 'resolve-continue']) writeLaunchMarker(executable, suffix)
   }
 })
@@ -568,11 +571,11 @@ test('test_codex_steer_during_turn_launch_reaches_started_turn', async ({ playho
 
 /**
  * assertWorkStaysAboveSteer: the work a turn did before a steer stays above the steer, even when
- * no reply came before it. A running turn with no work yet shows its Thinking row in its place.
+ * no reply came before it.
  */
 async function assertWorkStaysAboveSteer(page: Page, steer: string, state: string) {
   const bubble = transcriptMessage(page, steer)
-  const work = page.locator('[data-testid="codex-activity-disclosure"], [data-testid="codex-activity-thinking"]').first()
+  const work = page.getByTestId('codex-activity-disclosure').first()
   await expect(bubble, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   await expect(work, `The steer and the turn's work are both shown ${state}.`).toBeAttached({ timeout: 10_000 })
   // The transcript can scroll between two separate boundingBox calls.
@@ -587,7 +590,17 @@ async function assertWorkStaysAboveSteer(page: Page, steer: string, state: strin
   }, { message: `The turn's work stays above the steered message ${state}.` }).toBeLessThanOrEqual(0)
 }
 
-// case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, and the turn's work stays above the bubble while it waits, while Claude Code holds it unanswered, and after its answer renders below it.
+/** assertThinkingFollowsSteer: a running turn with no work to list yet shows only its Thinking row, which ends the transcript. */
+async function assertThinkingFollowsSteer(page: Page, steer: string, state: string) {
+  const bubble = transcriptMessage(page, steer), thinking = page.getByTestId('codex-activity-thinking')
+  await expect(bubble, `The steer is shown ${state}.`).toBeAttached({ timeout: 10_000 })
+  await expect(thinking, `The turn shows it is thinking ${state}.`).toBeAttached({ timeout: 10_000 })
+  await expect(page.getByTestId('codex-activity-disclosure'), `The turn has no work to list ${state}.`).toHaveCount(0)
+  const [steered, status] = await rowEdges(page, [bubble, thinking], state)
+  expect(steered.bottom, `Thinking stays below the steered message ${state}.`).toBeLessThanOrEqual(status.top)
+}
+
+// case-contract: test_claude_steer_during_turn_launch_reaches_started_turn | A steer sent while Claude Code is still starting the session waits for the turn instead of missing it: once the turn has started the steer reaches it as a next-priority message, the turn answers it, and it is not queued for a turn of its own. The steer is recorded inside the turn it steered, before any reply in it. In the window the steer's bubble joins the transcript and the composer clears at once, while the session is still starting and has not received it, Thinking stays below the bubble while it waits and while Claude Code holds it unanswered, and the turn's work stays above it once its answer renders below.
 test('test_claude_steer_during_turn_launch_reaches_started_turn', async ({ playhouse }) => {
   test.setTimeout(180_000)
   const CASE = 'test_claude_steer_during_turn_launch_reaches_started_turn'
@@ -610,14 +623,14 @@ test('test_claude_steer_during_turn_launch_reaches_started_turn', async ({ playh
     expect(launchMarkerExists(executable, 'steer-ready'), 'The session has not started the turn, so it cannot have the steer yet.').toBe(false)
     await attachScreenshot(page, CASE, 'Claude launch: the steer shows before Claude Code has it')
     await attachElementScreenshot(transcriptMessage(page, steerText), CASE, "Claude launch: the steer's bubble")
-    await assertWorkStaysAboveSteer(page, steerText, 'while the steer waits for the session')
+    await assertThinkingFollowsSteer(page, steerText, 'while the steer waits for the session')
     // Claude Code takes the steer but holds its answer, so the steer is the turn's newest message.
     writeLaunchMarker(executable, 'steer-answer-pause')
     rmSync(`${executable}.launch-pause`, { force: true })
     writeLaunchMarker(executable, 'launch-release')
     await waitForFile(`${executable}.steer-answer-ready`, 20_000, 'Claude Code should take the steer before answering it.')
-    await assertWorkStaysAboveSteer(page, steerText, 'while Claude Code holds the steer unanswered')
-    await attachScreenshot(page, CASE, "Claude launch: the turn's work stays above the unanswered steer")
+    await assertThinkingFollowsSteer(page, steerText, 'while Claude Code holds the steer unanswered')
+    await attachScreenshot(page, CASE, "Claude launch: Thinking stays below the unanswered steer")
     writeLaunchMarker(executable, 'steer-answer-release')
     const answer = transcriptMessage(page, `STEERED: ${steerText}`)
     await expect(answer, 'Claude Code should answer the steer inside the launched turn.').toBeAttached({ timeout: 20_000 })
@@ -627,7 +640,8 @@ test('test_claude_steer_during_turn_launch_reaches_started_turn', async ({ playh
     await expect.poll(() => taskRecord(playhouse, taskID).status, { timeout: 15_000, message: 'The outcome nudge after the steered turn settles the task.' }).not.toBe('In Progress')
     expect(await waitForStableFrame(transcriptMessage(page, steerText)), 'The transcript stops moving once the nudge turn is shown.').toBe(true)
     await assertWorkStaysAboveSteer(page, steerText, 'after the turn ends')
-    expect(maxY(await box(transcriptMessage(page, steerText))), "The steer's answer renders below it.").toBeLessThanOrEqual((await box(answer)).y)
+    const [steered, answered] = await rowEdges(page, [transcriptMessage(page, steerText), answer], 'after the steered turn ends')
+    expect(steered.bottom, "The steer's answer renders below it.").toBeLessThanOrEqual(answered.top)
     expect(queueCount(playhouse, taskID), 'The steer should not be queued for a turn of its own.').toBe(0)
     expect(await userBubbles(page, steerText).count(), 'The delivered steer should stay in the transcript exactly once.').toBe(1)
     await attachScreenshot(page, CASE, 'Claude launch: the steer was answered in the launched turn')
@@ -649,29 +663,9 @@ async function assertSteerFollowsEarlierWork(page: Page, steer: string, earlierA
   for (const shown of [bubble, later, work]) {
     await expect(shown, `The steer, the answer after it, and the turn's work are all shown ${state}.`).toBeAttached({ timeout: 10_000 })
   }
-  // The transcript can scroll between Playwright calls. Compare both edges in one frame.
   const earlier = earlierAnswer ? transcriptMessage(page, earlierAnswer) : undefined
   if (earlier) await expect(earlier, `The answer given before the steer is shown ${state}.`).toBeAttached({ timeout: 10_000 })
-  // Streaming can replace a row between lookup and measurement. Reacquire only
-  // detached or unlaid-out rows, then assert ordering on the first complete frame.
-  const rows = [work, bubble, later, ...(earlier ? [earlier] : [])]
-  let frame: { top: number; bottom: number }[] = []
-  await expect.poll(async () => {
-    const handles = await Promise.all(rows.map(row => row.elementHandle({ timeout: 10_000 })))
-    try {
-      frame = await page.evaluate(elements => {
-        if (elements.some(row => !row.isConnected || !row.getClientRects().length)) return []
-        return elements.map(row => {
-          const { top, bottom } = row.getBoundingClientRect()
-          return { top, bottom }
-        })
-      }, handles)
-      return frame.length
-    } finally {
-      await Promise.all(handles.map(handle => handle.dispose()))
-    }
-  }, { timeout: 10_000, message: `All transcript rows have layout together ${state}.` }).toBe(rows.length)
-  const [activity, message, reply, prior] = frame
+  const [activity, message, reply, prior] = await rowEdges(page, [work, bubble, later, ...(earlier ? [earlier] : [])], state)
   expect(activity.bottom, `The work the turn did before the steer stays above the steered message ${state}.`).toBeLessThanOrEqual(message.top)
   if (earlierAnswer) {
     expect(prior.bottom, `The answer given before the steer stays above it ${state}.`).toBeLessThanOrEqual(message.top)
@@ -853,15 +847,17 @@ test('test_opencode_steer_and_stop_running_turn', async ({ playhouse }) => {
   await steerFromComposer(page, 'Also check the tests.')
   const steerAnswer = transcriptMessage(page, 'OpenCode fixture took the steer: Also check the tests.')
   await expect(steerAnswer, 'OpenCode answers the steer in the same turn.').toBeAttached({ timeout: 20_000 })
-  // A settled turn may fold what OpenCode wrote before its answer into its work.
-  if (await page.getByTestId('codex-activity-disclosure').count()) expect(await expandActivityDetails(page), "The settled turn's work opens.").toBe(true)
+  // The settled turn folds what OpenCode wrote before its answer into its work, so wait for that to open it.
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000, message: 'The steered execution settled.' }).toBe(true)
+  expect(await expandLatestWorkedFor(page), "The settled turn's work opens.").toBe(true)
   const steered = transcriptMessage(page, 'Also check the tests.')
   await expect(steered, 'The steered message shows in the conversation.').toBeAttached({ timeout: 10_000 })
   await expect.poll(() => transcriptContains(page, 'Holding the OpenCode turn.'), { timeout: 10_000, message: 'What OpenCode wrote before the steer shows in the turn.' }).toBe(true)
   const held = visibleText(page, 'Holding the OpenCode turn.')
   expect(await held.count(), 'What OpenCode wrote before the steer is an element in the transcript.').toBeGreaterThan(0)
-  expect((await box(held)).y, 'What OpenCode wrote before the steer stays above it.').toBeLessThan((await box(steered)).y)
-  expect((await box(steered)).y, "OpenCode's answer to the steer follows it.").toBeLessThan((await box(steerAnswer)).y)
+  const [before, sent, answered] = await rowEdges(page, [held, steered, steerAnswer], 'after OpenCode answers the steer')
+  expect(before.top, 'What OpenCode wrote before the steer stays above it.').toBeLessThan(sent.top)
+  expect(sent.top, "OpenCode's answer to the steer follows it.").toBeLessThan(answered.top)
   const texts = historyTexts(playhouse, taskID)
   const steerIndex = texts.indexOf('Also check the tests.')
   expect(steerIndex, 'History records the steer.').toBeGreaterThanOrEqual(0)
@@ -869,7 +865,6 @@ test('test_opencode_steer_and_stop_running_turn', async ({ playhouse }) => {
   expect(holdingIndex, 'History records what OpenCode wrote before the steer.').toBeGreaterThanOrEqual(0)
   expect(holdingIndex).toBeLessThan(steerIndex)
   expect(texts.at(-1)).toBe('OpenCode fixture took the steer: Also check the tests.')
-  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 15_000, message: 'The steered execution settled.' }).toBe(true)
   const executed = jsonLines(`${executable}.history`).filter(entry => entry && typeof entry === 'object')
   expect(executed.length, 'The delivered steer never starts a second execution.').toBe(1)
   const steerRequests = jsonLines(`${executable}.methods`).filter(entry => entry?.method === 'POST' && String(entry?.path ?? '').endsWith('/prompt') &&

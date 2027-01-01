@@ -286,6 +286,14 @@ def start_turn(runtime, _session_state, message):
             "item": {"id": "item_launch_commentary", "type": "agentMessage", "phase": "commentary",
                      "text": "Codex wrote this before Playhouse saw its turn start."},
         }})
+        # `.turn-response-pause` holds the answer too, so a test can have Playhouse read the
+        # recorded commentary while no steer can reach Codex yet.
+        pause = runtime.Path(str(runtime.sys.argv[0]) + ".turn-response-pause")
+        if pause.exists():
+            runtime.Path(str(runtime.sys.argv[0]) + ".turn-response-ready").write_text("The turn's answer is held.\n", encoding="utf-8")
+            response_deadline = runtime.time.monotonic() + 60
+            while pause.exists() and runtime.time.monotonic() < response_deadline:
+                runtime.time.sleep(0.02)
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"turn": {"id": runtime.TURN_ID, "status": "inProgress"}}})
     if (_session_state.turn_message or "").startswith(
         "Classify the latest user message for Playhouse's continuous chat page index."

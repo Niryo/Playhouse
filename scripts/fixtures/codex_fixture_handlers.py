@@ -12,6 +12,9 @@ def run_cpu_attribution_server(runtime):
     child exits, at the latest when `<fixture>.cpu-release` appears. Other
     turns (titles, outcome nudges) complete immediately.
     """
+    # Playhouse credits no task with the `codex` server process itself, but this one is named
+    # Python and would pass the folder of whichever task launched it on to every command.
+    runtime.os.chdir("/")
     threads = {}
     running = {}
     buffer = b""
