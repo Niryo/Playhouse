@@ -25,6 +25,50 @@ class BridgeTestCases28:
         self.assertTrue(matches, f"The Claude fixture never received a turn ending with {message!r}.")
         return matches[-1]
 
+    # case-contract: test_standalone_chat_mentions_list_and_expand | Typing @ in the standalone chat's composer opens the mention menu with the global skills and agents, the repositories under the repository root and the board's tasks; typing filters it and Return inserts the highlighted item as @handle. Sending appends one <playhouse-mentions> block naming each mentioned item, which the provider receives on a page's first turn and on a resumed one, while the chat shows only the typed message. The chat's pages keep the typed text, so a page search never matches the block, and the sent mention becomes the recent mention an empty query shows. The catalog and expansion run in Playhouse's provider-neutral turn path before the provider is launched, so one representative provider (Claude) covers the case.
+    def test_standalone_chat_mentions_list_and_expand(self):
+        self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])
+        home = self.data_directory / "skills-home"
+        for relative, text in {
+            ".claude/skills/chat-skill/SKILL.md": self.skill_manifest("chat-skill", "A skill to mention in chat"),
+            ".claude/agents/chat-reviewer.md": "---\nname: chat-reviewer\ndescription: Reviews changes\n---\n\nReview the diff.\n",
+        }.items():
+            (home / relative).parent.mkdir(parents=True, exist_ok=True)
+            (home / relative).write_text(text, encoding="utf-8")
+        board_task = self.create_task("Chat mention task", roots=[], provider="claude")
+        executable, environment = self.optimized_claude_fixture("claude-fixture-chat-mentions")
+        chat_id = self.assert_success(self.call_cli("chat", "open", extra_environment=environment)[0])["id"]
+
+        def mentions(*extra):
+            return self.assert_success(self.call_cli("mentions", "list", "--task", chat_id, *extra)[0])
+
+        by_handle = {item["handle"]: item for item in mentions()["items"]}
+        self.assertEqual(by_handle["chat-skill"]["kind"], "skill", "The chat offers the global skills.")
+        self.assertEqual(by_handle["chat-reviewer"]["kind"], "agent")
+        self.assertEqual(by_handle["primary"]["kind"], "repository", "Repositories under the repository root are listed.")
+        self.assertEqual(by_handle["Chat-mention-task"]["id"], f"task:{board_task['id']}")
+        self.assertEqual([item["handle"] for item in mentions("--query", "chat-sk")["suggestions"]], ["chat-skill"])
+
+        messages = ["How is @Chat-mention-task going?", "Now try @chat-skill on it."]
+        for message, handle in zip(messages, ["Chat-mention-task", "chat-skill"]):
+            self.assert_success(self.call_cli("conversation", "send", chat_id, "--message", message, extra_environment=environment)[0])
+            item = by_handle[handle]
+            turn = self.claude_turn_ending(
+                executable, f"{message}\n\n<playhouse-mentions>\n- @{handle} ({item['kind']}): {item['reference']}\n</playhouse-mentions>")
+            self.assertEqual(turn["userText"].count("<playhouse-mentions>"), 1)
+            self.assertEqual(bool(turn.get("resumed")), message == messages[1], "The second message resumes the page's session.")
+            self.assertEqual(mentions()["recentIDs"][0], item["id"], "A sent mention becomes recent.")
+
+        # chat status answers once the last turn is filed; the turns may be on separate pages.
+        self.assert_success(self.call_cli("chat", "status", extra_environment=environment)[0])
+        filed = []
+        for page in self.assert_success(self.call_cli("chat", "page", "list", extra_environment=environment)[0])["pages"]:
+            read = self.assert_success(self.call_cli("chat", "page", "read", page["id"], extra_environment=environment)[0])
+            filed += [entry["text"] for entry in read["messages"] if entry["role"] == "user"]
+        self.assertCountEqual(filed, messages, "The pages keep the typed text.")
+        found = self.assert_success(self.call_cli("chat", "page", "search", "playhouse mentions", extra_environment=environment)[0])
+        self.assertEqual(found["matches"], [], "The mention block is not searchable page text.")
+
     # case-contract: test_standalone_chat_new_page_skips_last_page_context | A standalone chat's next message can start a new page, so it runs without the last page's context. Without it, a message continues the active page and resumes that page's provider session. The CLI's conversation send --new-page, and in the chat the small New page plus button, centered on the line between the chat and its composer (absent from an empty chat), open a page titled "New page" that Playhouse marks as the user's own, before the turn, whose turn starts a fresh provider session, never resuming the last page's: its prompt carries a Playhouse page header naming that "New page" as the current page, telling the agent the user started it for a new topic and to name it in close-turn, and listing the earlier page by title and ID only so it can still be read, while none of the last page's turns travel with it. While the turn runs it is already on that page, still titled "New page" with no messages, and the chat shows a "New page" separator without a remove button above the sent message and no plus button. The agent's close-turn --new-title names that page instead of opening another one, so the chat gains exactly one page, holding the turn, the earlier page keeps its own messages, and the next message without New page resumes the new page's session; a close-turn with --continues true and no title leaves the page to the fallback classifier, which names it from the message, so it never keeps its placeholder title. A New page send that fails leaves its empty page, which another New page send reuses, running there in a fresh session that opens with the New page header again and names it, and a send without New page instead removes it and continues the page before it, resuming that page's session; in the chat, a New page send that fails keeps its removable New page separator, so the next message still starts that page. In the chat, pressing the button replaces it with a "New page" separator with a remove button; removing it brings the button back and the next message continues the active page, and once a message is sent with it the turn sits under the page's separator showing its real title and the button comes back; no plus button shows while any turn runs, a plain one included. --new-page on a board task is invalid_argument. The page is opened in Playhouse's provider-neutral turn path before the provider session is chosen and the header reaches either provider as the same seeded context, so one representative provider (Claude) covers the case.
     def test_standalone_chat_new_page_skips_last_page_context(self):
         self.assert_success(self.call_cli("settings", "set-default-provider", "claude")[0])

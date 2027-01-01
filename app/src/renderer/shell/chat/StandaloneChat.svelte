@@ -22,7 +22,7 @@
   import AtomNode from '../../atoms/AtomNode.svelte'
   import DispatchScope from '../../atoms/DispatchScope.svelte'
   import { TreeBuilder } from '../board/model'
-  import { notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
+  import { mentionMenu, notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
   import { ComposerState, effortTitles, providerNames } from '../composer/state.svelte'
   import ChatEditor from '../composer/ChatEditor.svelte'
   import { setSlots } from '../../atoms/slots'
@@ -174,6 +174,14 @@
     const suggestion = c.visibleSuggestion
     if (suggestion && !c.userInputRequest) nodes.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion(), () => c.editSuggestion()))
     return nodes.length ? { b, tree: b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true }, nodes) } : undefined
+  })
+  /** The `@` menu, over the transcript above the box and no wider than it, as the chat can be narrow. */
+  const menu = $derived.by(() => {
+    const mention = c.mentionMatch
+    if (!mention) return undefined
+    const b = new TreeBuilder()
+    return { b, tree: mentionMenu(b, mention.query, c.mentionItems, !!c.mentions, (c.mentions?.recentIDs.length ?? 0) > 0, c.mentionSelection,
+      item => c.insertMention(item), true) }
   })
   setSlots({ editor, plugins, parallel })
   const box = $derived.by(() => {
@@ -424,9 +432,17 @@
           </span>
         </div>
       {/if}
-      <DispatchScope dispatch={(node, event, value) => box.builder.dispatch(node, event, value)}>
-        <AtomNode node={box.tree} />
-      </DispatchScope>
+      <div class="box">
+        {#if menu}
+          <!-- svelte-ignore a11y_no_static_element_interactions (the menu's rows are its controls; this only keeps the focus in the editor while one is pressed) -->
+          <div class="menu" onmousedown={event => event.preventDefault()} onpointerdown={event => c.menuPressed(event.target)}>
+            <DispatchScope dispatch={(node, event, value) => menu?.b.dispatch(node, event, value)}><AtomNode node={menu.tree} /></DispatchScope>
+          </div>
+        {/if}
+        <DispatchScope dispatch={(node, event, value) => box.builder.dispatch(node, event, value)}>
+          <AtomNode node={box.tree} />
+        </DispatchScope>
+      </div>
     </div>
   </div>
   <!-- The 1-point border with a 9-point grab strip that starts at it and reaches over the board,
@@ -487,9 +503,10 @@
 {/if}
 
  {#snippet editor()}
-  <ChatEditor text={c.draft} placeholder="Message..." focusRequest={c.focusRequest} edit={c.edit}
+  <ChatEditor handles={c.mentions?.items.map(item => item.handle)} text={c.draft} placeholder="Message..." focusRequest={c.focusRequest} edit={c.edit}
     change={text => c.typed(text, false)} selected={(location, length) => { c.selection = { location, length } }}
     submit={() => { if (primary.kind === 'send' && !primary.disabled) c.submit(false, undefined, c.interaction('message-composer', 'send', 'return')) }}
+    caret={offset => c.caretMoved(offset)} focusChanged={focused => c.focusMoved(focused)} key={key => c.key(key)}
     steer={() => void c.steer()} images={files => void c.paste(files)} />
 {/snippet}
 {#snippet plugins()}
@@ -552,6 +569,8 @@
   }
   .new-page:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
   .composer-area { display: flex; flex-direction: column; gap: 8px; padding: 16px 28px 24px; flex-shrink: 0; }
+  .box { position: relative; }
+  .menu { position: absolute; bottom: 100%; left: 0; right: 0; max-width: 460px; padding-bottom: 8px; z-index: 5; }
   .new-page-separator { display: flex; align-items: center; gap: 8px; }
   .new-page-separator .rule { background: color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
   .new-page-title { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); }
