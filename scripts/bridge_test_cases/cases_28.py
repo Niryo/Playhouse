@@ -164,7 +164,7 @@ class BridgeTestCases28:
             "conversation", "send", board_task["id"], "--message", "Hello", "--new-page", expected_status=2,
         )[0], "invalid_argument")
 
-    # case-contract: test_claude_optimized_follow_up_starts_fresh_seeded_session | With optimized context on, a Claude task's follow-up starts a brand-new Claude session (launched with --session-id, never --resume) that becomes the task's session, while the first message, sent in Plan mode, started the conversation's original session. The fresh session's prompt begins with a Playhouse optimized context block, not part of the user's message, that maps the whole conversation by position (each turn's user message, agent message and tool-call counts, plan or final answer position), lists every message the user wrote in order with its position, leaves out the plan's text (the outline only gives its position), states the conversation's total messages, tool calls and turns, and ends with the user's new message; a later follow-up rotates again, lists both earlier user messages and the latest final answer but still not the plan, and never repeats the agent's commentary. Its system prompt says the task uses optimized context, that the block is a summary, and points the agent at conversation read and conversation outline. Playhouse's own outcome nudges keep the session they nudge. With the mode back on full, the next follow-up resumes the latest session without a context block. Every turn stays in the visible transcript, and the plan turn is still recorded as a plan in conversation outline.
+    # case-contract: test_claude_optimized_follow_up_starts_fresh_seeded_session | Code mode launches Claude with full access and no approval prompts. With optimized context on, a Claude task's follow-up starts a brand-new Claude session (launched with --session-id, never --resume) that becomes the task's session, while the first message, sent in Plan mode, started the conversation's original session. The fresh session's prompt begins with a Playhouse optimized context block, not part of the user's message, that maps the whole conversation by position (each turn's user message, agent message and tool-call counts, plan or final answer position), lists every message the user wrote in order with its position, leaves out the plan's text (the outline only gives its position), states the conversation's total messages, tool calls and turns, and ends with the user's new message; a later follow-up rotates again, lists both earlier user messages and the latest final answer but still not the plan, and never repeats the agent's commentary. Its system prompt says the task uses optimized context, that the block is a summary, and points the agent at conversation read and conversation outline. Playhouse's own outcome nudges keep the session they nudge. With the mode back on full, the next follow-up resumes the latest session without a context block. Every turn stays in the visible transcript, and the plan turn is still recorded as a plan in conversation outline.
     def test_claude_optimized_follow_up_starts_fresh_seeded_session(self):
         executable, environment = self.optimized_claude_fixture("claude-fixture-optimized-follow-up")
         task_id = self.create_task(title="Optimized Claude follow-up", provider="claude")["id"]
@@ -180,6 +180,7 @@ class BridgeTestCases28:
         original_session = self.assert_success(self.call_cli("task", "get", task_id)[0])["claudeSessionID"]
         self.assertEqual(first["sessionID"], original_session)
         self.assertFalse(first["resumed"])
+        self.assertNotIn("--dangerously-skip-permissions", first["arguments"])
         self.assertNotIn("This task uses optimized context", first["arguments"][first["arguments"].index("--append-system-prompt") + 1],
                          "A task on full context never gets the optimized-context guidance.")
 
@@ -196,6 +197,7 @@ class BridgeTestCases28:
         self.assertNotEqual(second_session, original_session, "An optimized follow-up starts a session of its own.")
         self.assertEqual(second["sessionID"], second_session, "The fresh session becomes the task's session.")
         self.assertFalse(second["resumed"], "An optimized follow-up launches with --session-id, never --resume.")
+        self.assertIn("--dangerously-skip-permissions", second["arguments"])
         self.assertNotIn("--resume", second["arguments"])
         prompt = second["userText"]
         self.assertTrue(prompt.startswith("<playhouse-handoff-context>"), prompt[:200])
@@ -253,6 +255,7 @@ class BridgeTestCases28:
         fourth_message = "Fourth request: wrap up."
         send(fourth_message)
         fourth = self.claude_turn_ending(executable, fourth_message)
+        self.assertIn("--dangerously-skip-permissions", fourth["arguments"])
         self.assertTrue(fourth["resumed"], "Back on full context, a follow-up resumes the latest session.")
         self.assertEqual(fourth["sessionID"], third_session)
         self.assertNotIn("<playhouse-handoff-context>", fourth["userText"])
@@ -264,7 +267,7 @@ class BridgeTestCases28:
         self.assertFalse(any("<playhouse-handoff-context>" in text for text in texts),
                          "The transcript keeps what the user typed, not the seed.")
 
-    # case-contract: test_codex_optimized_follow_up_starts_fresh_seeded_session | With optimized context on, a Codex task's follow-up starts a new Codex thread with thread/start instead of resuming the old one with thread/resume, runs its turn/start on that new thread, and the task's Codex thread ID follows it. The new thread's developer instructions carry the optimized-context guidance, and the turn's input begins with the Playhouse optimized context block listing the earlier user messages and the Plan mode turn's plan by position only, without the plan's text, followed by the user's new message; the Plan mode turn's commentary, command and plan are numbered as for Claude, so conversation read at 2.1 returns the command. While a Codex goal is set, a follow-up keeps the goal's thread with no context block and no thread/start, and once the goal is cleared the next follow-up rotates again. A follow-up sent with the mode back on full resumes the latest thread with thread/resume and no context block. With the mode on again, switching the task to Claude gives Claude's first session the optimized seed, listing the messages Codex answered, instead of the full provider-switch handoff.
+    # case-contract: test_codex_optimized_follow_up_starts_fresh_seeded_session | Code mode launches Codex with full access and no approval prompts. With optimized context on, a Codex task's follow-up starts a new Codex thread with thread/start instead of resuming the old one with thread/resume, runs its turn/start on that new thread, and the task's Codex thread ID follows it. The new thread's developer instructions carry the optimized-context guidance, and the turn's input begins with the Playhouse optimized context block listing the earlier user messages and the Plan mode turn's plan by position only, without the plan's text, followed by the user's new message; the Plan mode turn's commentary, command and plan are numbered as for Claude, so conversation read at 2.1 returns the command. While a Codex goal is set, a follow-up keeps the goal's thread with no context block and no thread/start, and once the goal is cleared the next follow-up rotates again. A follow-up sent with the mode back on full resumes the latest thread with thread/resume and no context block. With the mode on again, switching the task to Claude gives Claude's first session the optimized seed, listing the messages Codex answered, instead of the full provider-switch handoff.
     def test_codex_optimized_follow_up_starts_fresh_seeded_session(self):
         executable = self.data_directory / "codex-fixture-optimized-goal-fresh-threads-unique-turns-success"
         copy_file(Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py", executable)
@@ -292,6 +295,12 @@ class BridgeTestCases28:
         send(first_message, "--mode", "plan")
         original_thread = self.assert_success(self.call_cli("task", "get", task_id)[0])["codexThreadID"]
         self.assertEqual(turn_ending(first_message)["turnThreadID"], original_thread)
+        def assert_full_access(turn):
+            self.assertEqual(turn["sandboxPolicy"], {"type": "dangerFullAccess"})
+            self.assertEqual(turn["approvalPolicy"], "never")
+
+        self.assertIsNone(turn_ending(first_message)["sandboxPolicy"])
+        assert_full_access(next(t for t in fixture_history()["turns"] if "Playhouse internal outcome nudge:" in t["userMessage"]))
         starts_before = len(fixture_history().get("threadStarts", []))
 
         self.assert_success(self.call_cli("conversation", "context-mode", task_id, "set", "optimized")[0])
@@ -302,11 +311,14 @@ class BridgeTestCases28:
         history = fixture_history()
         starts = history.get("threadStarts", [])
         self.assertEqual(len(starts), starts_before + 1, "The follow-up sent thread/start once.")
+        self.assertEqual(starts[-1]["sandbox"], "danger-full-access")
+        self.assertEqual(starts[-1]["approvalPolicy"], "never")
         self.assertEqual(starts[-1]["threadID"], new_thread)
         self.assertIn("This task uses optimized context.", starts[-1]["developerInstructions"] or "",
                       "The new thread's developer instructions carry the optimized-context guidance.")
         self.assertNotIn(new_thread, history.get("threadResumes", []), "The fresh thread is started, never resumed, for its first turn.")
         second = turn_ending(second_message)
+        assert_full_access(second)
         self.assertEqual(second["turnThreadID"], new_thread, "turn/start runs on the new thread.")
         prompt = second["userMessage"]
         self.assertTrue(prompt.startswith("<playhouse-handoff-context>"), prompt[:200])
@@ -346,6 +358,7 @@ class BridgeTestCases28:
         self.assertEqual(self.assert_success(self.call_cli("task", "get", task_id)[0])["codexThreadID"], cleared_thread,
                          "Back on full context, the task keeps its latest thread.")
         third = turn_ending(third_message)
+        assert_full_access(third)
         self.assertEqual(third["turnThreadID"], cleared_thread)
         self.assertIn(cleared_thread, fixture_history().get("threadResumes", []), "A full-context follow-up resumes the latest thread.")
         self.assertNotIn("<playhouse-handoff-context>", third["userMessage"])
