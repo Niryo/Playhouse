@@ -96,7 +96,7 @@
   .check { display: inline-flex; width: 12px; justify-content: center; }
   :global(.ph-atom.ph-toggle.checkbox:disabled), :global(.ph-atom.ph-toggle.menuItem:disabled) { opacity: 0.45; }
   :global(.ph-atom.ph-toggle:focus-visible) { outline: none; }
-  :global(.ph-atom.ph-toggle:focus-visible) .track, :global(.ph-atom.ph-toggle:focus-visible) .box {
+  :global(html[data-keyboard]) :global(.ph-atom.ph-toggle:focus-visible) .track, :global(html[data-keyboard]) :global(.ph-atom.ph-toggle:focus-visible) .box {
     outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color);
   }
 </style>

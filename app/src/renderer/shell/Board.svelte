@@ -566,7 +566,6 @@
   .stack:last-of-type { margin-right: 0; }
   /* The search bar floats over the board's top trailing corner, 360 wide. */
   .search { position: absolute; top: 16px; right: 20px; z-index: 3; width: 360px; display: flex; flex-direction: column; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
   :global(html[data-platform="darwin"]) .entry {
     -webkit-font-smoothing: antialiased;
     letter-spacing: -0.25px;

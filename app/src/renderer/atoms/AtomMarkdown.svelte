@@ -267,7 +267,6 @@
   .copy {
     all: unset; display: inline-flex; color: inherit; cursor: pointer; border-radius: 3px;
   }
-  .copy:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .code-divider { height: 1px; background: color-mix(in srgb, var(--ph-color-separator) 15%, transparent); }
   .code {
     margin: 0; padding: 11px 12px; font-family: var(--ph-font-monospaced); font-size: var(--md-code);

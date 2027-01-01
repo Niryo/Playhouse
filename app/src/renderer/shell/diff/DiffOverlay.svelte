@@ -245,5 +245,4 @@
     font: 11px var(--ph-font-system); padding: 2px 10px; border-radius: 5px; cursor: default; color: var(--ph-color-primary); border: none;
     background: light-dark(#fff, #5a5a5a); box-shadow: 0 0 0 0.5px light-dark(rgb(0 0 0 / 0.2), rgb(255 255 255 / 0.12)), 0 1px 1px rgb(0 0 0 / 0.1);
   }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

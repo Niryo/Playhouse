@@ -259,7 +259,6 @@
     all: unset; display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; font-size: 11px; font-weight: 500;
     color: var(--ph-color-secondary); cursor: pointer;
   }
-  .more:focus-visible, .copy:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .time { line-height: normal; font-size: 10px; color: var(--ph-color-tertiary); }
   .reply { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 620px; min-width: 0; }
   /* The time, provider and call line share their first text baseline, so a call line that wraps in

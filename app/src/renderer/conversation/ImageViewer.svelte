@@ -159,7 +159,6 @@
     background: var(--ph-control-fill); color: var(--ph-control-label); cursor: pointer;
   }
   .button:hover { background: var(--ph-control-fill-hover); }
-  .button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .frame { position: relative; }
   .viewport { overflow: auto; scrollbar-width: none; }
   .viewport::-webkit-scrollbar { display: none; }

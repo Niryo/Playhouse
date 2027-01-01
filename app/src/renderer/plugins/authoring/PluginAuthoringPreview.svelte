@@ -177,7 +177,7 @@
   .composer { flex-shrink: 0; padding: 16px; }
   textarea {
     box-sizing: border-box; width: 100%; min-height: 36px; max-height: 160px; resize: none; padding: 8px 10px; border-radius: 10px;
-    border: none; outline: none; background: var(--ph-color-panel); color: var(--ph-color-primary); font: 13px var(--ph-font-system);
+    border: none; background: var(--ph-color-panel); color: var(--ph-color-primary); font: 13px var(--ph-font-system);
     box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1)); field-sizing: content;
   }
 </style>

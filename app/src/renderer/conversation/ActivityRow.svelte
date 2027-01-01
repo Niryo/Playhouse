@@ -103,7 +103,6 @@
   .title.full { flex: none; }
   .toggle { all: unset; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
     color: var(--ph-color-secondary); cursor: pointer; }
-  .toggle:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .detail { font: 10px var(--ph-font-monospaced); color: var(--ph-color-secondary); white-space: pre-wrap; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
   .detail.one-line { display: block; white-space: nowrap; }

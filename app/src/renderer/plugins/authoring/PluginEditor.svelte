@@ -132,5 +132,4 @@
   .label { width: 72px; text-align: end; color: var(--ph-color-secondary); }
   .value { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ph-color-primary); }
   .hint { font-size: 12px; color: var(--ph-color-tertiary); text-align: center; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
 </style>

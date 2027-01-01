@@ -98,7 +98,6 @@
   }
   /* A plain button dims while it is held down. */
   .chrome:active { filter: brightness(0.97); }
-  .chrome:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .content {
     position: relative; z-index: 1; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start;
     gap: 8px; align-self: stretch; pointer-events: none;
@@ -121,13 +120,13 @@
   :global(.ph-card-menu) {
     min-width: 116px; padding: 5px; border-radius: 12px; background: var(--ph-menu-fill); z-index: 1000;
     box-shadow: inset 0 0 0 1px light-dark(#0003, #fff4), 0 8px 24px rgb(0 0 0 / 0.2); backdrop-filter: blur(20px);
-    font: 13px var(--ph-font-system); color: var(--ph-color-primary); outline: none;
+    font: 13px var(--ph-font-system); color: var(--ph-color-primary);
   }
   :global(html[data-platform="darwin"][data-theme="dark"] .ph-card-menu) { background: rgb(31 31 31 / 0.98); }
   :global(html[data-platform="darwin"]) .menu-icon { font-size: 11px; }
   :global(.ph-card-menu-item) {
     display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 4px;
-    cursor: default; outline: none; user-select: none;
+    cursor: default; user-select: none;
   }
   .menu-icon { display: inline-flex; width: 18px; justify-content: center; color: var(--ph-color-accent); }
   :global(.ph-card-menu-item[data-highlighted]) .menu-icon { color: inherit; }

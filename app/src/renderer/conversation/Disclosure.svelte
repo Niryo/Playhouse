@@ -131,7 +131,6 @@
 <style>
   .disclosure { display: flex; flex-direction: column; gap: 8px; }
   .header { all: unset; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; cursor: pointer; font-size: 12px; font-weight: 500; }
-  .header:focus-visible, .group:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .working { color: var(--ph-color-accent); }
   .worked, .header { color: var(--ph-color-secondary); }
   .details { display: flex; flex-direction: column; gap: 7px; padding-top: 6px; }

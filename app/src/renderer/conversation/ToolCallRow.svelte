@@ -96,7 +96,6 @@
     all: unset; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px;
     color: var(--ph-color-secondary); cursor: pointer; font-weight: 600;
   }
-  .toggle:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .command { min-width: 0; font: 12px var(--ph-font-monospaced); color: var(--ph-color-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .toggle { align-self: center; }
   .blocks {
