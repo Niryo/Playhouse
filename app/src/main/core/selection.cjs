@@ -7,12 +7,14 @@ const defaults = { codex: 'gpt-6-luna', claude: 'sonnet', opencode: 'default' }
 
 function selectedModel(settings, provider, row, store) {
   const key = 'conversation.model.selected.' + provider
-  const catalog = require('./models.cjs').catalogKey(provider)
+  const { catalogKey, latest, newer: isNewer } = require('./models.cjs')
+  const catalog = catalogKey(provider)
   const values = settings.read([key, catalog])
   if (values[key] === '') settings.save({ [key]: null })
   const remembered = decode(row?.conversationModelIDsData, {})
   const selected = remembered[provider] || values[key]
-  const newer = values[catalog]?.find(model => require('./models.cjs').newer(model.id, selected))
+  const choices = latest(values[catalog] ?? [], provider)
+  const newer = selected && choices.find(model => isNewer(model.id, selected, provider))
   if (selected && newer) {
     if (values[key] === selected) settings.save({ [key]: newer.id })
     if (store && remembered[provider] === selected) {
@@ -21,7 +23,7 @@ function selectedModel(settings, provider, row, store) {
     }
     return newer.id
   }
-  return selected || values[catalog]?.find(model => model.isDefault)?.id || defaults[provider]
+  return selected || choices.find(model => model.isDefault)?.id || defaults[provider]
 }
 
 function select({ store, settings, transcript, turns }, command, args, page) {

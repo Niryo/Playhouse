@@ -209,7 +209,7 @@ class BridgeTestCases13:
         self.assertFalse(failed_refresh.get("ok"), "An unavailable workspace must fail discovery instead of clearing cached models.")
         retained_after_failure, _ = self.call_cli("conversation", "models", unavailable_task_id, "--cached")
         self.assertEqual(self.assert_success(retained_after_failure)["models"], initial_unavailable_models)
-    # case-contract: test_conversation_models_keep_newest_version_per_family | The model picker removes the Default entry, superseded aliases, older versions, and duplicate snapshots, keeping only the newest concrete version in each family. GPT-6 Luna replaces GPT-5.6 Luna, and Claude Opus 5.5 replaces the Opus alias and older snapshots. Claude Code names its newest release only through an alias entry's resolved model, so that resolved version supersedes the older concrete Opus 5 and keeps Claude Code's own display name. Alias entries with no resolved model are omitted. A remembered selection the filtered list no longer offers moves to its family's newest offered model and is written back, surviving a later refresh whose list no longer offers that family, while a still-offered selection is left alone. A cached intermediate version advances again when live discovery returns a newer version, and the picker and persisted selection converge. A remembered bare alias migrates to its family's offered release, but a dated snapshot pinned through the CLI is left in place because its family's undated release is not a higher version. The shared CLI/XPC list applies the same filtering to Codex and Claude, and the visible picker matches the Codex list. The model popover opens above its composer control.
+    # case-contract: test_conversation_models_keep_newest_version_per_family | The model picker removes the Default entry, superseded aliases, older versions, and duplicate snapshots, keeping only the newest concrete version in each family. GPT-6 Luna replaces GPT-5.6 Luna, and Claude Opus 5.5 replaces the Opus alias and older snapshots. Claude Code names its newest release only through an alias entry's resolved model, so that resolved version supersedes the older concrete Opus 5 and keeps Claude Code's own display name. Alias entries with no resolved model are omitted. A remembered selection the filtered list no longer offers moves to its family's newest offered model and is written back, surviving a later refresh whose list no longer offers that family, while a still-offered selection is left alone. A cached intermediate version advances again when live discovery returns a newer version, and the picker and persisted selection converge. A remembered bare alias migrates to its family's offered release, but a dated snapshot pinned through the CLI is left in place because its family's undated release is not a higher version. The shared CLI/XPC list applies the same filtering to Codex and Claude, and the visible picker matches the Codex list. The model popover opens above its composer control. The refreshed and cached Claude lists and reopened picker show four families with only Fable 5.2, then advertised Opus 5.6 replaces 5.5 and reaches Claude Code. Recent Opus 5.6 success unlocks the fallback only for the matching account and organization, and discovery takes precedence.
     def test_conversation_models_keep_newest_version_per_family(self):
         fixture = Path(__file__).resolve().parent / "fixtures" / "codex-app-server-fixture.py"
         executable = self.data_directory / "codex-fixture-model-versions"
@@ -326,6 +326,47 @@ class BridgeTestCases13:
             )
         finally:
             models_override.unlink()
+
+        sample = ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"]
+        entries = [{"value": value} for value in sample + ["claude-fable-5-1", "claude-fable-5", "opus-5-4"]]
+        models_override.write_text(json.dumps(entries))
+        from datetime import datetime, timezone
+        config = self.data_directory / "opus-access"
+        (config / "telemetry").mkdir(parents=True)
+        claude_environment["CLAUDE_CONFIG_DIR"] = str(config)
+        def login(account, org):
+            (config / ".claude.json").write_text(json.dumps({"oauthAccount": {"accountUuid": account, "organizationUuid": org}}))
+        login("a", "org")
+        def check_catalog(expected):
+            live = self.assert_success(self.call_cli("monitor", "models", "--provider", "claude", extra_environment=claude_environment)[0])
+            cached = self.assert_success(self.call_cli("conversation", "models", claude_task_id, "--cached", extra_environment=claude_environment)[0])["models"]
+            self.assertEqual(live, cached)
+            self.assertEqual([item["id"] for item in cached], expected)
+            return cached[0]["name"]
+        check_catalog(sample)
+        (config / "telemetry/1p_failed_events.fixture.json").write_text(json.dumps({"event_data": {
+            "client_timestamp": datetime.now(timezone.utc).isoformat(), "model": "claude-opus-5-6",
+            "event_name": "tengu_api_success", "auth": {"account_uuid": "a", "organization_uuid": "org"}}}))
+        check_catalog(["claude-opus-5-6", *sample[1:]])
+        login("b", "org")
+        check_catalog(sample)
+        login("a", "other")
+        check_catalog(sample)
+        login("a", "org")
+        self.assert_success(self.call_cli("conversation", "model", claude_task_id, "set", "claude-opus-5-6", extra_environment=claude_environment)[0])
+        self.assert_success(self.call_cli("conversation", "send", claude_task_id, "--message", "Fallback Opus.", extra_environment=claude_environment)[0])
+        turns = json.loads(Path(str(claude_executable) + ".history").read_text())["turns"]
+        argv = next(turn["arguments"] for turn in turns if turn.get("userText") == "Fallback Opus.")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-6")
+        self.assert_success(self.call_cli("conversation", "model", claude_task_id, "set", "claude-opus-5-5")[0])
+        entries.append({"value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Official Opus"})
+        models_override.write_text(json.dumps(entries))
+        self.assertEqual(check_catalog(["claude-opus-5-6", *sample[1:]]), "Official Opus")
+        self.assert_success(self.call_cli("conversation", "send", claude_task_id, "--message", "Check Opus.", extra_environment=claude_environment)[0])
+        turns = json.loads(Path(str(claude_executable) + ".history").read_text())["turns"]
+        argv = next(turn["arguments"] for turn in turns if turn.get("userText") == "Check Opus.")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-6")
+        models_override.unlink()
 
         aliases_fixture = self.data_directory / "claude-fixture-model-versions-aliases-only"
         copy_file(claude_fixture, aliases_fixture)
