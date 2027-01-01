@@ -621,7 +621,7 @@ test('test_conversation_provider_switch_waits_for_settled_turn_and_records_bound
 
 const NEWEST = 'test_conversation_models_keep_newest_version_per_family'
 
-// case-contract: test_conversation_models_keep_newest_version_per_family | The model picker removes the Default entry, superseded aliases, older versions, and duplicate snapshots, keeping only the newest concrete version in each family. GPT-6 Luna replaces GPT-5.6 Luna, and Claude Opus 5.5 replaces the Opus alias and older snapshots. Claude Code names its newest release only through an alias entry's resolved model, so that resolved version supersedes the older concrete Opus 5 and keeps Claude Code's own display name. Alias entries with no resolved model are omitted. A remembered selection the filtered list no longer offers moves to its family's newest offered model and is written back, surviving a later refresh whose list no longer offers that family, while a still-offered selection is left alone. A cached intermediate version advances again when live discovery returns a newer version, and the picker and persisted selection converge. A remembered bare alias migrates to its family's offered release, but a dated snapshot pinned through the CLI is left in place because its family's undated release is not a higher version. The shared CLI/XPC list applies the same filtering to Codex and Claude, and the visible picker matches the Codex list. The model popover opens above its composer control.
+// case-contract: test_conversation_models_keep_newest_version_per_family | The model picker removes the Default entry, superseded aliases, older versions, and duplicate snapshots, keeping only the newest concrete version in each family. GPT-6 Luna replaces GPT-5.6 Luna, and Claude Opus 5.5 replaces the Opus alias and older snapshots. Claude Code names its newest release only through an alias entry's resolved model, so that resolved version supersedes the older concrete Opus 5 and keeps Claude Code's own display name. Alias entries with no resolved model are omitted. A remembered selection the filtered list no longer offers moves to its family's newest offered model and is written back, surviving a later refresh whose list no longer offers that family, while a still-offered selection is left alone. A cached intermediate version advances again when live discovery returns a newer version, and the picker and persisted selection converge. A remembered bare alias migrates to its family's offered release, but a dated snapshot pinned through the CLI is left in place because its family's undated release is not a higher version. The shared CLI/XPC list applies the same filtering to Codex and Claude, and the visible picker matches the Codex list. The model popover opens above its composer control. The refreshed and cached Claude lists and reopened picker show four families with only Fable 5.2, then advertised Opus 5.6 replaces 5.5 and reaches Claude Code.
 test('test_conversation_models_keep_newest_version_per_family', async ({ playhouse }) => {
   test.setTimeout(240_000)
   const codexFixturePath = playhouse.codexFixture('ui')
@@ -681,6 +681,35 @@ test('test_conversation_models_keep_newest_version_per_family', async ({ playhou
     rmSync(liveModelsDelay, { force: true })
     rmSync(liveModelsOverride, { force: true })
   }
+
+  await app.close()
+  const executable = playhouse.claudeFixture('claude-fixture-ui-families')
+  playhouse.env.PLAYHOUSE_E2E_CLAUDE_EXECUTABLE = executable
+  const sample = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5']
+  const entries = [...sample, 'claude-fable-5-1', 'claude-fable-5', 'opus-5-4'].map(value => ({ value }))
+  writeFileSync(executable + '.models-override', JSON.stringify(entries))
+  ;({ app, page } = await start(playhouse))
+  const familyID = playhouse.cli('task', 'create', '--title', 'Claude families', '--prompt', fixtureTaskPrompt,
+    '--root', playhouse.repository('primary'), '--provider', 'claude').id
+  const checkPicker = async (expected: string[]) => {
+    expect(modelIDs(playhouse.cli('conversation', 'models', familyID))).toEqual(expected)
+    expect(modelIDs(playhouse.cli('conversation', 'models', familyID, '--cached'))).toEqual(expected)
+    await openTask(page, 'Claude families')
+    await picker(page).click()
+    await expect.poll(optionIDs).toEqual(expected.map(id => 'model-option-' + id).sort())
+  }
+  await checkPicker(sample)
+  await attachScreenshot(page, NEWEST, 'Four Claude families with Fable 5.2')
+  await picker(page).click()
+  await returnToBoard(page)
+  writeFileSync(executable + '.models-override', JSON.stringify([...entries,
+    { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6' }]))
+  await checkPicker(['claude-opus-5-6', ...sample.slice(1)])
+  await chooseModelOption(page, 'claude-opus-5-6')
+  await picker(page).click()
+  await sendFromComposer(page, 'Check Opus.')
+  await expect.poll(() => playhouse.claudeTurns(executable).at(-1)?.arguments, { timeout: 20_000 }).toContain('claude-opus-5-6')
+  await expect.poll(() => noTurnIsRunning(playhouse, page), { timeout: 30_000 }).toBe(true)
 
   const aliasesExecutable = playhouse.claudeFixture('claude-fixture-ui-aliases-only')
   expect(existsSync(aliasesExecutable)).toBe(true)
