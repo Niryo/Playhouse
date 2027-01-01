@@ -3,7 +3,7 @@ const { join } = require('node:path')
 const { readFileSync, existsSync } = require('node:fs')
 const { blob, seconds, decode } = require('./store.cjs')
 const { record, requireTask } = require('./tasks.cjs')
-const { selectedModel } = require('./selection.cjs')
+const { selectedModel, recordSwitch } = require('./selection.cjs')
 const { transition } = require('./lifecycle.cjs')
 const { locked } = require('./allocation.cjs')
 const { invalid, fail, uuid } = require('./errors.cjs')
@@ -125,6 +125,10 @@ async function runDispatch(runtime,args,environment,sender,saved,recovery,contin
   if (!chat && (args.newPage || args.contextPages?.length)) invalid('Pages are available only in standalone chat.')
   if (chat && runtime.retryPage && !chat.parallelOfChatID && !chat.authoredPluginID) fail('operation_failed','The previous chat page decision is still pending.')
   if (chat) task.chat = true
+  // The chat's provider can change while a turn runs, so a reattached turn keeps its own.
+  // So does the turn that answers a question its provider asked before the change.
+  const pinned = saved?.manifest.provider ?? args.recoveredQuestion?.provider
+  if (pinned) task.conversationProvider = pinned
   const { id, conversationProvider: provider } = task
   if (turns.has(id)) fail('invalid_transition', 'This task cannot start another turn.')
   if (args.mode!=null && !['default','plan'].includes(args.mode)) invalid('Valid modes: default, plan.')
@@ -399,12 +403,14 @@ async function runDispatch(runtime,args,environment,sender,saved,recovery,contin
   }
   const catalog = require('./models.cjs').catalogKey(provider)
   const efforts = settings.read([catalog])[catalog]?.find(item => item.id === turn.model)?.supportedEfforts
-  if (provider==='opencode' && efforts?.length && !efforts.includes(turn.effort)) turn.effort=efforts.at(-1)
-  if (efforts?.length && !efforts.includes(turn.effort)) invalid("Effort '" + turn.effort + "' is not supported by model '" + turn.model + "'.")
+  // The effort may have been chosen for another provider than the one answering its question.
+  if ((provider==='opencode' || args.recoveredQuestion?.provider) && efforts?.length && !efforts.includes(turn.effort)) turn.effort=efforts.at(-1)
+  if (!saved && efforts?.length && !efforts.includes(turn.effort)) invalid("Effort '" + turn.effort + "' is not supported by model '" + turn.model + "'.")
   if(row.scheduleKindRawValue==='recurring') fail('invalid_transition','Run the schedule instead of the template.')
   const submission = { pendingSubmittedPrompt: chat ? null : args.message ?? null,...(!chat&&{limitContinueAt:null}),...(row.scheduleKindRawValue==='once'?require('./schedules.cjs').reset:{}) }
   const submitted = args.composerSubmission
-  if (args.model || decode(row.conversationModelIDsData,{})[provider] === '') submission.conversationModelIDsData = blob({ ...decode(row.conversationModelIDsData, {}), [provider]: turn.model })
+  // A reattached turn saved its model when it was sent; a later choice stays.
+  if (!saved && args.model || decode(row.conversationModelIDsData,{})[provider] === '') submission.conversationModelIDsData = blob({ ...decode(row.conversationModelIDsData, {}), [provider]: turn.model })
   const matches = submitted?.draftRevision != null ? row.draftEditedAt === submitted.draftRevision :
     (row.savedPrompt ?? '').trim() === (submitted?.text ?? args.message)?.trim() &&
     JSON.stringify(task.draftImageDataURLs ?? []) === JSON.stringify(args.images ?? [])
@@ -530,7 +536,9 @@ async function runDispatch(runtime,args,environment,sender,saved,recovery,contin
       runtime.streams.changed(id,true)
     }
     if (saved) config.session = saved.manifest.session
-    const { message, images, mode, model } = args
+    const { message, images, mode } = args
+    // The chat's model can change before a reattach, so its turn records the one it runs.
+    const model = chat ? turn.model : args.model
     config.run = { taskID: id, provider, profile: runtime.profile, input: { message, images, mode, model, messageID:turn.items[0].id, queueID:args.queueID, asyncQuestionItemID:args.asyncQuestionItemID, recovery: args.recoveredQuestion },
       started: pid => {
         turn.agentPID=pid
@@ -694,6 +702,10 @@ async function runDispatch(runtime,args,environment,sender,saved,recovery,contin
       if(state.pendingPreview) { delete state.pendingPreview; transcript.save(id,state) }
     }
     turns.delete(id)
+    if (chat && transcript.db.isOpen && !runtime.exiting) {
+      const chosen=store.get('standalone_chats',id)?.conversationProviderRawValue
+      if(chosen && chosen!==provider) recordSwitch(transcript,id,chosen,transcript.history(id,{limit:1,deferImages:true}))
+    }
     turn.finished.resolve()
     if(turn.review) await turn.review
     runtime.streams.emit(id, null)

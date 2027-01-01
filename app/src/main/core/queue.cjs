@@ -101,8 +101,10 @@ function delivery(runtime,id,item,args) {
   const {asyncQuestionItemID}=item
   const mode=item.asyncAnswerMode??(asyncQuestionItemID?
     require('./async-answers.cjs').lookup(runtime,id,asyncQuestionItemID).mode:args.mode)
-  return {...args,taskID:id,mode,answers:{},queueID:item.id,message:item.text,images:item.imageDataURLs,
-    asyncQuestionItemID,composerSubmission:undefined}
+  // The chat's provider and model can change while it answers, so a queued message runs the chosen one.
+  const model=runtime.store.get('standalone_chats',id)?undefined:args.model
+  return {...args,model,taskID:id,mode,answers:{},queueID:item.id,message:item.text,images:item.imageDataURLs,
+    asyncQuestionItemID,composerSubmission:undefined,recoveredQuestion:undefined}
 }
 // A provider can finish a turn outside send() (for example a native Goal).
 // Start the first waiting item through the same locked send and drain path.

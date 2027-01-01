@@ -47,7 +47,9 @@ function splice(transcript,source,target,afterTurnID) {
       db.prepare('UPDATE conversation_'+table+' SET task_id=? WHERE task_id=?').run(target,source)
     }
     const state=transcript.state(target)
-    state.segments.push(...transcript.state(source).segments)
+    // A chosen provider's divider waits as the last segment, so the page's segments go before it.
+    const end=state.segments.length-(state.segments.at(-1)?.pendingBoundary?1:0)
+    state.segments.splice(end,0,...transcript.state(source).segments)
     transcript.save(target,state)
     db.prepare('DELETE FROM conversation_state WHERE task_id=?').run(source)
   })

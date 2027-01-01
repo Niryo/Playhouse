@@ -258,11 +258,13 @@ export class ComposerState {
   get missingProviders(): string[] { return this.installs.filter(install => !install.isInstalled).map(install => install.provider) }
   /** isAwaitingProviderInstall: no provider is installed, so the composer offers only Install AI provider. */
   get awaitingInstall(): boolean { return this.installs.length > 0 && this.installedProviders.length === 0 }
+  /** The standalone chat's provider can change while it answers: for its parallel pages and its next turn. */
+  switchesMidTurn = false
   /** canSwitchProvider. */
   canSwitchProvider(readOnly: boolean): boolean {
     // As natively, the window's own turn (not the daemon's, which a stop settles before the
-    // provider acknowledges it) holds the provider: the daemon refuses a switch mid-turn itself.
-    return !readOnly && !this.responding && !this.historyLoading && !this.preparing && !this.switchingProvider &&
+    // provider acknowledges it) holds the provider: the daemon refuses a task's switch mid-turn itself.
+    return !readOnly && (this.switchesMidTurn || !this.responding) && !this.historyLoading && !this.preparing && !this.switchingProvider &&
       !this.userInputRequest && this.queue.length === 0
   }
 

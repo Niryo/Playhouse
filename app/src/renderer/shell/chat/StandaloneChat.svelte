@@ -82,6 +82,7 @@
   // uses the same TaskConversationComposerView): sends carry the Recalling chips and New page.
   // svelte-ignore state_referenced_locally
   const c = new ComposerState(chatID, transcript, transcript.task, false)
+  c.switchesMidTurn = true
   c.chatPages = () => {
     const extras = { contextPages: pages.recalled.map(page => page.id), newPage: pages.startsNewPage }
     pages.startsNewPage = false
@@ -187,7 +188,7 @@
       goal: c.supportsGoals ? { on: c.enteringGoal, help: 'Set a goal to keep pursuing' } : undefined,
       provider: {
         title: c.providerName, value: c.provider, label: `Provider: ${c.providerName}`,
-        help: 'Choose which assistant runs this chat', enabled: c.canSwitchProvider(false),
+        help: c.activeTurn ? 'Choose which assistant runs parallel pages and the next turn' : 'Choose which assistant runs this chat', enabled: c.canSwitchProvider(false),
         items: providers.map(id => ({ id, title: providerNames[id], checked: id === c.provider, help: providerNames[id], testID: `conversation-provider-${id}` }))
       },
       primary: { ...primary, label: stop ? 'Stop response' : 'Send message', value: '', testID: stop ? 'pause-response-button' : 'send-message-button' },
@@ -238,7 +239,7 @@
     const hasQuestion = !!c.userInputRequest || !!transcript.userInputRequest
     if (!c.pausing && (hasQuestion || c.responding || c.providerTurnActive)) {
       if ((c.hasContent || c.hasComments) && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
-      return { kind: 'stop' as const, disabled: false, help: `Pause ${c.providerName} response` }
+      return { kind: 'stop' as const, disabled: false, help: 'Pause response' }
     }
     return { kind: 'send' as const, disabled: (!c.hasContent && !c.hasComments) || c.responding || c.historyLoading || c.preparing, help: 'Send message' }
   })
