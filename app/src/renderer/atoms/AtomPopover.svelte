@@ -39,6 +39,7 @@
   /** The layout props without the ones the popover's content owns (its width) or that name it. */
   const frame = $derived(frameStyle({ ...prop, width: undefined }, { axis }))
 
+  let restoreAnchor = false
   let anchorElement = $state<HTMLElement>()
   let contentElement = $state<HTMLElement | null>(null)
   let arrowElement = $state<HTMLElement | null>(null)
@@ -130,7 +131,13 @@
       arrowPadding={arrowPadding}
       trapFocus={!hover} onInteractOutside={outside} interactOutsideBehavior={hover ? 'ignore' : 'close'}
       escapeKeydownBehavior={hover ? 'ignore' : 'close'} onOpenAutoFocus={event => { if (hover) event.preventDefault() }}
-      onCloseAutoFocus={event => event.preventDefault()} class="ph-popover" data-hint={hover ? '' : undefined}
+      onEscapeKeydown={() => { restoreAnchor = true }}
+      onCloseAutoFocus={event => {
+        event.preventDefault()
+        // Custom anchors have no Bits trigger. Outside clicks own their new focus.
+        if (restoreAnchor) anchorElement?.querySelector<HTMLElement>('button:enabled, input:enabled, [tabindex="0"]')?.focus({ preventScroll: true })
+        restoreAnchor = false
+      }} class="ph-popover" data-hint={hover ? '' : undefined}
       data-testid={typeof prop.testID === 'string' ? prop.testID : undefined}
       aria-label={typeof prop.label === 'string' ? prop.label : undefined}>
       {#if path && box}

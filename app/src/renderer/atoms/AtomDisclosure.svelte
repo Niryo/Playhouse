@@ -67,7 +67,6 @@
     all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; align-self: stretch;
     color: var(--ph-color-secondary); cursor: pointer; border-radius: var(--ph-radius-small);
   }
-  .header:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .chevron {
     display: inline-flex; font-weight: 700; transition: transform var(--ph-duration-base) var(--ph-ease-standard);
   }

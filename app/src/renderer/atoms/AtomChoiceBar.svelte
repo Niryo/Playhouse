@@ -46,5 +46,4 @@
     font: 400 11px var(--ph-font-system); line-height: 14px; white-space: nowrap; cursor: pointer;
   }
   :global(.ph-choice.chosen) { font-weight: 600; background: color-mix(in srgb, var(--ph-control-accent) 20%, transparent); }
-  :global(.ph-choice:focus-visible) { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

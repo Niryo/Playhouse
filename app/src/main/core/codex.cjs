@@ -203,6 +203,8 @@ async function codex(turn, config) {
     }
     if (config.skills?.codexExtraRoots.length) await rpc('skills/extraRoots/set', { extraRoots: config.skills.codexExtraRoots })
     const options = { cwd, runtimeWorkspaceRoots: roots, developerInstructions: instructions, model: turn.model }
+    const fullAccess = () => !config.pluginAgent && !config.title && !config.sideChat && turn.mode !== 'plan'
+    if (fullAccess()) Object.assign(options, { sandbox: 'danger-full-access', approvalPolicy: 'never' })
     if (config.pluginAgent) Object.assign(options,{ephemeral:true,sandbox:'read-only',approvalPolicy:'never'})
     if (config.title) Object.assign(options,{developerInstructions:undefined,baseInstructions:instructions,sandbox:'read-only',approvalPolicy:'never',
       config:{project_doc_max_bytes:0,skills:{include_instructions:false},include_permissions_instructions:false,
@@ -264,6 +266,7 @@ async function codex(turn, config) {
       else {
         child.track?.(thread.id, undefined)
         const started = await rpc('turn/start', { threadId: thread.id, input, cwd, runtimeWorkspaceRoots: roots, model: turn.model, effort: turn.effort,
+          ...(fullAccess() && { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' }),
           ...(config.pluginAgent && {outputSchema:args.jsonSchema,sandboxPolicy:{type:'readOnly'},approvalPolicy:'never'}),
           ...(config.sideChat && { sandboxPolicy: { type: 'readOnly', networkAccess: true }, approvalPolicy: 'never' }),
           collaborationMode: { mode: turn.mode, settings } })

@@ -269,6 +269,8 @@ def start_thread(runtime, _session_state, message):
         _session_state.history.setdefault("threadStarts", []).append({
             "threadID": runtime.THREAD_ID,
             "developerInstructions": _session_state.thread_start_instructions,
+            "sandbox": message["params"].get("sandbox"),
+            "approvalPolicy": message["params"].get("approvalPolicy"),
         })
         _session_state.history_path.write_text(runtime.json.dumps(_session_state.history), encoding="utf-8")
     runtime.write({"jsonrpc": "2.0", "id": message["id"], "result": {"thread": {"id": runtime.THREAD_ID}, "model": message.get("params", {}).get("model", "gpt-6-luna")}})

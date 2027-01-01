@@ -50,7 +50,6 @@
   .images { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
   .images.reply { justify-content: flex-start; }
   .image { all: unset; display: block; max-width: 100%; border-radius: 12px; overflow: hidden; cursor: pointer; }
-  .image:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   img { display: block; max-width: 100%; height: auto; object-fit: contain; }
   .placeholder {
     display: flex; align-items: center; justify-content: center; gap: 8px; width: 220px; height: 96px; border-radius: 12px;

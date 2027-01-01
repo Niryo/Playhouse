@@ -247,6 +247,214 @@ class BridgeTestCases30:
         ])
         self.assertEqual(self.parallel_bubbles(environment), [])
 
+    def chat_boundaries(self, chat_id, environment):
+        """The chat's messages as (provider, text), and each divider as (provider, text it follows)."""
+        history = self.assert_success(self.call_cli("conversation", "history", chat_id, extra_environment=environment)[0])
+        messages = {message["id"]: message["text"] for message in history["messages"]}
+        return ([(message["provider"], message["text"]) for message in history["messages"]],
+                [(item["provider"], messages[item["afterMessageID"]]) for item in history["providerBoundaries"]])
+
+    def chat_provider(self, chat_id, environment, *change):
+        return self.assert_success(self.call_cli("conversation", "provider", chat_id, *change, extra_environment=environment)[0])
+
+    def hold_codex_turn(self, executable):
+        for suffix in (".turn-active", ".turn-release"):
+            Path(str(executable) + suffix).unlink(missing_ok=True)
+        Path(str(executable) + ".hold-release").write_text("120", encoding="utf-8")
+
+    def finish_codex_turn(self, executable, conversation_id, title, environment):
+        """The held Codex turn names its page with the real close-turn, then ends."""
+        self.assert_success(self.call_cli("chat", "page", "close-turn", conversation_id, "--continues", "false",
+                                          "--new-title", title, extra_environment=environment)[0])
+        Path(str(executable) + ".hold-release").unlink(missing_ok=True)
+        Path(str(executable) + ".turn-release").write_text("Release the fixture turn.\n", encoding="utf-8")
+
+    # case-contract: test_standalone_chat_changes_provider_and_model_while_answering | While the standalone chat answers, its provider and model can change: the provider menu and the model picker stay enabled, and the choice applies to parallel pages and to the chat's next turn while the running turn finishes on its own provider. With a Claude turn held, switching to Codex and picking GPT-6 Sol sends the next parallel page to Codex on that model while Claude still answers; with a Codex turn held, switching to Claude and picking Haiku sends the next parallel page to Claude on that model, and a follow-up queued during the Codex turn runs next on Claude with that model rather than with the running turn's. Each finished turn keeps its own provider's label, and the divider for the new provider shows after the turn that was running, never above it. A parallel page's own provider still can't change while it answers (invalid_transition). Closing the parallel page into the chat keeps the divider for the chosen provider. Claude and Codex are both covered because each runs and is switched away from through its own protocol.
+    def test_standalone_chat_changes_provider_and_model_while_answering(self):
+        claude, environment, chat_id = self.parallel_chat("claude-fixture-chat-provider-change")
+        codex = self.install_provider_fixture("codex", "codex-fixture-chat-unique-turns-success")
+        environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] = str(codex)
+        codex_active = Path(str(codex) + ".turn-active")
+
+        def running():
+            return self.assert_success(self.call_cli("conversation", "runtime", extra_environment=environment)[0])["activeTaskIDs"]
+
+        def choose(provider, model):
+            self.assertEqual(self.chat_provider(chat_id, environment, "set", provider)["conversationProvider"], provider)
+            self.assert_success(self.call_cli("conversation", "model", chat_id, "set", model, extra_environment=environment)[0])
+
+        # A Claude turn is held; the chat moves to Codex, and a parallel page runs there.
+        self.hold_parallel(claude, "salad-lunch")
+        claude_command = ("conversation", "send", chat_id, "--message", SALAD_PROMPT)
+        claude_turn = self.start_cli(*claude_command, extra_environment=environment)
+        codex_question = "What's a good side dish?"
+        try:
+            self.wait_for(Path(str(claude) + ".parallel-salad-lunch-active").exists, "The chat's Claude turn is held.", timeout=30)
+            choose("codex", "gpt-6-sol")
+            self.hold_codex_turn(codex)
+            command = ("chat", "bubble", "send", "--message", codex_question)
+            bubble_turn = self.start_cli(*command, extra_environment=environment)
+            self.wait_for(codex_active.exists, "The parallel page runs on Codex.", timeout=30)
+            bubble = self.parallel_bubbles(environment)[0]
+            self.assertLessEqual({chat_id, bubble["id"]}, set(running()), "Claude still answers beside the Codex page.")
+            self.assert_failure(self.call_cli("conversation", "provider", bubble["id"], "set", "claude",
+                                              expected_status=1, extra_environment=environment)[0], "invalid_transition")
+            self.finish_codex_turn(codex, bubble["id"], "Side dish", environment)
+            self.assert_success(self.finish_cli(bubble_turn, command, timeout=60)[0])
+            replies = [message for message in self.assert_success(self.call_cli(
+                "conversation", "history", bubble["id"], extra_environment=environment)[0])["messages"] if message["role"] == "assistant"]
+            self.assertTrue(replies)
+            self.assertEqual({(reply["provider"], reply["modelID"]) for reply in replies}, {("codex", "gpt-6-sol")})
+            self.assertIn(chat_id, running(), "The chat's Claude turn is still running.")
+        finally:
+            self.release_parallel(claude, "salad-lunch")
+        self.assert_success(self.finish_cli(claude_turn, claude_command, timeout=60)[0])
+        claude_messages = [("claude", SALAD_PROMPT), ("claude", SALAD_ANSWER)]
+        self.assertEqual(self.chat_boundaries(chat_id, environment), (claude_messages, [("codex", SALAD_ANSWER)]),
+                         "The turn stays Claude's, and the divider follows it.")
+        page_messages = self.chat_boundaries(bubble["id"], environment)[0]
+        self.assert_success(self.call_cli("chat", "bubble", "close", bubble["id"], extra_environment=environment)[0])
+        earlier = [*page_messages, *claude_messages]
+        page_end = ("claude", page_messages[-1][1])
+        self.assertEqual(self.chat_boundaries(chat_id, environment), (earlier, [page_end, ("codex", SALAD_ANSWER)]),
+                         "The returned page keeps the divider for the chosen provider.")
+        self.assertEqual(self.chat_provider(chat_id, environment)["provider"], "codex")
+
+        # A Codex turn is held; the chat moves back to Claude, and so do a parallel page and a queued message.
+        codex_prompt = "Name a good bread."
+        self.hold_codex_turn(codex)
+        codex_command = ("conversation", "send", chat_id, "--message", codex_prompt, "--model", "gpt-6-luna")
+        codex_turn = self.start_cli(*codex_command, extra_environment=environment)
+        self.wait_for(codex_active.exists, "The chat's Codex turn is held.", timeout=30)
+        choose("claude", "claude-haiku-4-6")
+        self.assert_success(self.call_cli("chat", "bubble", "send", "--message", SOUP_PROMPT, extra_environment=environment)[0])
+        self.assertIn(chat_id, running(), "The chat's Codex turn is still running.")
+        self.assert_success(self.call_cli("conversation", "queue", chat_id, "--message", TACO_PROMPT, extra_environment=environment)[0])
+        self.finish_codex_turn(codex, chat_id, "Bread", environment)
+        self.assert_success(self.finish_cli(codex_turn, codex_command, timeout=90)[0])
+        self.wait_for(lambda: TACO_ANSWER in self.parallel_history(chat_id, environment), "The queued message is answered.", timeout=40)
+        for prompt in (SOUP_PROMPT, TACO_PROMPT):
+            launched = self.claude_turn_ending(claude, prompt)["arguments"]
+            self.assertEqual(launched[launched.index("--model") + 1], "claude-haiku-4-6")
+        messages, boundaries = self.chat_boundaries(chat_id, environment)
+        self.assertEqual(messages[:len(earlier) + 1], [*earlier, ("codex", codex_prompt)])
+        answers = messages[len(earlier) + 1:-2]
+        self.assertTrue(answers, "Codex answered its turn.")
+        self.assertEqual({provider for provider, _ in answers}, {"codex"})
+        self.assertEqual(messages[-2:], [("claude", TACO_PROMPT), ("claude", TACO_ANSWER)])
+        self.assertEqual(boundaries, [page_end, ("codex", SALAD_ANSWER), ("claude", messages[-3][1])])
+
+    # case-contract: test_standalone_chat_provider_change_survives_restart_mid_turn | A standalone chat turn whose provider changed while it ran survives a daemon restart: the next daemon reattaches the turn to the provider that started it, files its answers once under that provider on the chat's page, and keeps the newly chosen provider for the chat, with its divider after the finished turn. A model chosen mid-turn for the running provider also stays after the restart instead of returning to the turn's own. This holds for a Claude turn switched to Codex and for a Codex turn switched to Claude, which reattach through different provider records. A message sent while the turn runs steers it on the provider that started it, whatever provider is chosen, and stopping that turn keeps the choice, with the divider after the stopped turn; both are covered for Claude and Codex, whose steering and interrupts differ. OpenCode shares the switch, and its own steer, stop and restart cases cover its protocol.
+    def test_standalone_chat_provider_change_survives_restart_mid_turn(self):
+        claude, environment, chat_id = self.start_reattach_chat("claude-fixture-reattach-provider-change")
+        codex = self.install_provider_fixture("codex", "codex-fixture-reattach-provider-change")
+        environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] = str(codex)
+        expected = []
+        sent_models = {"claude": "claude-sonnet-4-6", "codex": "gpt-6-luna"}
+        chosen_models = {"claude": "claude-haiku-4-6", "codex": "gpt-6-sol"}
+
+        def model():
+            return self.assert_success(self.call_cli("conversation", "model", chat_id, extra_environment=environment)[0])["modelID"]
+
+        for provider, executable, other, question in (
+            ("claude", claude, "codex", "Name a moon of Mars."),
+            ("codex", codex, "claude", "Name a moon of Saturn."),
+        ):
+            ready = Path(str(executable) + ".reattach-ready")
+            sent = {}
+            sender = threading.Thread(target=lambda: sent.setdefault("turn", self.call_cli(
+                "conversation", "send", chat_id, "--message", question, "--model", sent_models[provider],
+                expected_status=69, timeout=60, extra_environment=environment)), daemon=True)
+            sender.start()
+            self.wait_for(ready.is_file, f"The {provider} turn runs.")
+            self.assert_success(self.call_cli("conversation", "model", chat_id, "set", chosen_models[provider], extra_environment=environment)[0])
+            self.chat_provider(chat_id, environment, "set", other)
+            self.kill_daemon(environment)
+            sender.join(timeout=20)
+            self.assert_failure(sent["turn"][0], "service_unavailable")
+            if arguments.electron:
+                self.start_electron_core(environment["PLAYHOUSE_BRIDGE_SERVICE_NAME"])
+            self.close_held_chat_turn(executable)
+            Path(str(executable) + ".reattach-release-quiet").touch()
+            expected += [(provider, text) for text in (question, "Before restart.", "After restart.")]
+            self.wait_for(lambda: self.chat_boundaries(chat_id, environment)[0] == expected,
+                          f"The next daemon finishes the turn on {provider}.", timeout=40)
+            self.wait_for(lambda: self.chat_boundaries(chat_id, environment)[1][-1:] == [(other, "After restart.")],
+                          "The divider for the chosen provider follows the finished turn.")
+            self.assertEqual(self.chat_provider(chat_id, environment)["provider"], other, "The chosen provider stays.")
+        page = self.assert_success(self.call_cli("chat", "status", extra_environment=environment)[0])["activePage"]
+        self.assertEqual(self.chat_page_texts(page["id"], environment), [text for _, text in expected], "Each turn is filed once.")
+
+        # A message sent mid-turn steers the running provider, and a stop keeps the chosen one.
+        for provider, executable, other in (("claude", claude, "codex"), ("codex", codex, "claude")):
+            self.assertEqual(model(), chosen_models[provider], "The model chosen before the restart stays.")
+            ready = Path(str(executable) + ".reattach-ready")
+            ready.unlink(missing_ok=True)
+            question, steer = f"Name a {provider} color.", f"Make the {provider} color warm."
+            sending = self.start_background_cli("conversation", "send", chat_id, "--message", question, expected_status=1, environment=environment)
+            self.wait_for(ready.is_file, f"The {provider} turn runs.")
+            self.chat_provider(chat_id, environment, "set", other)
+            self.assertTrue(self.assert_success(self.call_cli("conversation", "steer", chat_id, "--message", steer, extra_environment=environment)[0])["accepted"])
+            self.wait_for(lambda: steer in json.dumps(self.jsonl(str(executable) + ".reattach-steers")), f"{provider} receives the steer.")
+            self.assertTrue(self.assert_success(self.call_cli("conversation", "stop", chat_id, extra_environment=environment)[0])["interrupted"])
+            self.finish_background_cli(sending)
+            messages, boundaries = self.chat_boundaries(chat_id, environment)
+            stopped = messages[messages.index((provider, question)):]
+            self.assertIn((provider, steer), stopped)
+            self.assertEqual({item for item, _ in stopped}, {provider})
+            self.assertEqual(boundaries[-1], (other, stopped[-1][1]), "The divider follows the stopped turn.")
+            self.assertEqual(self.chat_provider(chat_id, environment)["provider"], other)
+
+    # case-contract: test_standalone_chat_question_after_provider_change_stays_with_its_provider | A question a standalone chat turn asks after the chat's provider changed is answered by the provider that asked it, even when that provider's process has ended: the saved question survives, its answer starts a turn on the provider that asked with one of that provider's models, and the chat keeps the newly chosen provider, which runs a follow-up queued behind the answer. Claude and Codex are both covered because each raises its question and ends through its own protocol.
+    def test_standalone_chat_question_after_provider_change_stays_with_its_provider(self):
+        claude, environment, chat_id = self.start_reattach_chat("claude-fixture-reattach-provider-question")
+        codex = self.install_provider_fixture("codex", "codex-fixture-reattach-provider-question")
+        environment["PLAYHOUSE_E2E_CODEX_EXECUTABLE"] = str(codex)
+        for provider, executable, other, ask, end in (
+            ("claude", claude, "codex", ".reattach-ask", ".reattach-exit"),
+            ("codex", codex, "claude", ".reattach-raise", ".reattach-die"),
+        ):
+            ready = Path(str(executable) + ".reattach-ready")
+            ready.unlink(missing_ok=True)
+            sending = self.start_background_cli("conversation", "send", chat_id, "--message", f"Paint it with {provider}.",
+                                                expected_status=1, environment=environment)
+            self.wait_for(ready.is_file, f"The {provider} turn runs.")
+            self.chat_provider(chat_id, environment, "set", other)
+            Path(str(executable) + ask).touch()
+
+            def question():
+                return self.assert_success(self.call_cli("conversation", "history", chat_id, extra_environment=environment)[0]).get("pendingUserInputRequest")
+
+            request = self.wait_for(question, f"{provider} asks its question.")
+            Path(str(executable) + end).touch()
+            self.finish_background_cli(sending)
+            self.assertEqual(question()["id"], request["id"], "The question outlives its process.")
+            ready.unlink()
+            command = ("conversation", "answer-user-input", chat_id, request["id"], "--answer", f"{request['questions'][0]['id']}=red")
+            answering = self.start_cli(*command, extra_environment=environment)
+            self.wait_for(ready.is_file, f"The answer reaches {provider}.")
+            self.assertIn("Answer: red", self.reattach_prompt_text(ready))
+            follow_up = f"Then varnish it after {provider}."
+            other_executable = codex if other == "codex" else claude
+            other_ready = Path(str(other_executable) + ".reattach-ready")
+            other_ready.unlink(missing_ok=True)
+            self.assert_success(self.call_cli("conversation", "queue", chat_id, "--message", follow_up, extra_environment=environment)[0])
+            self.close_held_chat_turn(executable)
+            Path(str(executable) + ".reattach-release-quiet").touch()
+            self.wait_for(other_ready.is_file, f"The follow-up queued behind the answer runs on {other}.")
+            self.assertIn(follow_up, self.reattach_prompt_text(other_ready))
+            self.close_held_chat_turn(other_executable)
+            Path(str(other_executable) + ".reattach-release-quiet").touch()
+            self.assertTrue(self.assert_success(self.finish_cli(answering, command, timeout=60)[0])["accepted"])
+            messages, boundaries = self.chat_boundaries(chat_id, environment)
+            replies = [message["modelID"] for message in self.assert_success(self.call_cli(
+                "conversation", "history", chat_id, extra_environment=environment)[0])["messages"]
+                if message["role"] == "assistant" and message["provider"] == provider]
+            self.assertEqual({item.startswith("gpt-") for item in replies}, {provider == "codex"}, replies)
+            self.assertEqual(messages[-4:], [(provider, "After restart."), (other, follow_up), (other, "Before restart."), (other, "After restart.")])
+            self.assertEqual(boundaries[-1], (other, "After restart."))
+            self.assertEqual(self.chat_provider(chat_id, environment)["provider"], other)
+
     # case-contract: test_claude_goal_runs_native_goal_command | A Claude task runs goals through Claude Code's own /goal command: Claude reports goal support and its composer shows the Goal button. Without a session a Claude task has no goal, a blank objective is rejected, and pausing or resuming with no such goal is rejected, none of them reaching Claude. Setting a goal, from the CLI or by submitting goal entry in the composer, sends exactly /goal followed by the objective as the turn's whole prompt and returns when that turn ends; the task title is generated from the objective without the command, and the transcript shows the command and the turn's answer. The goal is read back from Claude Code's session transcript: once a check finds it met it reads as complete, with the check's duration and tokens, across fresh reads, and the window shows a Goal achieved row after the completing turn. While a held goal turn runs the goal reads as active and the window shows it as a pursued goal that is working; pausing stops that turn and clears the goal in the session with /goal clear, keeping the objective as a paused goal across fresh reads, and pausing again is rejected; resuming sends only the objective's /goal command again, leaving an unsent comment pending in the composer, and the goal completes. Clearing an active goal stops its turn and sends /goal clear, clearing a paused goal sends nothing, and either way the goal then reads as none and the window hides it. While the /goal clear that finishes a pause or a clear of an active goal runs, the session lists no running turn and the window offers neither Stop nor Continue. A message sent while that /goal clear runs waits for it and then runs as the next turn. A goal set in a fresh session, such as an optimized-context follow-up's, carries the turn's handoff context in the instructions Claude launches with, never ahead of the command. Clearing a met goal also makes it read as none, and an objective over 4,000 characters is rejected. While a goal is active, Stop leaves it set and an optimized-context follow-up keeps the goal's session instead of starting a fresh one. A goal whose resumed session Claude Code no longer has starts a new session with the recovered conversation in its launch instructions and the bare command as its prompt. The fresh optimized goal sends the bare command even when the task has a todo.
     def test_claude_goal_runs_native_goal_command(self):
         environment = self.install_claude_fixture("claude-fixture-goal")

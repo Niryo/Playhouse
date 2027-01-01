@@ -22,7 +22,7 @@
   import AtomNode from '../../atoms/AtomNode.svelte'
   import DispatchScope from '../../atoms/DispatchScope.svelte'
   import { TreeBuilder } from '../board/model'
-  import { notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
+  import { mentionMenu, notices, pendingImages, questionForm, suggestionChip } from '../composer/sections'
   import { ComposerState, effortTitles, providerNames } from '../composer/state.svelte'
   import ChatEditor from '../composer/ChatEditor.svelte'
   import { setSlots } from '../../atoms/slots'
@@ -82,6 +82,7 @@
   // uses the same TaskConversationComposerView): sends carry the Recalling chips and New page.
   // svelte-ignore state_referenced_locally
   const c = new ComposerState(chatID, transcript, transcript.task, false)
+  c.switchesMidTurn = true
   c.chatPages = () => {
     const extras = { contextPages: pages.recalled.map(page => page.id), newPage: pages.startsNewPage }
     pages.startsNewPage = false
@@ -175,6 +176,14 @@
     if (suggestion && !c.userInputRequest) nodes.push(suggestionChip(b, suggestion.text, () => void c.sendSuggestion(), () => c.editSuggestion()))
     return nodes.length ? { b, tree: b.node('Stack', { spacing: 8, align: 'leading', fillWidth: true }, nodes) } : undefined
   })
+  /** The `@` menu, over the transcript above the box and no wider than it, as the chat can be narrow. */
+  const menu = $derived.by(() => {
+    const mention = c.mentionMatch
+    if (!mention) return undefined
+    const b = new TreeBuilder()
+    return { b, tree: mentionMenu(b, mention.query, c.mentionItems, !!c.mentions, (c.mentions?.recentIDs.length ?? 0) > 0, c.mentionSelection,
+      item => c.insertMention(item), true) }
+  })
   setSlots({ editor, plugins, parallel })
   const box = $derived.by(() => {
     const model = c.pickerOpen ? c.pickerModel : c.modelID
@@ -187,7 +196,7 @@
       goal: c.supportsGoals ? { on: c.enteringGoal, help: 'Set a goal to keep pursuing' } : undefined,
       provider: {
         title: c.providerName, value: c.provider, label: `Provider: ${c.providerName}`,
-        help: 'Choose which assistant runs this chat', enabled: c.canSwitchProvider(false),
+        help: c.activeTurn ? 'Choose which assistant runs parallel pages and the next turn' : 'Choose which assistant runs this chat', enabled: c.canSwitchProvider(false),
         items: providers.map(id => ({ id, title: providerNames[id], checked: id === c.provider, help: providerNames[id], testID: `conversation-provider-${id}` }))
       },
       primary: { ...primary, label: stop ? 'Stop response' : 'Send message', value: '', testID: stop ? 'pause-response-button' : 'send-message-button' },
@@ -238,7 +247,7 @@
     const hasQuestion = !!c.userInputRequest || !!transcript.userInputRequest
     if (!c.pausing && (hasQuestion || c.responding || c.providerTurnActive)) {
       if ((c.hasContent || c.hasComments) && !hasQuestion) return { kind: 'send' as const, disabled: c.preparing, help: c.activeTurn ? 'Steer the current turn' : 'Send message' }
-      return { kind: 'stop' as const, disabled: false, help: `Pause ${c.providerName} response` }
+      return { kind: 'stop' as const, disabled: false, help: 'Pause response' }
     }
     return { kind: 'send' as const, disabled: (!c.hasContent && !c.hasComments) || c.responding || c.historyLoading || c.preparing, help: 'Send message' }
   })
@@ -424,9 +433,17 @@
           </span>
         </div>
       {/if}
-      <DispatchScope dispatch={(node, event, value) => box.builder.dispatch(node, event, value)}>
-        <AtomNode node={box.tree} />
-      </DispatchScope>
+      <div class="box">
+        {#if menu}
+          <!-- svelte-ignore a11y_no_static_element_interactions (the menu's rows are its controls; this only keeps the focus in the editor while one is pressed) -->
+          <div class="menu" onmousedown={event => event.preventDefault()} onpointerdown={event => c.menuPressed(event.target)}>
+            <DispatchScope dispatch={(node, event, value) => menu?.b.dispatch(node, event, value)}><AtomNode node={menu.tree} /></DispatchScope>
+          </div>
+        {/if}
+        <DispatchScope dispatch={(node, event, value) => box.builder.dispatch(node, event, value)}>
+          <AtomNode node={box.tree} />
+        </DispatchScope>
+      </div>
     </div>
   </div>
   <!-- The 1-point border with a 9-point grab strip that starts at it and reaches over the board,
@@ -487,9 +504,10 @@
 {/if}
 
  {#snippet editor()}
-  <ChatEditor text={c.draft} placeholder="Message..." focusRequest={c.focusRequest} edit={c.edit}
+  <ChatEditor handles={c.mentions?.items.map(item => item.handle)} text={c.draft} placeholder="Message..." focusRequest={c.focusRequest} edit={c.edit}
     change={text => c.typed(text, false)} selected={(location, length) => { c.selection = { location, length } }}
     submit={() => { if (primary.kind === 'send' && !primary.disabled) c.submit(false, undefined, c.interaction('message-composer', 'send', 'return')) }}
+    caret={offset => c.caretMoved(offset)} focusChanged={focused => c.focusMoved(focused)} key={key => c.key(key)}
     steer={() => void c.steer()} images={files => void c.paste(files)} />
 {/snippet}
 {#snippet plugins()}
@@ -554,6 +572,8 @@
   .composer-area { display: flex; flex-direction: column; gap: 8px; padding: 16px 28px 24px; flex-shrink: 0; }
   /* The suggestion hugs its text, so its send arrow ends it, and wraps when the chat is narrower. */
   .composer-area :global([data-testid="prompt-suggestion-chip"]) { flex-shrink: 1; min-width: 0; }
+  .box { position: relative; }
+  .menu { position: absolute; bottom: 100%; left: 0; right: 0; max-width: 460px; padding-bottom: 8px; z-index: 5; }
   .new-page-separator { display: flex; align-items: center; gap: 8px; }
   .new-page-separator .rule { background: color-mix(in srgb, var(--ph-color-primary) 13%, transparent); }
   .new-page-title { font-size: 11px; font-weight: 600; color: var(--ph-color-secondary); }
@@ -583,5 +603,4 @@
   }
   .parallel:disabled { opacity: 0.45; }
   .resize { position: absolute; top: 0; bottom: 0; right: -8px; width: 9px; z-index: 3; cursor: col-resize; touch-action: none; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

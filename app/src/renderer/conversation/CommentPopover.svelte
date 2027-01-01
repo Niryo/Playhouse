@@ -59,12 +59,11 @@
     display: flex; align-items: center; gap: 8px; padding: 7px 7px 7px 15px; border-radius: 22px; background: var(--ph-color-control);
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 8%, transparent);
   }
-  input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: transparent; color: var(--ph-color-primary); font: 13px var(--ph-font-system); }
+  input { flex: 1 1 auto; min-width: 0; border: none; background: transparent; color: var(--ph-color-primary); font: 13px var(--ph-font-system); }
   input::placeholder { color: var(--ph-color-tertiary); }
   button { all: unset; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; cursor: default; }
   .discard { width: 28px; height: 28px; border-radius: 14px; color: var(--ph-color-secondary); }
   .discard:hover { background: var(--ph-hover-fill); }
   .submit { width: 32px; height: 32px; border-radius: 16px; background: rgb(255 255 255 / 0.78); font-weight: 600; }
   .submit:disabled { opacity: 0.4; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

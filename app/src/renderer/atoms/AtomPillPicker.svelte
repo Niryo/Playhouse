@@ -118,7 +118,7 @@
   .divider { width: 1px; height: 9px; background: light-dark(rgb(0 0 0 / 0.153), rgb(255 255 255 / 0.153)); flex-shrink: 0; }
   .divider.hidden { opacity: 0; }
   .pill:focus-visible, .pill-picker :global(.ph-pill-option:focus-visible) { outline: none; }
-  .pill:focus-visible .capsule, .pill-picker :global(.ph-pill-option:focus-visible .capsule) {
+  :global(html[data-keyboard]) .pill:focus-visible .capsule, :global(html[data-keyboard]) .pill-picker :global(.ph-pill-option:focus-visible .capsule) {
     outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color);
   }
 </style>

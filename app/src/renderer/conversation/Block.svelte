@@ -62,16 +62,14 @@
   {#if block.disclosure}<Disclosure {store} {now} />{/if}
   {#each placeholdersBefore as bubble (bubble.id)}<ParallelPlaceholder {bubble} />{/each}
   {#if separator && block.message}
-    <!-- standaloneChatPageSeparator: rule, title, Recall unless it is the newest page, rule. -->
-    <div class="page-separator" data-row-id={`chat-page-separator-${separator.page.id}-${block.message.id}`}>
+    <!-- standaloneChatPageSeparator: rule, title, Recall, rule. -->
+    <div class="page-separator" data-row-id={`chat-page-separator-${separator.id}-${block.message.id}`}>
       <span class="page-rule"></span>
-      <span class="page-title" data-testid="chat-page-separator" role="heading" aria-level="3" aria-label={separator.page.title}>{separator.page.title}</span>
-      {#if separator.canRecall}
-        <button type="button" class="recall" data-testid={`chat-page-recall-${separator.page.id}`} aria-label="Recall this conversation"
-          title="Reference this conversation: your next message will recall it for the agent" onclick={() => pages?.recall(separator.page)}>
-          <PHIcon name="arrow.uturn.backward" size={8} />Recall
-        </button>
-      {/if}
+      <span class="page-title" data-testid="chat-page-separator" role="heading" aria-level="3" aria-label={separator.title}>{separator.title}</span>
+      <button type="button" class="recall" data-testid={`chat-page-recall-${separator.id}`} aria-label="Recall this conversation"
+        title="Reference this conversation: your next message will recall it for the agent" onclick={() => pages?.recall(separator)}>
+        <PHIcon name="arrow.uturn.backward" size={8} />Recall
+      </button>
       <span class="page-rule"></span>
     </div>
   {/if}
@@ -154,7 +152,6 @@
     font-size: 10px; font-weight: 500; color: var(--ph-color-secondary); background: color-mix(in srgb, var(--ph-color-primary) 6%, transparent);
   }
   .recall:hover { background: color-mix(in srgb, var(--ph-color-primary) 12%, transparent); }
-  .recall:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .block { line-height: normal; display: flex; flex-direction: column; gap: 16px; }
   .turn-tokens-row { display: flex; }
   /* TokenCounterButton: the hover capsule pads the hit area past the small text and overhangs it, so the row doesn't grow. */
@@ -163,7 +160,6 @@
     font: 500 10px var(--ph-font-monospaced); font-variant-numeric: tabular-nums; color: var(--ph-color-secondary);
   }
   .turn-tokens:hover { background: var(--ph-hover-fill); }
-  .turn-tokens:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   .omitted { font-size: 12px; color: var(--ph-color-secondary); }
   .boundary { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
   .goal-achieved { display: flex; align-items: center; gap: 12px; padding: 4px 0; font-size: 15px; color: var(--ph-color-secondary); }

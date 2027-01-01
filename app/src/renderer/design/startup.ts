@@ -31,6 +31,19 @@ export function startDesign() {
   }
   void bridge.highlight().then(highlight)
   bridge.onHighlight(highlight)
+  // Chromium can carry :focus-visible through scripted focus, and always matches
+  // editable fields. Capture before controls move focus or stop propagation.
+  const root = document.documentElement
+  window.addEventListener('pointerdown', () => root.removeAttribute('data-keyboard'), true)
+  window.addEventListener('keydown', event => {
+    const target = event.target
+    if (event.isComposing) return
+    if (event.key !== 'Tab' && event.key !== 'Escape' && target instanceof HTMLElement &&
+        (target.isContentEditable || target.matches('textarea, input:not([type=checkbox], [type=radio], [type=range], [type=button], [type=submit])'))) return
+    if (['Tab', 'Enter', 'Escape', ' ', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key) || event.key.startsWith('Arrow')) {
+      root.setAttribute('data-keyboard', '')
+    }
+  }, true)
   installSelection()
   bridge.onSelectAll(() => selectAll())
 }

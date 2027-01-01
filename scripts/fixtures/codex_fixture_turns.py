@@ -129,6 +129,8 @@ def start_turn(runtime, _session_state, message):
         "cwd": message.get("params", {}).get("cwd"),
         "runtimeWorkspaceRoots": message.get("params", {}).get("runtimeWorkspaceRoots", []),
         "skillInputs": [item for item in _session_state.turn_input if item.get("type") == "skill"],
+        "sandboxPolicy": message["params"].get("sandboxPolicy"),
+        "approvalPolicy": message["params"].get("approvalPolicy"),
         "turnThreadID": message.get("params", {}).get("threadId"),
     }
     if _session_state.serial_mode:

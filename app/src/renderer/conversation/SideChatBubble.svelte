@@ -185,7 +185,7 @@
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 10%, transparent);
   }
   textarea {
-    flex: 1 1 auto; min-width: 0; max-height: 120px; resize: none; border: none; outline: none; padding: 3px 2px; background: transparent;
+    flex: 1 1 auto; min-width: 0; max-height: 120px; resize: none; border: none; padding: 3px 2px; background: transparent;
     color: var(--ph-color-primary); font: 14px var(--ph-font-system); line-height: 20px; field-sizing: content;
   }
   textarea::placeholder { color: var(--ph-color-tertiary); }
@@ -194,5 +194,4 @@
   .icon:hover { background: var(--ph-hover-fill); }
   .send { width: 26px; height: 26px; border-radius: 13px; background: var(--ph-color-accent); font-weight: 700; }
   .send:disabled { opacity: 0.45; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
 </style>

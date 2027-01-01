@@ -144,6 +144,12 @@ function dispatch(runtime,command,args) {
   }
 }
 
+// Pages hold what was typed: a mention's paths and task details would match unrelated page searches.
+function pageText(item) {
+  const text = item.text ?? ''
+  return item.role === 'user' && text.includes('<playhouse-mentions>') ? require('./mentions.cjs').typed(text) : text
+}
+
 function fileTurn(runtime, id, turn) {
   const { db, active, create, archive } = pages(runtime)
   const page = turn.page ?? active(id) ?? create(record(runtime.store.get('standalone_chats',id)), 'Chat')
@@ -154,7 +160,7 @@ function fileTurn(runtime, id, turn) {
     const insert = db.prepare('INSERT INTO chat_messages(id,page_id,turn_id,role,text,created_at,timeline_order) VALUES(?,?,?,?,?,?,?)')
     for (const item of turn.items) {
       if (!item.role || item.internal || item.automaticSender) continue
-      insert.run(key(),page.id,turn.id,item.role,item.text ?? '',typeof item.createdAt==='string'?item.createdAt:iso(item.createdAt) ?? now(),++order)
+      insert.run(key(),page.id,turn.id,item.role,pageText(item),typeof item.createdAt==='string'?item.createdAt:iso(item.createdAt) ?? now(),++order)
     }
     db.prepare('UPDATE chat_pages SET provider=?,provider_session_id=?,message_count=(SELECT count(*) FROM chat_messages WHERE page_id=?) WHERE id=?')
       .run(turn.provider,turn.originalPage && turn.originalPage.id !== page.id ? null : turn.threadID ?? null,page.id,page.id)
@@ -220,7 +226,7 @@ function settle(runtime,task,turn,config) {
   if (config.args.contextPages?.length && turn.originalPage) { body.page = turn.originalPage; return fileTurn(runtime,id,body) }
   const { db,active,create } = pages(runtime)
   const page = active(id)
-  const message = "Classify the latest user message for Playhouse's continuous chat page index. Return only JSON with continues (boolean) and title (short string for a new topic, null otherwise).\nCurrent page: "+JSON.stringify(page?.title ?? null)+'\nLatest user message:\n'+body.items[0].text
+  const message = "Classify the latest user message for Playhouse's continuous chat page index. Return only JSON with continues (boolean) and title (short string for a new topic, null otherwise).\nCurrent page: "+JSON.stringify(page?.title ?? null)+'\nLatest user message:\n'+pageText(body.items[0])
   const run = turn.provider === 'claude' ? require('./claude.cjs').claude : require('./codex.cjs').codex
   runtime.log('chat.page.fallback.scheduled',{taskID:id})
   body.classified=true

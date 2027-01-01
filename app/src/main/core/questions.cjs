@@ -24,6 +24,8 @@ function ask(runtime, id, turn, event, params, answers) {
   if (!params.questions?.length) fail('operation_failed', 'The provider sent an empty question response.')
   if (turn.items[0]?.internal) fail('operation_failed', 'Cannot ask questions in a private turn.')
   const request = { id: (turn.provider === 'claude' && params.requestID) || randomUUID().toUpperCase(), threadID: turn.threadID, mode: turn.mode,
+    // The chat can change its provider before the answer comes; the provider that asked gets it.
+    ...(turn.chat && { provider: turn.provider }),
     isBlocking: turn.mode === 'plan' || params.isBlocking !== false, questions: params.questions.map((q,i) => ({
       id: q.id || 'question-' + (i + 1), header: q.header, question: q.question, options: q.options || [],
       allowsOther: !!q.isOther || turn.provider === 'claude', isSecret: !!q.isSecret
@@ -60,9 +62,11 @@ async function answer(runtime, args, environment, event) {
   if (turn) fail('invalid_transition', 'This conversation is busy.')
   const lines = request.questions.map(q => 'Question: ' + q.question + '\nAnswer: ' + answers[q.id].join(', '))
   const message = "Continue this conversation by applying the user's answer to the pending question from the prior Playhouse session.\n" + lines.join('\n')
+  const chat = runtime.store.get('standalone_chats', id)
+  const model = chat && request.provider && request.provider !== chat.conversationProviderRawValue ? undefined : args.model
   pending(runtime, id)
   try {
-    const result = await require('./turns.cjs').send(runtime, { ...args, answers: undefined, message, recoveredQuestion: request,
+    const result = await require('./turns.cjs').send(runtime, { ...args, model, answers: undefined, message, recoveredQuestion: request,
       mode: args.mode ?? request.mode }, environment, event, message)
     return { ...result, accepted: true }
   } catch (error) {

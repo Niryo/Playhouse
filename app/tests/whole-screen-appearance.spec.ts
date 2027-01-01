@@ -88,7 +88,7 @@ function expectNoBlackCorners(corners: number[], popup: string) {
 }
 
 // It drives the menu bar, the system pointer and the folder chooser, so no other app may take the front meanwhile.
-// case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme, and an open window follows a saved change by itself. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors. The Done archive offers no pull request for a done task without a repository, a task given a repeating schedule leaves the board and its epic, and the Scheduled Tasks popover shows each next run on the 24-hour clock, as its rule does.
+// case-contract: test_whole_screen_appearance | Dark and light appearance persist through the settings manager; an invalid appearance is refused without changing the saved theme, and an open window follows a saved change by itself. In both themes the app shows the same fixture on the board, in a task conversation and in standalone chat, and opens the Skills page, task repository popover, Settings, its Theme menu and its folder chooser; Settings labels its Theme pop-up from the far, leading edge of the pop-up's row and draws the on Sounds switch in the accent color. In both themes Settings opens without a focus ring and Tab navigation shows one. Pointer-opened model rows and sheet controls keep focus without a ring, and keyboard navigation shows the ring and returns focus on Escape from the model picker. The Skills, Rules, and MCP tabs fit on one line. The board card has one 14-point inset. Text keeps macOS's line breaks, so the card title Document the export options and the sidebar's Monitors entry each fit on one line, and a card shows the creation date the CLI reports as a medium date in the user's locale, US English when none is set. In dark appearance it then seeds the shared board of the screen fixtures, a task in every column with an open epic, two labels and long titles, whose labels, open epic and daily and weekly schedules persist through the CLI, and shows that board, whose New Task bezel takes the board's tint (the workspace's #007ACC, not the system accent), the Done archive, the Scheduled Tasks popover empty and with both schedules, the Monitors popover, the task card menu, the Rename and Labels sheets, the Add to Epic picker, the Token Stats modal, the Plugins and Debug menus, the Chat row's hover hint Open the standalone chat (⇧⌘C, Shift+Ctrl+C on Linux), a Claude transcript's pending question and, once answered, the transcript from its first message with the markdown answer and inline tool calls, a running turn's Stop button with its glyph centered, New Task, whose closed provider pull-down is drawn in the board's tint, with its provider and model pickers, the Plugin Catalog and the Skills page's Rules and MCP tabs. Every menu, popover and hover hint is drawn with nothing black around its shape, the Scheduled Tasks popover points at its row with an arrow outlined like its border, the task card menu opens with its top leading corner at the pointer and each row leads with its icon before a title read from the leading edge; the Plugins and Debug menus open below their titles with their whole width on the screen (inside the window on Linux, which opens them from its app bar), the Plugins menu's Add Plugin Mode and Plugin Catalog titles start at one inset, and every built-in plugin row (Changes, Pull request mode, Pull requests, Agents info, Scheduled Tasks, Built-in Commands) leads with the icon plugin list reports, each one the app bundles a Linux glyph for; and the Chat row's hover hint opens just below the pointer with its leading edge a little before it, inside the window's leading edge. The desktop's own theme changes none of this: the Plugins and Debug menus' titles share one height, drawn in the appearance's label color on Linux, whose app bar draws them, and on Linux, under a desktop GTK theme unlike GTK's own, the board, Settings, its Theme menu and the repository popover show none of the theme's colors. The Done archive offers no pull request for a done task without a repository, a task given a repeating schedule leaves the board and its epic, and the Scheduled Tasks popover shows each next run on the 24-hour clock, as its rule does.
 test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, async ({ playhouse }) => {
   test.setTimeout(900_000)
   // The capture folder marks that this case ran, so the comparison fails when a small display
@@ -250,6 +250,14 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     expect(Math.abs(emptyChanges.y + emptyChanges.height / 2 - 493)).toBeLessThan(5)
     await capture('task-conversation', theme)
     await expectConversationFillsPanel(page, `The empty conversation in ${theme}`, 'empty')
+    const modelButton = page.getByTestId('model-picker-menu')
+    await modelButton.click()
+    const modelRow = page.getByTestId('model-picker-popover').getByRole('button').first()
+    await expect(modelRow).toBeFocused()
+    await expect(modelRow).toHaveCSS('outline-style', 'none')
+    await page.keyboard.press('Escape')
+    await expect(modelButton).toBeFocused()
+    await expect(modelButton).toHaveCSS('outline-style', 'solid')
     // The task's repository popover.
     const repository = page.getByTestId('conversation-repository-badge-primary')
     await expect(repository).toBeVisible({ timeout: 10_000 })
@@ -455,20 +463,22 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
     await expect(sheet).toHaveCSS('box-shadow', /inset/)
     await expect(page.locator('.ph-modal-backdrop')).toHaveCSS('background-color', 'rgba(22, 23, 24, 0.61)')
     await expect(sheet.locator('input:focus, button:focus')).toHaveCount(1)
-    expect(await sheet.evaluate(node => {
-      const active = node.querySelector(':focus')!
-      if (active.matches('button')) {
-        return getComputedStyle(active).outlineStyle === (active.matches(':focus-visible') ? 'solid' : 'none')
-      }
-      return getComputedStyle(active).outlineStyle === 'solid' || getComputedStyle(active.closest('label') ?? active).boxShadow !== 'none'
-    })).toBe(true)
+    await expect(sheet.locator('input:focus, button:focus')).toHaveCSS('outline-style', 'none')
+    expect(await sheet.locator('.field:focus-within').evaluateAll(fields =>
+      fields.some(field => getComputedStyle(field).boxShadow.includes('3.5px')))).toBe(false)
     await expect(sheet).toHaveCSS('border-radius', '24px')
     await expect(sheet.locator('input:focus, button:focus')).toHaveCount(1)
   }
   await checkSheet()
   await capture('rename-sheet', 'dark')
   await page.keyboard.type('Replacement')
-  await expect(page.locator('.ph-modal input:focus')).toHaveValue('Replacement')
+  const editing = page.locator('.ph-modal input:focus')
+  await expect(editing).toHaveValue('Replacement')
+  await editing.click()
+  await page.keyboard.type(' two words')
+  await expect(editing).toHaveCSS('outline-style', 'none')
+  await page.keyboard.press('Tab')
+  await expect(page.locator('.ph-modal :focus')).toHaveCSS('outline-style', 'solid')
   await page.keyboard.press('Escape')
   await expect(renameField).toHaveCount(0, { timeout: 5_000 })
   await (await rightClickCard('edit-task-labels-menu-item')).click()
@@ -815,11 +825,22 @@ test('test_whole_screen_appearance', { annotation: { type: 'app-focus' } }, asyn
   if (!linux) {
     const firstModel = page.getByTestId('model-picker-popover').getByRole('button').first()
     await expect(firstModel).toBeFocused()
-    await expect(firstModel).toHaveCSS('outline-style', 'solid')
-    await expect(firstModel).toHaveCSS('outline-width', '3px')
+    await expect(firstModel).toHaveCSS('outline-style', 'none')
+    await expect(firstModel).toHaveCSS('border-top-width', '0px')
+    await expect(firstModel).toHaveCSS('box-shadow', 'none')
   }
   const pickerWindow = { x: picker.x - 13, y: picker.y - 13, width: picker.width + 26, height: picker.height + 26 }
   if (reference) await page.screenshot({ path: join(captures, 'model-picker-dark.png'), clip: pickerWindow, scale: 'css', animations: 'disabled', caret: 'hide' })
+  await page.keyboard.press('Tab')
+  const rows = page.getByTestId('model-picker-popover').getByRole('button')
+  await expect(rows.nth(1)).toBeFocused()
+  await expect(rows.nth(1)).toHaveCSS('outline-style', 'solid')
+  await page.keyboard.press('Escape')
+  const trigger = page.getByTestId('model-picker-menu')
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveCSS('outline-style', 'solid')
+  await trigger.click()
+  await expect(rows.first()).toHaveCSS('outline-style', 'none')
   await page.getByTestId('model-picker-menu').click()
   await expect(effort).toHaveCount(0, { timeout: 5_000 })
   await returnToBoard(page)

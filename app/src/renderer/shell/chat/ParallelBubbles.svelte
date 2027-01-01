@@ -119,7 +119,7 @@
   .close { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 9px; color: var(--ph-color-secondary); }
   .close:hover:not(:disabled) { background: var(--ph-hover-fill); }
   .close:disabled { opacity: 0.4; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); border-radius: 4px; }
+  button:focus-visible { border-radius: 4px; }
   .panel {
     position: absolute; top: 16px; bottom: 16px; z-index: 4; display: flex; flex-direction: column; border-radius: 14px; overflow: hidden;
     background: var(--ph-color-window); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ph-color-primary) 10%, transparent), 0 6px 16px rgb(0 0 0 / 0.25);

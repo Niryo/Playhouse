@@ -70,5 +70,5 @@
     position: absolute; top: 0; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-sizing: border-box;
     box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.15); outline: none;
   }
-  .step-slider :global(.ph-step-knob:focus-visible) { box-shadow: 0 0 0 var(--ph-focus-ring-width) var(--ph-focus-ring-color); }
+  :global(html[data-keyboard]) .step-slider :global(.ph-step-knob:focus-visible) { box-shadow: 0 0 0 var(--ph-focus-ring-width) var(--ph-focus-ring-color); }
 </style>

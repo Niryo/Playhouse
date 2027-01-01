@@ -201,7 +201,7 @@
     background: color-mix(in srgb, var(--ph-color-primary) 5%, transparent);
   }
   .search.focused { background: color-mix(in srgb, var(--ph-color-primary) 9%, transparent); }
-  .search input { flex: 1 1 auto; min-width: 0; border: none; outline: none; background: transparent; color: var(--ph-color-primary); font: 11px var(--ph-font-system); padding: 0; }
+  .search input { flex: 1 1 auto; min-width: 0; border: none; background: transparent; color: var(--ph-color-primary); font: 11px var(--ph-font-system); padding: 0; }
   .search input::placeholder { color: var(--ph-color-tertiary); }
   .column { position: relative; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 20px; padding: 6px 0; box-sizing: border-box; }
   .column::-webkit-scrollbar { display: none; }
@@ -227,5 +227,4 @@
   .handle.open .line { width: 5px; background: color-mix(in srgb, var(--ph-color-primary) 34%, transparent); }
   .handle.open:hover .line { background: color-mix(in srgb, var(--ph-color-primary) 50%, transparent); }
   .lock { position: absolute; top: 4px; color: var(--ph-color-secondary); display: inline-flex; }
-  button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); border-radius: 3px; }
 </style>

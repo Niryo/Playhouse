@@ -91,8 +91,6 @@
   c.confirm = confirmPlugin
   c.needsFolder = () => folderPrompt ? needsSuggestionsFolder(task.workspaceRoots) : Promise.resolve(false)
   c.requestFolder = requestSuggestionsFolder
-  /** When a press on a disabled row of the `/` or `@` menu last started. */
-  let menuPressedAt = -Infinity
   let schedule: ComposerSchedule | undefined = $state()
   let armed = $state<{ label: string; summary: string; disabled: boolean } | undefined>()
   /** confirmSchedule: a schedule that would run in the Suggestions from folder asks for it first, keeping the draft. */
@@ -472,11 +470,7 @@
     help={editorHelp} change={text => c.typed(text, readOnly)}
     submit={() => c.submit(readOnly, armed ? () => void sendSchedule() : undefined, c.interaction('message-composer', 'send', 'return', readOnly))}
     steer={() => void c.steer()} caret={offset => c.caretMoved(offset)} selected={(location, length) => { c.selection = { location, length } }}
-    focusChanged={focused => {
-      // A press on the menu's disabled row (no mousedown reaches it to keep the focus here) doesn't close the menu.
-      if (!focused && performance.now() - menuPressedAt < 500) { c.focusRequest++; return }
-      c.focused = focused; if (focused) c.caretMoved(c.caret)
-    }}
+    focusChanged={focused => c.focusMoved(focused)}
     key={key => c.key(key)} images={files => void c.paste(files)} />
 {/snippet}
 
@@ -509,8 +503,8 @@
 <div class="column" data-testid="chat-composer" role="group" aria-label="Composer">
   {#if built.above}<AtomNode node={built.above} />{/if}
   <div class="box">
-    <!-- svelte-ignore a11y_no_static_element_interactions (the menu's rows are its controls; this only notes a press on a disabled one) -->
-    {#if built.menu}<div class="menu" onpointerdown={event => { if ((event.target as Element | null)?.closest('button:disabled')) menuPressedAt = performance.now() }}><AtomNode node={built.menu} /></div>{/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions (the menu's rows are its controls; this only keeps the focus in the editor while one is pressed) -->
+    {#if built.menu}<div class="menu" onmousedown={event => event.preventDefault()} onpointerdown={event => c.menuPressed(event.target)}><AtomNode node={built.menu} /></div>{/if}
     <AtomNode node={built.box} />
   </div>
 </div>
@@ -560,11 +554,5 @@
     all: unset; position: absolute; top: -6px; right: -6px; display: inline-flex; color: rgb(0 0 0 / 0.7); cursor: default;
     border-radius: 50%; background: white;
   }
-  .discard-comments:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); }
   :global(html[data-platform="darwin"]) .box :global([data-testid="pause-response-button"] [data-icon="stop.fill"]) { translate: 0.5px 0; }
-  /* The native picker shows focus even when opened with the pointer. */
-  :global(html[data-platform="darwin"] [data-testid$="model-picker-popover"] button:focus) {
-    outline: var(--ph-focus-ring-width) solid color-mix(in srgb, var(--ph-color-accent) 65%, transparent);
-    border-radius: 2px; outline-offset: 0;
-  }
 </style>

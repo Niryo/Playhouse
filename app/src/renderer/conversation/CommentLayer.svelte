@@ -170,6 +170,6 @@
     font-size: 13px; font-weight: 500; color: var(--ph-color-primary); cursor: default;
   }
   .pill button:hover { color: var(--ph-color-theme-accent); }
-  .pill button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); border-radius: 15px; }
+  .pill button:focus-visible { border-radius: 15px; }
   .divider { width: 1px; height: 16px; background: color-mix(in srgb, var(--ph-color-primary) 18%, transparent); }
 </style>

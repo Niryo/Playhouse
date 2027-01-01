@@ -39,6 +39,7 @@ async function claude(turn, config) {
   if (config.rules?.claudeReadsAgentsAlongsideClaude) settings.pluginConfigs={'cc-plugin-agents-md@builtin':{options:{instructionFiles:'claude-md-and-agents-md'}}}
   if (Object.keys(settings).length) options.push('--settings',JSON.stringify(settings))
   if (turn.mode === 'plan') options.push('--permission-mode', 'plan')
+  else if (!config.sideChat && !config.title && !config.metadata) options.push('--dangerously-skip-permissions')
   if (turn.effort) env.CLAUDE_CODE_EFFORT_LEVEL = turn.effort
   const child = connect(config, options)
   const lines = createInterface({ input: child.stdout })

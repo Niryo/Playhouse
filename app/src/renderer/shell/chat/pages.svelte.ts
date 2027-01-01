@@ -17,8 +17,6 @@ export const labelBatch = 10
 export const anchorsPushWidth = 16 + 112 + 12 - 28
 const key = Symbol('chat-pages')
 
-export type Separator = { page: ChatPage; canRecall: boolean }
-
 export class ChatPages {
   /** The page each turn was filed on, by turn ID. */
   turns = $state.raw<Record<string, string>>({})
@@ -63,7 +61,7 @@ export class ChatPages {
     return message?.turnID ? this.turnPages[message.turnID] : undefined
   }
 
-  /** The page of the newest turn, which isn't recalled (activeChatPageID). */
+  /** The page of the newest turn (activeChatPageID). */
   readonly activePageID: string | undefined = $derived.by(() => {
     // The conversation's newest turn, which an earlier page's window doesn't hold.
     const turnID = this.store.latestTurnID
@@ -71,8 +69,8 @@ export class ChatPages {
   })
 
   /** A separator above the first message of each page (transcriptPageSeparators). */
-  readonly separators: Map<string, Separator> = $derived.by(() => {
-    const out = new Map<string, Separator>()
+  readonly separators: Map<string, ChatPage> = $derived.by(() => {
+    const out = new Map<string, ChatPage>()
     let previous: string | undefined
     for (const message of this.store.messages) {
       if (!message.turnID) continue
@@ -80,7 +78,7 @@ export class ChatPages {
       if (!pageID || pageID === previous) { previous = pageID ?? previous; continue }
       previous = pageID
       const page = this.known[pageID]
-      if (page) out.set(message.id, { page, canRecall: pageID !== this.activePageID })
+      if (page) out.set(message.id, page)
     }
     return out
   })

@@ -126,6 +126,5 @@
   .destructive { color: var(--ph-control-red); }
   .bezel.prominent.destructive { background: var(--ph-control-red); color: var(--ph-color-on-accent); }
 
-  .button:focus-visible { outline: var(--ph-focus-ring-width) solid var(--ph-focus-ring-color); outline-offset: 0; }
   .plain:focus-visible, .borderless:focus-visible, .link:focus-visible { border-radius: 4px; }
 </style>

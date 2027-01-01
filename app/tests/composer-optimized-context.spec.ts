@@ -137,7 +137,7 @@ async function launch(playhouse: Playhouse) {
 
 const CLAUDE = 'test_claude_optimized_follow_up_starts_fresh_seeded_session'
 
-// case-contract: test_claude_optimized_follow_up_starts_fresh_seeded_session | With optimized context on, a Claude task's follow-up starts a brand-new Claude session (launched with --session-id, never --resume) that becomes the task's session, while the first message, sent in Plan mode, started the conversation's original session. The fresh session's prompt begins with a Playhouse optimized context block, not part of the user's message, that maps the whole conversation by position (each turn's user message, agent message and tool-call counts, plan or final answer position), lists every message the user wrote in order with its position, leaves out the plan's text (the outline only gives its position), states the conversation's total messages, tool calls and turns, and ends with the user's new message; a later follow-up rotates again, lists both earlier user messages and the latest final answer but still not the plan, and never repeats the agent's commentary. Its system prompt says the task uses optimized context, that the block is a summary, and points the agent at conversation read and conversation outline. Playhouse's own outcome nudges keep the session they nudge. With the mode back on full, the next follow-up resumes the latest session without a context block. Every turn stays in the visible transcript, and the plan turn is still recorded as a plan in conversation outline.
+// case-contract: test_claude_optimized_follow_up_starts_fresh_seeded_session | Code mode launches Claude with full access and no approval prompts. With optimized context on, a Claude task's follow-up starts a brand-new Claude session (launched with --session-id, never --resume) that becomes the task's session, while the first message, sent in Plan mode, started the conversation's original session. The fresh session's prompt begins with a Playhouse optimized context block, not part of the user's message, that maps the whole conversation by position (each turn's user message, agent message and tool-call counts, plan or final answer position), lists every message the user wrote in order with its position, leaves out the plan's text (the outline only gives its position), states the conversation's total messages, tool calls and turns, and ends with the user's new message; a later follow-up rotates again, lists both earlier user messages and the latest final answer but still not the plan, and never repeats the agent's commentary. Its system prompt says the task uses optimized context, that the block is a summary, and points the agent at conversation read and conversation outline. Playhouse's own outcome nudges keep the session they nudge. With the mode back on full, the next follow-up resumes the latest session without a context block. Every turn stays in the visible transcript, and the plan turn is still recorded as a plan in conversation outline.
 test('test_claude_optimized_follow_up_starts_fresh_seeded_session', async ({ playhouse }) => {
   test.setTimeout(360_000)
   const executable = playhouse.claudeFixture('claude-fixture-ui-optimized-follow-up')
@@ -161,6 +161,7 @@ test('test_claude_optimized_follow_up_starts_fresh_seeded_session', async ({ pla
   await waitForClaudeTurn(playhouse, page, executable, firstMessage, taskID)
   await expect(transcriptMessage(page, firstMessage)).toBeAttached({ timeout: 10_000 })
   const first = claudeTurn(executable, firstMessage)
+  expect(first.arguments).not.toContain('--dangerously-skip-permissions')
   const originalSession: string = taskRecord(playhouse, taskID).claudeSessionID
   expect(originalSession).toBeTruthy()
   expect(first.sessionID).toBe(originalSession)
@@ -182,6 +183,7 @@ test('test_claude_optimized_follow_up_starts_fresh_seeded_session', async ({ pla
   const secondSession: string = taskRecord(playhouse, taskID).claudeSessionID
   expect(secondSession).toBeTruthy()
   expect(secondSession, 'An optimized follow-up starts a session of its own.').not.toBe(originalSession)
+  expect(second.arguments).toContain('--dangerously-skip-permissions')
   expect(second.sessionID).toBe(secondSession)
   expect(second.resumed, 'An optimized follow-up launches with --session-id, never --resume.').toBe(false)
   const prompt: string = second.userText
@@ -240,6 +242,7 @@ test('test_claude_optimized_follow_up_starts_fresh_seeded_session', async ({ pla
   await sendComposerMessage(page, fourthMessage)
   await waitForClaudeTurn(playhouse, page, executable, fourthMessage, taskID)
   const fourth = claudeTurn(executable, fourthMessage)
+  expect(fourth.arguments).toContain('--dangerously-skip-permissions')
   expect(fourth.resumed, 'Back on full context, a follow-up resumes the latest session.').toBe(true)
   expect(fourth.sessionID).toBe(thirdSession)
   expect(String(fourth.userText ?? '')).not.toContain(HANDOFF)
@@ -255,7 +258,7 @@ test('test_claude_optimized_follow_up_starts_fresh_seeded_session', async ({ pla
 
 const CODEX = 'test_codex_optimized_follow_up_starts_fresh_seeded_session'
 
-// case-contract: test_codex_optimized_follow_up_starts_fresh_seeded_session | With optimized context on, a Codex task's follow-up starts a new Codex thread with thread/start instead of resuming the old one with thread/resume, runs its turn/start on that new thread, and the task's Codex thread ID follows it. The new thread's developer instructions carry the optimized-context guidance, and the turn's input begins with the Playhouse optimized context block listing the earlier user messages and the Plan mode turn's plan by position only, without the plan's text, followed by the user's new message; the Plan mode turn's commentary, command and plan are numbered as for Claude, so conversation read at 2.1 returns the command. While a Codex goal is set, a follow-up keeps the goal's thread with no context block and no thread/start, and once the goal is cleared the next follow-up rotates again. A follow-up sent with the mode back on full resumes the latest thread with thread/resume and no context block. With the mode on again, switching the task to Claude gives Claude's first session the optimized seed, listing the messages Codex answered, instead of the full provider-switch handoff.
+// case-contract: test_codex_optimized_follow_up_starts_fresh_seeded_session | Code mode launches Codex with full access and no approval prompts. With optimized context on, a Codex task's follow-up starts a new Codex thread with thread/start instead of resuming the old one with thread/resume, runs its turn/start on that new thread, and the task's Codex thread ID follows it. The new thread's developer instructions carry the optimized-context guidance, and the turn's input begins with the Playhouse optimized context block listing the earlier user messages and the Plan mode turn's plan by position only, without the plan's text, followed by the user's new message; the Plan mode turn's commentary, command and plan are numbered as for Claude, so conversation read at 2.1 returns the command. While a Codex goal is set, a follow-up keeps the goal's thread with no context block and no thread/start, and once the goal is cleared the next follow-up rotates again. A follow-up sent with the mode back on full resumes the latest thread with thread/resume and no context block. With the mode on again, switching the task to Claude gives Claude's first session the optimized seed, listing the messages Codex answered, instead of the full provider-switch handoff.
 test('test_codex_optimized_follow_up_starts_fresh_seeded_session', async ({ playhouse }) => {
   // Seven turns across a goal, both context modes and a switch to Claude, each with its outcome nudge.
   test.setTimeout(480_000)
@@ -294,6 +297,9 @@ test('test_codex_optimized_follow_up_starts_fresh_seeded_session', async ({ play
   const originalThread: string = taskRecord(playhouse, taskID).codexThreadID
   expect(originalThread).toBeTruthy()
   expect(turn(firstMessage).turnThreadID).toBe(originalThread)
+  const fullAccess = { sandboxPolicy: { type: 'dangerFullAccess' }, approvalPolicy: 'never' }
+  expect(turn(firstMessage).sandboxPolicy).toBeNull()
+  await expect.poll(() => turns().find(t => t.userMessage?.includes('Playhouse internal outcome nudge:'))).toMatchObject(fullAccess)
   const startsBefore = threadStarts()?.length ?? 0
   await setPlanMode(page, false)
 
@@ -312,11 +318,13 @@ test('test_codex_optimized_follow_up_starts_fresh_seeded_session', async ({ play
   const starts = threadStarts()
   expect(starts).toBeTruthy()
   expect(starts!.length, 'The follow-up sent thread/start once.').toBe(startsBefore + 1)
+  expect(starts!.at(-1)).toMatchObject({ sandbox: 'danger-full-access', approvalPolicy: 'never' })
   expect(starts!.at(-1)?.threadID).toBe(newThread)
   expect(String(starts!.at(-1)?.developerInstructions ?? '')).toContain('This task uses optimized context.')
   // The window then loads the new thread itself to follow it (a thread/resume of its own), so
   // the fresh start is proven by thread/start and the turn's thread, not by resume counts.
   const second = turn(secondMessage)
+  expect(second).toMatchObject(fullAccess)
   expect(second.turnThreadID, 'turn/start runs on the new thread.').toBe(newThread)
   const prompt: string = second.userMessage
   expect(typeof prompt).toBe('string')
@@ -362,6 +370,7 @@ test('test_codex_optimized_follow_up_starts_fresh_seeded_session', async ({ play
   await sendComposerMessage(page, thirdMessage)
   await waitForTurn(thirdMessage)
   expect(taskRecord(playhouse, taskID).codexThreadID, 'Back on full context, the task keeps its latest thread.').toBe(clearedThread)
+  expect(turn(thirdMessage)).toMatchObject(fullAccess)
   expect(turn(thirdMessage).turnThreadID).toBe(clearedThread)
   expect((history().threadResumes ?? []) as string[], 'A full-context follow-up resumes the latest thread.').toContain(clearedThread)
   expect(String(turn(thirdMessage).userMessage ?? '')).not.toContain(HANDOFF)
