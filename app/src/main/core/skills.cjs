@@ -7,7 +7,8 @@ const {fail,invalid,uuid} = require('./errors.cjs')
 const fields = ['license','compatibility','allowed-tools']
 const providers = ['claude','codex','opencode']
 const digest = value=>createHash('sha256').update(value).digest('hex').slice(0,12)
-const names = async path=> (await fs.readdir(path).catch(e=>{if(e.code==='ENOENT') return []; throw e})).sort()
+// A missing folder, or a file where a folder was expected, lists nothing.
+const names = async path=> (await fs.readdir(path).catch(e=>{if(e.code==='ENOENT'||e.code==='ENOTDIR') return []; throw e})).sort()
 const exists = path=>fs.lstat(path).catch(e=>{if(e.code!=='ENOENT') throw e})
 function roots(runtime,args) {
   const data = runtime.profile.request.dataDirectory
@@ -116,7 +117,8 @@ async function catalog(runtime,args) {
   await scan(global,'global',join(codex,'skills'),'codexLegacy')
   await scan(builtin,'builtin',join(codex,'skills/.system'),'codexSystem',null,'codex')
   const synced=join(home,'.claude/skills/synced')
-  for (const bucket of await names(synced)) await scan(builtin,'builtin',join(synced,bucket),'claudeSynced',null,'claude')
+  // claude.ai leaves an empty .bucket-<id> marker file beside each synced bucket folder.
+  for (const bucket of await names(synced)) if (!bucket.startsWith('.')) await scan(builtin,'builtin',join(synced,bucket),'claudeSynced',null,'claude')
   for (const list of [global,builtin,...repositories.map(r=>r.skills)]) list.sort((a,b)=>a.name.localeCompare(b.name))
   return {repositories,global,builtin}
 }
