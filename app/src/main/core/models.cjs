@@ -101,7 +101,11 @@ async function models(runtime, command, args, environment) {
   }
   if (!['claude','codex','opencode'].includes(provider)) invalid('Unknown provider.')
   const key = catalogKey(provider)
-  if (command.endsWith('.cached')) return { models: latest(settings.read([key])[key] ?? [], provider) }
+  // Keep the stored catalog provider-authored. Recheck access per caller,
+  // including cached reads and callers sharing an in-flight discovery.
+  const visible = models => provider === 'claude'
+    ? require('./opus-access.cjs').compatible(models, runtime.profile, args, environment) : models
+  if (command.endsWith('.cached')) return { models: await visible(latest(settings.read([key])[key] ?? [], provider)) }
   if (root && !require('node:fs').statSync(root, { throwIfNoEntry: false })?.isDirectory()) fail('operation_failed', 'Workspace unavailable.')
   runtime.catalogs ??= new Map()
   if (!runtime.catalogs.has(provider)) {
@@ -114,6 +118,7 @@ async function models(runtime, command, args, environment) {
   }
   const result = await runtime.catalogs.get(provider)
   runtime.log('conversation.models.read.succeeded',{taskID:args.taskID,provider})
-  return command === 'monitor.models' ? result.models : result
+  const choices = await visible(result.models)
+  return command === 'monitor.models' ? choices : { models: choices }
 }
 module.exports = { models, catalogKey, newer, latest, discover }
